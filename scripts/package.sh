@@ -19,10 +19,11 @@ mkdir -p -- "$output"
 staging=$(mktemp -d "$output/.package.XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 
-mkdir -p -- "$staging/$name/bridge" "$staging/$name/docs"
+mkdir -p -- "$staging/$name/bridge" "$staging/$name/docs" "$staging/$name/schemas"
 cp -- "$target_dir/$target/release/$executable" "$staging/$name/"
-cp -- bridge/mcp_reaper_bridge.lua "$staging/$name/bridge/"
-cp -- docs/build.md "$staging/$name/docs/"
+cp -R -- bridge/. "$staging/$name/bridge/"
+cp -R -- docs/. "$staging/$name/docs/"
+cp -R -- schemas/. "$staging/$name/schemas/"
 cp -- README.md TODO.md SKILL.md LICENSE "$staging/$name/"
 
 archive="$name.$extension"

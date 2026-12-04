@@ -1,0 +1,1302 @@
+[
+  {
+    "name": "list_midi_takes",
+    "description": "Find active and inactive MIDI takes in the active project, in track, item and take order. Optional GUID filters intersect. Offset is zero-based.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "item_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "takes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "track_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "item_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "take_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "start_seconds": {
+                "type": "number"
+              },
+              "length_seconds": {
+                "type": "number",
+                "minimum": 0
+              },
+              "loop_source": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "track_guid",
+              "item_guid",
+              "take_guid",
+              "name",
+              "active",
+              "start_seconds",
+              "length_seconds",
+              "loop_source"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "takes",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_midi_take",
+    "description": "Read MIDI take identity, item placement, source end tick, native event counts and a revision for guarded edits.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        }
+      },
+      "required": [
+        "take_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "item_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "start_seconds": {
+          "type": "number"
+        },
+        "length_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "loop_source": {
+          "type": "boolean"
+        },
+        "source_start_offset_seconds": {
+          "type": "number"
+        },
+        "playrate": {
+          "type": "number"
+        },
+        "source_end_ppq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "note_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "channel_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text_sysex_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "track_guid",
+        "item_guid",
+        "take_guid",
+        "name",
+        "active",
+        "start_seconds",
+        "length_seconds",
+        "loop_source",
+        "source_start_offset_seconds",
+        "playrate",
+        "source_end_ppq",
+        "revision",
+        "note_count",
+        "channel_count",
+        "text_sysex_count"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "convert_midi_positions",
+    "description": "Convert positions using the take mapping and project tempo map. Returns fractional PPQ when applicable. item_qn counts quarter notes from the item start.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "ppq",
+            "project_qn",
+            "project_seconds",
+            "item_qn"
+          ]
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1,
+          "maxItems": 1024
+        }
+      },
+      "required": [
+        "take_guid",
+        "unit",
+        "positions"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ppq": {
+                "type": "number"
+              },
+              "project_qn": {
+                "type": "number"
+              },
+              "project_seconds": {
+                "type": "number"
+              },
+              "item_qn": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "ppq",
+              "project_qn",
+              "project_seconds",
+              "item_qn"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1024
+        }
+      },
+      "required": [
+        "take_guid",
+        "positions"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_midi_events",
+    "description": "Read one indexed event family in REAPER order. To read subsequent pages consistently, pass the revision from page one. Channels are 1–16 and source positions are integer ticks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "note",
+            "channel",
+            "text_sysex"
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        }
+      },
+      "required": [
+        "take_guid",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "note",
+            "channel",
+            "text_sysex"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "take_guid",
+        "revision",
+        "kind",
+        "total",
+        "events"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "note"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "start_ppq": {
+                    "type": "integer"
+                  },
+                  "end_ppq": {
+                    "type": "integer"
+                  },
+                  "channel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "pitch": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "velocity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 127
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "index",
+                  "start_ppq",
+                  "end_ppq",
+                  "channel",
+                  "pitch",
+                  "velocity",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "channel"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ppq": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "enum": [
+                      160,
+                      176,
+                      192,
+                      208,
+                      224
+                    ],
+                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend."
+                  },
+                  "channel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "data1": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "data2": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "shape": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "description": "0 square, 1 linear, 2 slow start/end, 3 fast start, 4 fast end, 5 Bezier."
+                  },
+                  "tension": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "index",
+                  "ppq",
+                  "status",
+                  "channel",
+                  "data1",
+                  "data2",
+                  "shape",
+                  "tension",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "text_sysex"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ppq": {
+                    "type": "integer"
+                  },
+                  "type": {
+                    "type": "integer",
+                    "enum": [
+                      -2,
+                      -1,
+                      1,
+                      2,
+                      3,
+                      4,
+                      5,
+                      6,
+                      7,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      13,
+                      14,
+                      15
+                    ],
+                    "description": "−1 SysEx body, 1–14 text, 15 REAPER notation. Reads may report −2 for opaque meta-events."
+                  },
+                  "data_hex": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9A-Fa-f]{2})*$"
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "index",
+                  "ppq",
+                  "type",
+                  "data_hex",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_midi_events",
+    "description": "Atomically insert, replace or delete 1–1024 events in one family. Updates contain complete rows. All indexes refer to the supplied revision. Source edits affect pooled copies and loop repetitions. The source end stays fixed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "note",
+            "channel",
+            "text_sysex"
+          ]
+        },
+        "insert": {
+          "type": "array",
+          "maxItems": 1024
+        },
+        "update": {
+          "type": "array",
+          "maxItems": 1024
+        },
+        "delete": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxItems": 1024,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "take_guid",
+        "expected_revision",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "note"
+            },
+            "insert": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "start_ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "end_ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "channel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "pitch": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "velocity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 127
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "start_ppq",
+                  "end_ppq",
+                  "channel",
+                  "pitch",
+                  "velocity",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "update": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "start_ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "end_ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "channel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "pitch": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "velocity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 127
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "index",
+                  "start_ppq",
+                  "end_ppq",
+                  "channel",
+                  "pitch",
+                  "velocity",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "channel"
+            },
+            "insert": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "status": {
+                    "type": "integer",
+                    "enum": [
+                      160,
+                      176,
+                      192,
+                      208,
+                      224
+                    ],
+                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend."
+                  },
+                  "channel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "data1": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "data2": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "shape": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "description": "0 square, 1 linear, 2 slow start/end, 3 fast start, 4 fast end, 5 Bezier."
+                  },
+                  "tension": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ppq",
+                  "status",
+                  "channel",
+                  "data1",
+                  "data2",
+                  "shape",
+                  "tension",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "status": {
+                          "type": "integer",
+                          "enum": [
+                            192,
+                            208
+                          ]
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "data2": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "shape": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "tension": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "status": {
+                          "const": 192
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "shape": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "update": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "status": {
+                    "type": "integer",
+                    "enum": [
+                      160,
+                      176,
+                      192,
+                      208,
+                      224
+                    ],
+                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend."
+                  },
+                  "channel": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "data1": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "data2": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 127
+                  },
+                  "shape": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "description": "0 square, 1 linear, 2 slow start/end, 3 fast start, 4 fast end, 5 Bezier."
+                  },
+                  "tension": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "index",
+                  "ppq",
+                  "status",
+                  "channel",
+                  "data1",
+                  "data2",
+                  "shape",
+                  "tension",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "status": {
+                          "type": "integer",
+                          "enum": [
+                            192,
+                            208
+                          ]
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "data2": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "shape": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "tension": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "status": {
+                          "const": 192
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "shape": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "text_sysex"
+            },
+            "insert": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "type": {
+                    "type": "integer",
+                    "enum": [
+                      -1,
+                      1,
+                      2,
+                      3,
+                      4,
+                      5,
+                      6,
+                      7,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      13,
+                      14,
+                      15
+                    ],
+                    "description": "−1 SysEx body, 1–14 text, 15 REAPER notation. Reads may report −2 for opaque meta-events."
+                  },
+                  "data_hex": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9A-Fa-f]{2})*$",
+                    "maxLength": 32768
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ppq",
+                  "type",
+                  "data_hex",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "update": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ppq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "type": {
+                    "type": "integer",
+                    "enum": [
+                      -1,
+                      1,
+                      2,
+                      3,
+                      4,
+                      5,
+                      6,
+                      7,
+                      8,
+                      9,
+                      10,
+                      11,
+                      12,
+                      13,
+                      14,
+                      15
+                    ],
+                    "description": "−1 SysEx body, 1–14 text, 15 REAPER notation. Reads may report −2 for opaque meta-events."
+                  },
+                  "data_hex": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9A-Fa-f]{2})*$",
+                    "maxLength": 32768
+                  },
+                  "selected": {
+                    "type": "boolean"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "index",
+                  "ppq",
+                  "type",
+                  "data_hex",
+                  "selected",
+                  "muted"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "insert"
+          ],
+          "properties": {
+            "insert": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "update"
+          ],
+          "properties": {
+            "update": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "delete"
+          ],
+          "properties": {
+            "delete": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "inserted_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updated_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deleted_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "take_guid",
+        "revision",
+        "inserted_count",
+        "updated_count",
+        "deleted_count"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_midi_raw",
+    "description": "Read up to 262144 bytes of native packed REAPER MIDI source data, encoded as hex. Includes opaque messages, CC shape metadata, spacers and the terminal record.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        }
+      },
+      "required": [
+        "take_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "byte_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144
+        },
+        "data_hex": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-Fa-f]{2})*$",
+          "maxLength": 524288
+        }
+      },
+      "required": [
+        "take_guid",
+        "revision",
+        "byte_count",
+        "data_hex"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "replace_midi_raw",
+    "description": "Atomically replace the complete packed MIDI source from hex. Supply the revision from a read and preserve its terminal tick, flags and message. Maximum 262144 bytes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "data_hex": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-Fa-f]{2})*$",
+          "maxLength": 524288,
+          "minLength": 18
+        }
+      },
+      "required": [
+        "take_guid",
+        "expected_revision",
+        "data_hex"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Opaque, case-sensitive take revision. Copy the full string from the last read."
+        },
+        "byte_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "take_guid",
+        "revision",
+        "byte_count"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

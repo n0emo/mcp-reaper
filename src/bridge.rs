@@ -10,6 +10,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const BRIDGE_DIR_ENV: &str = "MCP_REAPER_BRIDGE_DIR";
 const HOME_ENV: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+pub const EDIT_OUTCOME_UNCERTAIN: &str =
+    " The edit may have been applied. Check the project before retrying.";
 
 pub struct Bridge {
     directory: Option<PathBuf>,
@@ -31,18 +33,19 @@ impl Bridge {
         let directory = self.directory.as_deref().ok_or_else(|| {
             format!("Set {BRIDGE_DIR_ENV} or {HOME_ENV} to locate the REAPER bridge.")
         })?;
-        self.exchange(directory, body).map_err(|error| {
-            let mut message = format!("REAPER bridge at {}: {error}", directory.display());
-            if mutating && error.kind() == io::ErrorKind::TimedOut {
-                message.push_str(
-                    " The edit may have been applied. Check the project before retrying.",
-                );
-            }
-            message
-        })
+        let context = format!("REAPER bridge at {}", directory.display());
+        let files = self
+            .submit(directory, body)
+            .map_err(|error| format!("{context}: {error}"))?;
+        match self.wait_for_response(&files) {
+            Ok(BridgeReply::Success(body)) => Ok(body),
+            Ok(BridgeReply::Rejected(message)) => Err(format!("{context}: {message}")),
+            Err(error) if mutating => Err(format!("{context}: {error}{EDIT_OUTCOME_UNCERTAIN}")),
+            Err(error) => Err(format!("{context}: {error}")),
+        }
     }
 
-    fn exchange(&self, directory: &Path, body: &str) -> io::Result<String> {
+    fn submit(&self, directory: &Path, body: &str) -> io::Result<RequestFiles> {
         prepare_directory(directory)?;
 
         let timestamp = SystemTime::now()
@@ -51,7 +54,8 @@ impl Bridge {
             .as_nanos();
         let sequence = self.sequence.get();
         self.sequence.set(sequence.wrapping_add(1));
-        let base = directory.join(format!("{}-{timestamp}-{sequence}", process::id()));
+        // The prefix keeps an older bridge from claiming requests during a live upgrade.
+        let base = directory.join(format!("v2-{}-{timestamp}-{sequence}", process::id()));
 
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -65,7 +69,10 @@ impl Bridge {
         file.write_all(body.as_bytes())?;
         drop(file);
         fs::rename(files.path("tmp"), files.path("req"))?;
+        Ok(files)
+    }
 
+    fn wait_for_response(&self, files: &RequestFiles) -> io::Result<BridgeReply> {
         let response = files.path("res");
         let started = Instant::now();
         loop {
@@ -125,7 +132,12 @@ fn prepare_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn parse_response(file: File) -> io::Result<String> {
+enum BridgeReply {
+    Success(String),
+    Rejected(String),
+}
+
+fn parse_response(file: File) -> io::Result<BridgeReply> {
     let mut response = Vec::new();
     file.take(MAX_RESPONSE_BYTES + 1)
         .read_to_end(&mut response)?;
@@ -138,8 +150,8 @@ fn parse_response(file: File) -> io::Result<String> {
     let response = String::from_utf8(response)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bridge response is not UTF-8"))?;
     match response.split_once('\n') {
-        Some(("ok", name)) => Ok(name.to_owned()),
-        Some(("error", message)) => Err(io::Error::other(message.to_owned())),
+        Some(("ok", body)) => Ok(BridgeReply::Success(body.to_owned())),
+        Some(("error", message)) => Ok(BridgeReply::Rejected(message.to_owned())),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "invalid bridge response",

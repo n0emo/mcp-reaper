@@ -62,8 +62,8 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.1.0 -m "Initial release: project inspection and MIDI editing."
-git push origin v0.1.0
+git tag -a v0.1.1 -m "MIDI take inspection and revision-guarded event editing."
+git push origin v0.1.1
 ```
 
 Tags matching `v*` run the five package builds. When every build succeeds, the

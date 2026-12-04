@@ -10,10 +10,41 @@ if not directory or directory == "" then
     directory = home .. separator .. ".mcp-reaper" .. separator .. "bridge"
 end
 
-local max_request_bytes = 256 * 1024
+local max_legacy_request_bytes = 256 * 1024
+local max_request_bytes = 1024 * 1024
 local max_notes = 1024
 local poll_interval = 0.05
 local next_poll = 0
+
+local function normalized_path(path)
+    local windows = separator == "\\"
+    local drive = ""
+    if windows then
+        path = path:gsub("\\", "/"):lower()
+        drive = path:match("^(%a:)") or ""
+        path = path:sub(#drive + 1)
+    end
+    local prefix = drive
+    if path:sub(1, 1) == "/" then
+        prefix = prefix .. ((windows and path:sub(1, 2) == "//") and "//" or "/")
+    end
+    local parts = {}
+    for part in path:gmatch("[^/]+") do
+        if part ~= "." then parts[#parts + 1] = part end
+    end
+    return prefix .. table.concat(parts, "/")
+end
+
+-- A newer copy of this bridge can take over the same spool within this REAPER session.
+local owner_section = "mcp-reaper-bridge"
+local owner_key = "spool:" .. normalized_path(directory)
+local owner = reaper.genGuid()
+if reaper.set_action_options then reaper.set_action_options(3) end
+reaper.SetExtState(owner_section, owner_key, owner, false)
+
+local function owns_spool()
+    return reaper.GetExtState(owner_section, owner_key) == owner
+end
 
 local function check(condition, message)
     if not condition then
@@ -206,9 +237,26 @@ local function create_midi_notes(data)
     end)
 end
 
+local bridge_source = debug.getinfo(1, "S").source
+local midi
+
+local function handle_midi(data)
+    if not midi then
+        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+        local json = dofile(source_directory .. "mcp_reaper_json.lua")
+        local load_midi = assert(loadfile(source_directory .. "mcp_reaper_midi.lua"))
+        midi = load_midi(json, check, guid_pattern, item_guid)
+    end
+    return midi(data)
+end
+
 local function handle(body)
     check(body and #body <= max_request_bytes and body:sub(-1) == "\n", "Invalid bridge request.")
     local command, data = body:match("^([a-z_]+)\n(.*)$")
+    if command == "midi_json" then
+        return handle_midi(data)
+    end
+    check(#body <= max_legacy_request_bytes, "Invalid bridge request.")
     if command == "get_project_name" and data == "" then
         local name = reaper.GetProjectName(0)
         check(type(name) == "string", "REAPER could not read the current project name.")
@@ -224,6 +272,7 @@ local function handle(body)
 end
 
 local function respond(filename)
+    if not owns_spool() then return end
     local base = directory .. separator .. filename:sub(1, -5)
     local claimed = base .. ".run"
     if not os.rename(base .. ".req", claimed) then
@@ -260,6 +309,7 @@ local function respond(filename)
 end
 
 local function poll()
+    if not owns_spool() then return end
     local now = reaper.time_precise()
     if now >= next_poll then
         next_poll = now + poll_interval
@@ -271,7 +321,7 @@ local function poll()
             if not filename then
                 break
             end
-            if filename:match("^%d+%-%d+%-%d+%.req$") then
+            if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
                 respond(filename)
             end
             index = index + 1

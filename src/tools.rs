@@ -4,34 +4,73 @@ use serde_json::{Map, Value, json};
 
 use crate::bridge::Bridge;
 
+mod midi;
+
 const MAX_NOTES: usize = 1024;
 const GUID_PATTERN: &str =
     r"^\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}$";
 
 #[derive(Clone, Copy)]
-pub enum Tool {
+pub struct Tool(ToolKind);
+
+#[derive(Clone, Copy)]
+enum ToolKind {
+    Legacy(LegacyTool),
+    Midi(&'static midi::MidiTool),
+}
+
+#[derive(Clone, Copy)]
+enum LegacyTool {
     ProjectName,
     InspectTracks,
     CreateMidiItem,
     CreateMidiNotes,
 }
 
-const TOOLS: [Tool; 4] = [
-    Tool::ProjectName,
-    Tool::InspectTracks,
-    Tool::CreateMidiItem,
-    Tool::CreateMidiNotes,
+const LEGACY_TOOLS: [LegacyTool; 4] = [
+    LegacyTool::ProjectName,
+    LegacyTool::InspectTracks,
+    LegacyTool::CreateMidiItem,
+    LegacyTool::CreateMidiNotes,
 ];
 
 pub fn list() -> Vec<Value> {
-    TOOLS.into_iter().map(Tool::schema).collect()
+    LEGACY_TOOLS
+        .into_iter()
+        .map(LegacyTool::schema)
+        .chain(midi::tools().iter().map(|tool| tool.schema().clone()))
+        .collect()
 }
 
 impl Tool {
     pub fn find(name: &str) -> Option<Self> {
-        TOOLS.into_iter().find(|tool| tool.name() == name)
+        LEGACY_TOOLS
+            .into_iter()
+            .find(|tool| tool.name() == name)
+            .map(ToolKind::Legacy)
+            .or_else(|| {
+                midi::tools()
+                    .iter()
+                    .find(|tool| tool.name() == name)
+                    .map(ToolKind::Midi)
+            })
+            .map(Self)
     }
 
+    pub fn call(self, arguments: &Value, bridge: &Bridge) -> Result<Value, String> {
+        match self.0 {
+            ToolKind::Legacy(tool) => tool.call(
+                arguments
+                    .as_object()
+                    .expect("MCP arguments must be an object"),
+                bridge,
+            ),
+            ToolKind::Midi(tool) => tool.call(arguments, bridge),
+        }
+    }
+}
+
+impl LegacyTool {
     fn name(self) -> &'static str {
         match self {
             Self::ProjectName => "get_project_name",
@@ -98,7 +137,7 @@ impl Tool {
         })
     }
 
-    pub fn call(self, arguments: &Map<String, Value>, bridge: &Bridge) -> Result<Value, String> {
+    fn call(self, arguments: &Map<String, Value>, bridge: &Bridge) -> Result<Value, String> {
         let mut request = format!("{}\n", self.name());
         match self {
             Self::ProjectName | Self::InspectTracks => {
@@ -141,10 +180,14 @@ impl Tool {
             return Ok(json!({ "name": response }));
         }
 
-        match serde_json::from_str(&response) {
-            Ok(value @ Value::Object(_)) => Ok(value),
-            _ => Err("Invalid JSON object from the REAPER bridge.".into()),
-        }
+        parse_bridge_object(&response)
+    }
+}
+
+fn parse_bridge_object(response: &str) -> Result<Value, String> {
+    match serde_json::from_str(response) {
+        Ok(value @ Value::Object(_)) => Ok(value),
+        _ => Err("Invalid JSON object from the REAPER bridge.".into()),
     }
 }
 

@@ -79,9 +79,9 @@ fn dispatch(message: Value, bridge: &Bridge) -> Option<Value> {
             let Some(tool) = params["name"].as_str().and_then(Tool::find) else {
                 return Some(error(id, -32602, "Unknown tool"));
             };
-            let empty_arguments = serde_json::Map::new();
+            let empty_arguments = json!({});
             let arguments = match params.get("arguments") {
-                Some(Value::Object(arguments)) => arguments,
+                Some(arguments @ Value::Object(_)) => arguments,
                 None => &empty_arguments,
                 _ => return Some(error(id, -32602, "Expected arguments object")),
             };

@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 const TRACK_GUID: &str = "{D49FCA96-4D05-4EDF-9811-48B52D059C16}";
 const ITEM_GUID: &str = "{A4911C1C-7BF8-489C-B1E4-D8ACE7820321}";
+const TAKE_GUID: &str = "{31B38869-A542-4621-BFDB-278A9C5E6CCA}";
+const REVISION: &str = "midi-revision-1";
 
 #[test]
 fn lists_tools_and_round_trips_inspection_and_edits() {
@@ -74,6 +76,7 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
 
     assert_eq!(responses.len(), 8);
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.1.1");
     assert_eq!(
         responses[0]["result"]["capabilities"],
         json!({ "tools": {} })
@@ -89,9 +92,19 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
             "get_project_name",
             "inspect_tracks",
             "create_midi_item",
-            "create_midi_notes"
+            "create_midi_notes",
+            "list_midi_takes",
+            "get_midi_take",
+            "convert_midi_positions",
+            "list_midi_events",
+            "edit_midi_events",
+            "get_midi_raw",
+            "replace_midi_raw"
         ]
     );
+    let midi_tools: Vec<Value> =
+        serde_json::from_str(include_str!("../schemas/midi-tools.json")).unwrap();
+    assert_eq!(tools[4..], midi_tools);
     assert_eq!(tools[0]["inputSchema"]["properties"], json!({}));
     assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[2]["annotations"]["readOnlyHint"], false);
@@ -176,6 +189,311 @@ fn reports_invalid_calls_and_cleans_up_a_timeout() {
     assert!(fs::read_dir(spool).unwrap().next().is_none());
 }
 
+#[test]
+fn round_trips_midi_json_requests_and_results() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let identity = json!({
+        "track_guid": TRACK_GUID, "item_guid": ITEM_GUID, "take_guid": TAKE_GUID,
+        "name": "夜\n\"take\"", "active": false, "start_seconds": 2.5,
+        "length_seconds": 2.0, "loop_source": true
+    });
+    let mut metadata = identity.clone();
+    metadata.as_object_mut().unwrap().extend(
+        json!({
+            "source_start_offset_seconds": 0.125, "playrate": 1.5, "source_end_ppq": 3840,
+            "revision": REVISION, "note_count": 6, "channel_count": 2, "text_sysex_count": 1
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    let calls = [
+        (
+            "list_midi_takes",
+            json!({"track_guid": TRACK_GUID, "item_guid": ITEM_GUID, "offset": 0, "limit": 1}),
+            json!({"takes": [identity], "total": 2}),
+        ),
+        ("get_midi_take", json!({"take_guid": TAKE_GUID}), metadata),
+        (
+            "convert_midi_positions",
+            json!({"take_guid": TAKE_GUID, "unit": "item_qn", "positions": [-0.125, 0.25]}),
+            json!({"take_guid": TAKE_GUID, "positions": [
+                {"ppq": -59.5, "project_qn": 2.875, "project_seconds": 2.375, "item_qn": -0.125},
+                {"ppq": 300.5, "project_qn": 3.25, "project_seconds": 2.75, "item_qn": 0.25}
+            ]}),
+        ),
+        (
+            "list_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "note", "offset": 3, "limit": 1}),
+            json!({"take_guid": TAKE_GUID, "revision": REVISION, "kind": "note", "total": 6, "events": [
+                {"index": 3, "start_ppq": 120, "end_ppq": 345, "channel": 16, "pitch": 60,
+                 "velocity": 90, "selected": false, "muted": true}
+            ]}),
+        ),
+        (
+            "list_midi_events",
+            json!({"take_guid": TAKE_GUID, "kind": "channel"}),
+            json!({"take_guid": TAKE_GUID, "revision": REVISION, "kind": "channel", "total": 1, "events": [
+                {"index": 0, "ppq": 10, "status": 176, "channel": 1, "data1": 1, "data2": 30,
+                 "shape": 5, "tension": -0.5, "selected": true, "muted": false}
+            ]}),
+        ),
+        (
+            "list_midi_events",
+            json!({"take_guid": TAKE_GUID, "kind": "text_sysex"}),
+            json!({"take_guid": TAKE_GUID, "revision": REVISION, "kind": "text_sysex", "total": 1, "events": [
+                {"index": 0, "ppq": 0, "type": -2, "data_hex": "ff000a80", "selected": true, "muted": false}
+            ]}),
+        ),
+        (
+            "edit_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "note",
+                "insert": [{"start_ppq": 10, "end_ppq": 100, "channel": 16, "pitch": 64, "velocity": 127,
+                            "selected": false, "muted": false}],
+                "update": [{"index": 0, "start_ppq": 101, "end_ppq": 345, "channel": 1, "pitch": 70,
+                            "velocity": 1, "selected": true, "muted": false}], "delete": [3, 5]
+            }),
+            json!({"take_guid": TAKE_GUID, "revision": "new-revision", "inserted_count": 1, "updated_count": 1, "deleted_count": 2}),
+        ),
+        (
+            "edit_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": "new-revision", "kind": "text_sysex",
+                "insert": [{"ppq": 512, "type": -1, "data_hex": "000aF7ff", "selected": true, "muted": false}]}),
+            json!({"take_guid": TAKE_GUID, "revision": "text-revision", "inserted_count": 1, "updated_count": 0, "deleted_count": 0}),
+        ),
+        (
+            "get_midi_raw",
+            json!({"take_guid": TAKE_GUID}),
+            json!({"take_guid": TAKE_GUID, "revision": "text-revision", "byte_count": 9, "data_hex": "000f00000000000000"}),
+        ),
+        (
+            "replace_midi_raw",
+            json!({"take_guid": TAKE_GUID, "expected_revision": "text-revision", "data_hex": "000F00000000000000"}),
+            json!({"take_guid": TAKE_GUID, "revision": "text-revision", "byte_count": 9}),
+        ),
+    ];
+    let requests: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, arguments, _))| tool_call(index, name, arguments))
+        .collect();
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        let calls = calls.clone();
+        move || {
+            for (name, arguments, output) in calls {
+                reply_to_request(&spool, &midi_request(name, &arguments), &output.to_string());
+            }
+        }
+    });
+
+    let responses = run_server(&spool, "3000", &requests);
+    worker.join().unwrap();
+    assert_eq!(responses.len(), calls.len());
+    for (index, ((name, _, output), response)) in calls.iter().zip(responses).enumerate() {
+        assert_eq!(response["id"], index);
+        assert_eq!(
+            &response["result"]["structuredContent"], output,
+            "{name}: {response}"
+        );
+        let text = response["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(&serde_json::from_str::<Value>(text).unwrap(), output);
+    }
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn rejects_midi_arguments_before_writing_a_request() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let calls = [
+        ("list_midi_takes", json!({"limit": 257})),
+        (
+            "get_midi_take",
+            json!({"take_guid": format!("{TAKE_GUID}\n")}),
+        ),
+        (
+            "convert_midi_positions",
+            json!({"take_guid": TAKE_GUID, "unit": "ppq", "positions": []}),
+        ),
+        (
+            "list_midi_events",
+            json!({"take_guid": TAKE_GUID, "kind": "text_sysex", "expected_revision": ""}),
+        ),
+        (
+            "get_midi_raw",
+            json!({"take_guid": TAKE_GUID, "extra": true}),
+        ),
+        (
+            "replace_midi_raw",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "data_hex": "000f0000000000000"}),
+        ),
+        (
+            "replace_midi_raw",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "data_hex": "00".repeat(262145)}),
+        ),
+        (
+            "edit_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "note", "insert": [], "delete": []}),
+        ),
+        (
+            "edit_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "note", "delete": [1, 1.0]}),
+        ),
+        (
+            "edit_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "channel", "insert": [
+                {"ppq": 12, "status": 192, "channel": 1, "data1": 17, "data2": 1,
+                 "shape": 0, "tension": 0, "selected": false, "muted": false}
+            ]}),
+        ),
+        (
+            "edit_midi_events",
+            json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "text_sysex", "insert": [
+                {"ppq": 12, "type": -2, "data_hex": "ff", "selected": false, "muted": false}
+            ]}),
+        ),
+    ];
+    let requests: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, arguments))| tool_call(index, name, arguments))
+        .collect();
+    let responses = run_server(&spool, "100", &requests);
+    assert_eq!(responses.len(), calls.len());
+    for ((name, _), response) in calls.iter().zip(responses) {
+        assert_eq!(response["result"]["isError"], true, "{name}: {response}");
+        let message = response["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.starts_with("Invalid arguments"),
+            "{name}: {message}"
+        );
+        assert!(
+            message.len() < 1024,
+            "{name}: validation echoed the request"
+        );
+    }
+    assert!(!spool.exists());
+}
+
+#[test]
+fn transports_raw_midi_at_the_size_limit() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let get = json!({"take_guid": TAKE_GUID});
+    let raw_hex = "f1".repeat(262144);
+    let replace =
+        json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "data_hex": raw_hex});
+    let raw_response = json!({"take_guid": TAKE_GUID, "revision": REVISION, "byte_count": 262144, "data_hex": raw_hex});
+    let replace_response =
+        json!({"take_guid": TAKE_GUID, "revision": "next", "byte_count": 262144});
+    let worker = thread::spawn({
+        let (spool, get, replace) = (spool.clone(), get.clone(), replace.clone());
+        let (raw_response, replace_response) = (raw_response.clone(), replace_response.clone());
+        move || {
+            reply_to_request(
+                &spool,
+                &midi_request("get_midi_raw", &get),
+                &raw_response.to_string(),
+            );
+            reply_to_request(
+                &spool,
+                &midi_request("replace_midi_raw", &replace),
+                &replace_response.to_string(),
+            );
+        }
+    });
+    let responses = run_server(
+        &spool,
+        "3000",
+        &[
+            tool_call(1, "get_midi_raw", &get),
+            tool_call(2, "replace_midi_raw", &replace),
+        ],
+    );
+    worker.join().unwrap();
+    assert!(responses[0]["result"]["structuredContent"] == raw_response);
+    assert_eq!(
+        responses[1]["result"]["structuredContent"],
+        replace_response
+    );
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn reports_midi_bridge_errors_and_distinguishes_write_timeouts() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let edit = json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "kind": "note", "delete": [0]});
+    let worker = thread::spawn({
+        let (spool, edit) = (spool.clone(), edit.clone());
+        move || {
+            send_bridge_response(
+                &spool,
+                &midi_request("edit_midi_events", &edit),
+                "error\nMIDI take revision changed",
+            );
+            reply_to_request(&spool, &midi_request("edit_midi_events", &edit), "{}");
+            send_bridge_response(
+                &spool,
+                &midi_request("edit_midi_events", &edit),
+                "incomplete reply",
+            );
+        }
+    });
+    let responses = run_server(
+        &spool,
+        "250",
+        &[
+            tool_call(1, "edit_midi_events", &edit),
+            tool_call(2, "edit_midi_events", &edit),
+            tool_call(3, "edit_midi_events", &edit),
+            tool_call(4, "get_midi_take", &json!({"take_guid": TAKE_GUID})),
+            tool_call(5, "edit_midi_events", &edit),
+            tool_call(
+                6,
+                "replace_midi_raw",
+                &json!({"take_guid": TAKE_GUID, "expected_revision": REVISION, "data_hex": "000f00000000000000"}),
+            ),
+        ],
+    );
+    worker.join().unwrap();
+    let errors: Vec<_> = responses
+        .iter()
+        .map(|response| {
+            assert_eq!(response["result"]["isError"], true, "{response}");
+            response["result"]["content"][0]["text"].as_str().unwrap()
+        })
+        .collect();
+    assert!(errors[0].contains("MIDI take revision changed"));
+    assert!(!errors[0].contains("The edit may have been applied"));
+    assert!(errors[1].contains("Invalid result from the REAPER bridge"));
+    assert!(errors[1].contains("The edit may have been applied"));
+    assert!(errors[2].contains("invalid bridge response"));
+    assert!(errors[2].contains("The edit may have been applied"));
+    assert!(errors[3].contains("timed out waiting for REAPER"));
+    assert!(!errors[3].contains("The edit may have been applied"));
+    for message in &errors[4..] {
+        assert!(message.contains("timed out waiting for REAPER"));
+        assert!(message.contains("The edit may have been applied"));
+    }
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+fn tool_call(id: usize, name: &str, arguments: &Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+        "name": name, "arguments": arguments
+    }})
+}
+
+fn midi_request(name: &str, arguments: &Value) -> String {
+    format!(
+        "midi_json\n{}\n",
+        json!({"tool": name, "arguments": arguments})
+    )
+}
+
 fn run_server(spool: &Path, timeout_ms: &str, requests: &[Value]) -> Vec<Value> {
     let mut server = Command::new(env!("CARGO_BIN_EXE_mcp-reaper"))
         .arg("--bridge-dir")
@@ -186,12 +504,14 @@ fn run_server(spool: &Path, timeout_ms: &str, requests: &[Value]) -> Vec<Value> 
         .spawn()
         .unwrap();
     let mut input = server.stdin.take().unwrap();
-    for request in requests {
-        writeln!(input, "{request}").unwrap();
-    }
-    drop(input);
-
-    let output = server.wait_with_output().unwrap();
+    let output = thread::scope(|scope| {
+        scope.spawn(move || {
+            for request in requests {
+                writeln!(input, "{request}").unwrap();
+            }
+        });
+        server.wait_with_output().unwrap()
+    });
     assert!(output.status.success());
     String::from_utf8(output.stdout)
         .unwrap()
@@ -201,6 +521,10 @@ fn run_server(spool: &Path, timeout_ms: &str, requests: &[Value]) -> Vec<Value> 
 }
 
 fn reply_to_request(spool: &Path, expected: &str, body: &str) {
+    send_bridge_response(spool, expected, &format!("ok\n{body}"));
+}
+
+fn send_bridge_response(spool: &Path, expected: &str, response: &str) {
     let started = Instant::now();
     loop {
         if let Ok(files) = fs::read_dir(spool) {
@@ -210,7 +534,7 @@ fn reply_to_request(spool: &Path, expected: &str, body: &str) {
                     let claimed = path.with_extension("run");
                     fs::rename(&path, &claimed).unwrap();
                     assert_eq!(fs::read_to_string(&claimed).unwrap(), expected);
-                    fs::write(path.with_extension("reply"), format!("ok\n{body}")).unwrap();
+                    fs::write(path.with_extension("reply"), response).unwrap();
                     fs::rename(path.with_extension("reply"), path.with_extension("res")).unwrap();
                     // The client may consume the response and remove the claim first.
                     let _ = fs::remove_file(claimed);

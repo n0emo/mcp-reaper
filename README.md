@@ -2,7 +2,8 @@
 
 A small Rust MCP server connected to REAPER through a Lua bridge.
 
-Inspect the active project and tracks, create MIDI items, and insert MIDI notes.
+Inspect the active project and tracks, create MIDI items, and read or edit MIDI
+notes, channel events, text, SysEx, and packed source data.
 Python, native REAPER extensions, and Lua socket modules are not required.
 
 ```text
@@ -18,7 +19,8 @@ MCP client  <-- stdio -->  Rust executable
 Download the package for your operating system and CPU from
 [GitHub Releases](https://github.com/n0emo/mcp-reaper/releases).
 Development packages are also available as GitHub Actions artifacts.
-Extract the executable and `bridge` directory together.
+Extract the executable and the complete `bridge` directory together. The Lua
+modules in that directory are required alongside the main script.
 
 1. Open REAPER's **Actions → Show action list**.
 2. Choose **New action → Load ReaScript** and select
@@ -49,6 +51,17 @@ JSON. Your client's configuration format may differ.
 | `inspect_tracks` | List regular tracks with names, GUIDs, and 1-based positions. |
 | `create_midi_item` | Create an empty MIDI item on a track identified by GUID. |
 | `create_midi_notes` | Insert a validated batch of notes in an item's active MIDI take. |
+| `list_midi_takes` | Discover active and inactive MIDI takes, optionally filtered by track or item. |
+| `get_midi_take` | Read a take's placement, source bounds, event counts, and revision. |
+| `convert_midi_positions` | Convert between source ticks, project seconds, and quarter-note positions. |
+| `list_midi_events` | Read notes, channel events, or text/SysEx in bounded pages. |
+| `edit_midi_events` | Insert, update, and delete an event family in one validated batch. |
+| `get_midi_raw` | Read the native packed MIDI source as hexadecimal bytes. |
+| `replace_midi_raw` | Replace a packed source after validating its revision, framing, and bounds. |
+
+The seven MIDI editing schemas are defined in
+[schemas/midi-tools.json](schemas/midi-tools.json). See
+[the MIDI editing reference](docs/midi-tools.md) for all fields and limits.
 
 ### Project name
 
@@ -109,6 +122,35 @@ history before retrying: a missing reply does not prove that the edit failed.
 For existing pooled or looped MIDI items, REAPER's normal source-sharing behavior
 applies. New items are the simplest starting point.
 
+### Edit existing MIDI
+
+1. Call `list_midi_takes` to discover the target `take_guid`.
+2. Call `list_midi_events` with that GUID and `kind: "note"`. Retain the returned
+   `revision` and event indexes.
+3. Copy a complete event row, change the desired fields, and pass it in the
+   `update` array of `edit_midi_events`, with the same `take_guid`, `kind`, and
+   `expected_revision`.
+
+The editing interface uses integer source PPQ ticks. Use
+`convert_midi_positions` to translate musical or timeline positions. MIDI
+channels remain 1–16. Selection, muting, transposition, quantization, and
+humanization can be expressed by updating the corresponding event fields.
+
+Indexes belong to the revision that produced them. After a successful edit,
+read again before applying another indexed edit. A stale revision is rejected.
+Each batch is validated before mutation, groups its changes into one undo
+entry, and restores the MIDI snapshot if REAPER reports an editing failure.
+
+Source edits affect pooled copies and loop repetitions. Typed edits keep the
+source length fixed. Raw replacement preserves the terminal record and source
+end, and is limited to 262,144 decoded bytes per call.
+
+### Update from v0.1.0
+
+Replace the executable and the complete bridge directory. Stop the old bridge
+in REAPER's Actions window, then run the updated script once. If you configured
+a startup loader, update the bridge files at the path that loader uses.
+
 ## Bridge settings
 
 Both processes use the same local directory by default:
@@ -142,6 +184,20 @@ just test
 just build
 ```
 
+Install the executable into Cargo's binary directory with:
+
+```bash
+cargo install --path .
+```
+
+Optional tests against a real, isolated REAPER instance require Python 3.10+
+and REAPER on `PATH`:
+
+```bash
+just test-reaper
+just test-midi
+```
+
 The `justfile` lists common tasks and separates related recipes with blank lines.
 See [build instructions](docs/build.md) for cross-compilation, c3c SDK setup, and
 package commands.
@@ -161,7 +217,7 @@ The current server implements a deliberately small MCP stdio surface with
 
 ## Agent guidance
 
-[SKILL.md](SKILL.md) describes how an agent should use the four tools, including
+[SKILL.md](SKILL.md) describes how an agent should use the tools, including
 GUIDs, timing units, note validation, and recovery after an uncertain edit.
 It is included in every binary package.
 

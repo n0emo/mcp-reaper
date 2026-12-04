@@ -35,3 +35,7 @@ cross target:
 # Build and archive a release for the target triple, or for the host by default.
 package target="":
     bash scripts/package.sh "$1"
+
+# Exercise take discovery and MIDI editing in an isolated REAPER instance.
+test-midi: build
+    python3 scripts/test-midi.py

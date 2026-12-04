@@ -1,6 +1,9 @@
 # Roadmap to full REAPER Lua coverage
 
-The starting tool set is `get_project_name`, `inspect_tracks`, `create_midi_item`, and `create_midi_notes`.
+The original tools are `get_project_name`, `inspect_tracks`, `create_midi_item`, and `create_midi_notes`.
+Version 0.1.1 adds take discovery, timing conversion, paginated event inspection, revision-guarded event editing,
+and packed MIDI reads/replacement. See the [MIDI schemas](schemas/midi-tools.json) and
+[editing reference](docs/midi-tools.md) for the implemented surface and its bounds.
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
 execution context. The milestones below are future work.
 
