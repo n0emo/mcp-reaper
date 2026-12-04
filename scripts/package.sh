@@ -23,10 +23,7 @@ mkdir -p -- "$staging/$name/bridge" "$staging/$name/docs"
 cp -- "$target_dir/$target/release/$executable" "$staging/$name/"
 cp -- bridge/mcp_reaper_bridge.lua "$staging/$name/bridge/"
 cp -- docs/build.md "$staging/$name/docs/"
-cp -- README.md TODO.md "$staging/$name/"
-if [[ -f LICENSE ]]; then
-    cp -- LICENSE "$staging/$name/"
-fi
+cp -- README.md TODO.md SKILL.md LICENSE "$staging/$name/"
 
 archive="$name.$extension"
 if [[ $extension == zip ]]; then

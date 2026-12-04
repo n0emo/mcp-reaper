@@ -46,6 +46,7 @@ just package aarch64-apple-darwin
 Archives and SHA-256 files are written to `dist/`. Each archive contains the
 executable, the Lua bridge under `bridge/`, and instructions. The GitHub
 Actions **Packages** workflow uploads an artifact for each target below.
+Every package includes the MIT license and the agent's `SKILL.md` guidance.
 
 | Target | Build host | Archive |
 | --- | --- | --- |
@@ -54,3 +55,19 @@ Actions **Packages** workflow uploads an artifact for each target below.
 | Windows x86_64 | Linux x86_64 with c3c SDK | `.zip` |
 | Windows ARM64 | Linux x86_64 with c3c SDK | `.zip` |
 | macOS ARM64 | Linux x86_64 with c3c SDK | `.tar.gz` |
+
+## Publish a release
+
+Update the Cargo package version before releasing a new version. Create an
+annotated version tag on the release commit and push it:
+
+```sh
+git tag -a v0.1.0 -m "Initial release: project inspection and MIDI editing."
+git push origin v0.1.0
+```
+
+Tags matching `v*` run the five package builds. When every build succeeds, the
+release job checks all five SHA-256 files and creates a GitHub Release containing
+the archives and their checksums. The annotated tag supplies the release notes.
+Only this job has permission to write release assets; branch and pull-request
+builds publish Actions artifacts.

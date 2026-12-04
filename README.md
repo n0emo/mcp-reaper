@@ -15,8 +15,10 @@ MCP client  <-- stdio -->  Rust executable
 
 ## Install
 
-Download the package for your operating system and CPU from the repository's
-GitHub Actions artifacts. Extract the executable and `bridge` directory together.
+Download the package for your operating system and CPU from
+[GitHub Releases](https://github.com/n0emo/mcp-reaper/releases).
+Development packages are also available as GitHub Actions artifacts.
+Extract the executable and `bridge` directory together.
 
 1. Open REAPER's **Actions → Show action list**.
 2. Choose **New action → Load ReaScript** and select
@@ -156,3 +158,13 @@ and are not included in application packages.
 
 The current server implements a deliberately small MCP stdio surface with
 `serde_json`. Future features and protocol work are tracked in [TODO.md](TODO.md).
+
+## Agent guidance
+
+[SKILL.md](SKILL.md) describes how an agent should use the four tools, including
+GUIDs, timing units, note validation, and recovery after an uncertain edit.
+It is included in every binary package.
+
+## License
+
+[MIT](LICENSE), copyright 2026 Albert Shefner.

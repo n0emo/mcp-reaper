@@ -2,6 +2,10 @@ name: Packages
 
 on:
   push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
 
@@ -76,3 +80,35 @@ jobs:
           name: mcp-reaper-${{ matrix.target }}
           path: dist/mcp-reaper-${{ matrix.target }}.*
           if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all target packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mcp-reaper-*
+          merge-multiple: true
+          path: dist
+
+      - name: Verify all five packages
+        working-directory: dist
+        run: |
+          test "$(find . -maxdepth 1 -name '*.sha256' | wc -l)" -eq 5
+          sha256sum --check ./*.sha256
+
+      - name: Publish packages and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/* \
+            --verify-tag \
+            --title "mcp-reaper $RELEASE_TAG" \
+            --notes-from-tag
