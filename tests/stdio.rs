@@ -76,7 +76,10 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
 
     assert_eq!(responses.len(), 8);
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.1.1");
+    assert_eq!(
+        responses[0]["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
     assert_eq!(
         responses[0]["result"]["capabilities"],
         json!({ "tools": {} })
@@ -87,7 +90,7 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert_eq!(
-        names,
+        &names[..11],
         [
             "get_project_name",
             "inspect_tracks",
@@ -104,7 +107,13 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
     );
     let midi_tools: Vec<Value> =
         serde_json::from_str(include_str!("../schemas/midi-tools.json")).unwrap();
-    assert_eq!(tools[4..], midi_tools);
+    assert_eq!(tools[4..11], midi_tools);
+    let track_tools: Vec<Value> =
+        serde_json::from_str(include_str!("../schemas/track-tools.json")).unwrap();
+    assert_eq!(tools[11..11 + track_tools.len()], track_tools);
+    let execution_tools: Vec<Value> =
+        serde_json::from_str(include_str!("../schemas/execution-tools.json")).unwrap();
+    assert_eq!(tools[11 + track_tools.len()..], execution_tools);
     assert_eq!(tools[0]["inputSchema"]["properties"], json!({}));
     assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[2]["annotations"]["readOnlyHint"], false);
@@ -477,6 +486,141 @@ fn reports_midi_bridge_errors_and_distinguishes_write_timeouts() {
     for message in &errors[4..] {
         assert!(message.contains("timed out waiting for REAPER"));
         assert!(message.contains("The edit may have been applied"));
+    }
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn track_schemas_route_calls_and_guard_writes() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let calls = [
+        (
+            "list_tracks",
+            json!({"include_master": true}),
+            json!({"tracks": [], "total": 0, "revision": "track-1"}),
+        ),
+        (
+            "list_track_fx",
+            json!({"track_guid": TRACK_GUID, "chain": "input"}),
+            json!({"effects": [], "total": 0, "revision": "track-1"}),
+        ),
+        (
+            "list_track_envelope_points",
+            json!({"track_guid": TRACK_GUID, "envelope_guid": ITEM_GUID}),
+            json!({"points": [], "total": 0, "revision": "track-1"}),
+        ),
+        (
+            "delete_track_route",
+            json!({"track_guid": TRACK_GUID, "category": "send", "index": 0,
+                                     "expected_revision": "track-1"}),
+            json!({"revision": "track-2"}),
+        ),
+    ];
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        let calls = calls.clone();
+        move || {
+            for (name, arguments, result) in calls {
+                let request = format!(
+                    "track_json\n{}\n",
+                    json!({"tool": name, "arguments": arguments})
+                );
+                reply_to_request(&spool, &request, &result.to_string());
+            }
+        }
+    });
+    let requests: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(i, (name, args, _))| tool_call(i, name, args))
+        .collect();
+    let responses = run_server(&spool, "3000", &requests);
+    worker.join().unwrap();
+    for ((name, _, result), response) in calls.iter().zip(responses) {
+        assert_eq!(
+            &response["result"]["structuredContent"], result,
+            "{name}: {response}"
+        );
+    }
+    let invalid = [
+        tool_call(0, "delete_track", &json!({"track_guid": TRACK_GUID})),
+        tool_call(
+            1,
+            "set_track",
+            &json!({"track_guid": TRACK_GUID, "expected_revision": "x", "properties": {"channels": 3}}),
+        ),
+        tool_call(
+            2,
+            "set_track_fx",
+            &json!({"track_guid": TRACK_GUID, "fx_guid": ITEM_GUID, "expected_revision": "x"}),
+        ),
+        tool_call(
+            3,
+            "set_track_fx_parameters",
+            &json!({"track_guid": TRACK_GUID, "fx_guid": ITEM_GUID,
+            "expected_revision": "x", "parameters": [{"index": 0, "normalized": 1.1}]}),
+        ),
+        tool_call(
+            4,
+            "list_track_routes",
+            &json!({"track_guid": TRACK_GUID, "category": "unknown"}),
+        ),
+    ];
+    for response in run_server(&spool, "50", &invalid) {
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(
+            response["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Invalid arguments")
+        );
+    }
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn returns_lua_execution_outcomes_and_rejects_bad_limits() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let arguments = json!({"source": "return args, nil", "args": {"empty": [], "missing": null}, "instruction_limit": 1000});
+    let output = json!({"status": "ok", "started": true, "values": [{"empty": [], "missing": null}, null],
+                        "log": "", "log_truncated": false, "revision": "track-1"});
+    let worker = thread::spawn({
+        let (spool, arguments, output) = (spool.clone(), arguments.clone(), output.clone());
+        move || {
+            reply_to_request(
+                &spool,
+                &format!(
+                    "execution_json\n{}\n",
+                    json!({"tool": "execute_lua", "arguments": arguments})
+                ),
+                &output.to_string(),
+            )
+        }
+    });
+    let replies = run_server(&spool, "3000", &[tool_call(1, "execute_lua", &arguments)]);
+    worker.join().unwrap();
+    assert_eq!(replies[0]["result"]["structuredContent"], output);
+    let invalid = [
+        json!({"source": ""}),
+        json!({"source": "return 1", "instruction_limit": 999}),
+        json!({"source": "return 1", "source_name": "bad\nlabel"}),
+        json!({"source": "return 1", "unexpected": true}),
+    ];
+    let requests: Vec<_> = invalid
+        .iter()
+        .enumerate()
+        .map(|(i, args)| tool_call(i, "execute_lua", args))
+        .collect();
+    for reply in run_server(&spool, "100", &requests) {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Invalid arguments")
+        );
     }
     assert!(fs::read_dir(spool).unwrap().next().is_none());
 }

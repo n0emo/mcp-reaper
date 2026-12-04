@@ -1,0 +1,5115 @@
+[
+  {
+    "name": "list_tracks",
+    "description": "List tracks in project order with zero-based regular indexes and folder depth. Include the master for its GUID (index -1).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "include_master": {
+          "type": "boolean",
+          "default": false
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "tracks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "track_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": -1
+              },
+              "is_master": {
+                "type": "boolean"
+              },
+              "folder_depth": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "folder_delta": {
+                "type": "integer",
+                "maximum": 1
+              },
+              "selected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "track_guid",
+              "name",
+              "index",
+              "is_master",
+              "folder_depth",
+              "folder_delta",
+              "selected"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "tracks",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_track",
+    "description": "Read the track, its position, folder structure and applicable mixer, panel and recording properties.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track": {
+          "type": "object",
+          "properties": {
+            "track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "is_master": {
+              "type": "boolean"
+            },
+            "folder_depth": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "folder_delta": {
+              "type": "integer",
+              "maximum": 1
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "properties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "integer"
+                },
+                "selected": {
+                  "type": "boolean"
+                },
+                "mute": {
+                  "type": "boolean"
+                },
+                "solo": {
+                  "type": "integer"
+                },
+                "volume": {
+                  "type": "number"
+                },
+                "pan": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "dual_pan_left": {
+                  "type": "number"
+                },
+                "dual_pan_right": {
+                  "type": "number"
+                },
+                "pan_mode": {
+                  "type": "integer"
+                },
+                "phase": {
+                  "type": "boolean"
+                },
+                "channels": {
+                  "type": "integer"
+                },
+                "folder_compact": {
+                  "type": "integer"
+                },
+                "show_tcp": {
+                  "type": "boolean"
+                },
+                "show_mcp": {
+                  "type": "boolean"
+                },
+                "record_arm": {
+                  "type": "boolean"
+                },
+                "record_input": {
+                  "type": "integer"
+                },
+                "record_mode": {
+                  "type": "integer"
+                },
+                "record_monitor": {
+                  "type": "integer"
+                },
+                "automation_mode": {
+                  "type": "integer"
+                },
+                "main_send": {
+                  "type": "boolean"
+                },
+                "main_send_offset": {
+                  "type": "integer"
+                },
+                "main_send_channels": {
+                  "type": "integer"
+                },
+                "fx_enabled": {
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "play_offset": {
+                  "type": "number"
+                },
+                "play_offset_flags": {
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "track_guid",
+            "name",
+            "index",
+            "is_master",
+            "folder_depth",
+            "folder_delta",
+            "selected",
+            "properties"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_track",
+    "description": "Insert a regular track at a zero-based index, defaulting to the end. Apply optional properties in the same undo step.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "properties": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "color": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 33554431,
+              "description": "Native OS color including the 0x1000000 custom-color flag."
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "mute": {
+              "type": "boolean"
+            },
+            "solo": {
+              "type": "integer",
+              "enum": [
+                0,
+                1,
+                2,
+                5,
+                6
+              ]
+            },
+            "volume": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000,
+              "description": "Linear trim gain; 1 is unity."
+            },
+            "pan": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "width": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "dual_pan_left": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "dual_pan_right": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "pan_mode": {
+              "type": "integer",
+              "enum": [
+                -1,
+                0,
+                3,
+                5,
+                6
+              ]
+            },
+            "phase": {
+              "type": "boolean"
+            },
+            "channels": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 128,
+              "multipleOf": 2
+            },
+            "folder_compact": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "show_tcp": {
+              "type": "boolean"
+            },
+            "show_mcp": {
+              "type": "boolean"
+            },
+            "record_arm": {
+              "type": "boolean"
+            },
+            "record_input": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 6143,
+              "description": "REAPER I_RECINPUT audio/MIDI bit field; -1 disables input."
+            },
+            "record_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "record_monitor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "automation_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "main_send": {
+              "type": "boolean"
+            },
+            "main_send_offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "main_send_channels": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "fx_enabled": {
+              "type": "boolean"
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8192
+            },
+            "play_offset": {
+              "type": "number",
+              "minimum": -2147483647,
+              "maximum": 2147483647
+            },
+            "play_offset_flags": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track": {
+          "type": "object",
+          "properties": {
+            "track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "is_master": {
+              "type": "boolean"
+            },
+            "folder_depth": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "folder_delta": {
+              "type": "integer",
+              "maximum": 1
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "properties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "integer"
+                },
+                "selected": {
+                  "type": "boolean"
+                },
+                "mute": {
+                  "type": "boolean"
+                },
+                "solo": {
+                  "type": "integer"
+                },
+                "volume": {
+                  "type": "number"
+                },
+                "pan": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "dual_pan_left": {
+                  "type": "number"
+                },
+                "dual_pan_right": {
+                  "type": "number"
+                },
+                "pan_mode": {
+                  "type": "integer"
+                },
+                "phase": {
+                  "type": "boolean"
+                },
+                "channels": {
+                  "type": "integer"
+                },
+                "folder_compact": {
+                  "type": "integer"
+                },
+                "show_tcp": {
+                  "type": "boolean"
+                },
+                "show_mcp": {
+                  "type": "boolean"
+                },
+                "record_arm": {
+                  "type": "boolean"
+                },
+                "record_input": {
+                  "type": "integer"
+                },
+                "record_mode": {
+                  "type": "integer"
+                },
+                "record_monitor": {
+                  "type": "integer"
+                },
+                "automation_mode": {
+                  "type": "integer"
+                },
+                "main_send": {
+                  "type": "boolean"
+                },
+                "main_send_offset": {
+                  "type": "integer"
+                },
+                "main_send_channels": {
+                  "type": "integer"
+                },
+                "fx_enabled": {
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "play_offset": {
+                  "type": "number"
+                },
+                "play_offset_flags": {
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "track_guid",
+            "name",
+            "index",
+            "is_master",
+            "folder_depth",
+            "folder_delta",
+            "selected",
+            "properties"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track",
+    "description": "Change one or more track properties and read back the resulting track. Master-track properties depend on REAPER.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "properties": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "color": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 33554431,
+              "description": "Native OS color including the 0x1000000 custom-color flag."
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "mute": {
+              "type": "boolean"
+            },
+            "solo": {
+              "type": "integer",
+              "enum": [
+                0,
+                1,
+                2,
+                5,
+                6
+              ]
+            },
+            "volume": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000,
+              "description": "Linear trim gain; 1 is unity."
+            },
+            "pan": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "width": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "dual_pan_left": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "dual_pan_right": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "pan_mode": {
+              "type": "integer",
+              "enum": [
+                -1,
+                0,
+                3,
+                5,
+                6
+              ]
+            },
+            "phase": {
+              "type": "boolean"
+            },
+            "channels": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 128,
+              "multipleOf": 2
+            },
+            "folder_compact": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "show_tcp": {
+              "type": "boolean"
+            },
+            "show_mcp": {
+              "type": "boolean"
+            },
+            "record_arm": {
+              "type": "boolean"
+            },
+            "record_input": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 6143,
+              "description": "REAPER I_RECINPUT audio/MIDI bit field; -1 disables input."
+            },
+            "record_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            },
+            "record_monitor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "automation_mode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "main_send": {
+              "type": "boolean"
+            },
+            "main_send_offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "main_send_channels": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 128
+            },
+            "fx_enabled": {
+              "type": "boolean"
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8192
+            },
+            "play_offset": {
+              "type": "number",
+              "minimum": -2147483647,
+              "maximum": 2147483647
+            },
+            "play_offset_flags": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "properties",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track": {
+          "type": "object",
+          "properties": {
+            "track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "is_master": {
+              "type": "boolean"
+            },
+            "folder_depth": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "folder_delta": {
+              "type": "integer",
+              "maximum": 1
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "properties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "integer"
+                },
+                "selected": {
+                  "type": "boolean"
+                },
+                "mute": {
+                  "type": "boolean"
+                },
+                "solo": {
+                  "type": "integer"
+                },
+                "volume": {
+                  "type": "number"
+                },
+                "pan": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "dual_pan_left": {
+                  "type": "number"
+                },
+                "dual_pan_right": {
+                  "type": "number"
+                },
+                "pan_mode": {
+                  "type": "integer"
+                },
+                "phase": {
+                  "type": "boolean"
+                },
+                "channels": {
+                  "type": "integer"
+                },
+                "folder_compact": {
+                  "type": "integer"
+                },
+                "show_tcp": {
+                  "type": "boolean"
+                },
+                "show_mcp": {
+                  "type": "boolean"
+                },
+                "record_arm": {
+                  "type": "boolean"
+                },
+                "record_input": {
+                  "type": "integer"
+                },
+                "record_mode": {
+                  "type": "integer"
+                },
+                "record_monitor": {
+                  "type": "integer"
+                },
+                "automation_mode": {
+                  "type": "integer"
+                },
+                "main_send": {
+                  "type": "boolean"
+                },
+                "main_send_offset": {
+                  "type": "integer"
+                },
+                "main_send_channels": {
+                  "type": "integer"
+                },
+                "fx_enabled": {
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "play_offset": {
+                  "type": "number"
+                },
+                "play_offset_flags": {
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "track_guid",
+            "name",
+            "index",
+            "is_master",
+            "folder_depth",
+            "folder_delta",
+            "selected",
+            "properties"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "move_track",
+    "description": "Move a regular track to its final zero-based index and return its current position.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "index",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track": {
+          "type": "object",
+          "properties": {
+            "track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "is_master": {
+              "type": "boolean"
+            },
+            "folder_depth": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "folder_delta": {
+              "type": "integer",
+              "maximum": 1
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "properties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "integer"
+                },
+                "selected": {
+                  "type": "boolean"
+                },
+                "mute": {
+                  "type": "boolean"
+                },
+                "solo": {
+                  "type": "integer"
+                },
+                "volume": {
+                  "type": "number"
+                },
+                "pan": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "dual_pan_left": {
+                  "type": "number"
+                },
+                "dual_pan_right": {
+                  "type": "number"
+                },
+                "pan_mode": {
+                  "type": "integer"
+                },
+                "phase": {
+                  "type": "boolean"
+                },
+                "channels": {
+                  "type": "integer"
+                },
+                "folder_compact": {
+                  "type": "integer"
+                },
+                "show_tcp": {
+                  "type": "boolean"
+                },
+                "show_mcp": {
+                  "type": "boolean"
+                },
+                "record_arm": {
+                  "type": "boolean"
+                },
+                "record_input": {
+                  "type": "integer"
+                },
+                "record_mode": {
+                  "type": "integer"
+                },
+                "record_monitor": {
+                  "type": "integer"
+                },
+                "automation_mode": {
+                  "type": "integer"
+                },
+                "main_send": {
+                  "type": "boolean"
+                },
+                "main_send_offset": {
+                  "type": "integer"
+                },
+                "main_send_channels": {
+                  "type": "integer"
+                },
+                "fx_enabled": {
+                  "type": "boolean"
+                },
+                "height": {
+                  "type": "integer"
+                },
+                "play_offset": {
+                  "type": "number"
+                },
+                "play_offset_flags": {
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "track_guid",
+            "name",
+            "index",
+            "is_master",
+            "folder_depth",
+            "folder_delta",
+            "selected",
+            "properties"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_track",
+    "description": "Delete a regular track and its contents, including items, envelopes and FX.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_folder_structure",
+    "description": "Set folder deltas simultaneously. Positive one opens a folder, zero leaves depth unchanged, and negative integers close levels. The resulting tree must balance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tracks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "track_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "folder_delta": {
+                "type": "integer",
+                "minimum": -2147483647,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "track_guid",
+              "folder_delta"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "tracks",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_track_property",
+    "description": "Read a documented track scalar or string attribute by native name, including MIDI hardware I/O, lanes, layouts, razor edits and P_EXT fields.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "number",
+            "string"
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "key",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "maxLength": 65536,
+              "pattern": "^[^\\u0000]*$"
+            }
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "value",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_property",
+    "description": "Set a supported writable native scalar or string track attribute. REAPER pointer and GUID fields and structural folder writes are excluded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[^\\u0000\\r\\n]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "number",
+            "string"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "maxLength": 65536,
+              "pattern": "^[^\\u0000]*$"
+            }
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "key",
+        "kind",
+        "value",
+        "expected_revision"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "string"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "maxLength": 65536,
+            "pattern": "^[^\\u0000]*$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": {
+            "type": "number"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "const": "D_VOL"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              },
+              "value": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "const": "D_PANLAW"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              },
+              "value": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1000
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "const": "I_RECINPUT"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              },
+              "value": {
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 6143
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "const": "I_RECMODE"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              },
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "const": "I_HEIGHTOVERRIDE"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              },
+              "value": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8192
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "key": {
+                "const": "D_PLAY_OFFSET"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "number"
+              },
+              "value": {
+                "type": "number",
+                "minimum": -2147483647,
+                "maximum": 2147483647
+              }
+            }
+          }
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "maxLength": 65536,
+              "pattern": "^[^\\u0000]*$"
+            }
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "value",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_track_state_chunk",
+    "description": "Read the native track state as hexadecimal bytes (maximum 262144 bytes). Includes media items and FX state present in the track chunk.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "byte_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        },
+        "data_hex": {
+          "type": "string",
+          "maxLength": 524288,
+          "pattern": "^(?:[0-9A-Fa-f]{2})+$",
+          "minLength": 2
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "byte_count",
+        "data_hex",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_state_chunk",
+    "description": "Apply a bounded native track chunk to its original track. Preserve its identity and respect structural constraints. Inspect the new state after writing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "data_hex": {
+          "type": "string",
+          "maxLength": 524288,
+          "pattern": "^(?:[0-9A-Fa-f]{2})+$",
+          "minLength": 2
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "data_hex",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "byte_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "byte_count",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_track_groups",
+    "description": "Read native track group memberships. Bits 0–31 of low cover groups 1–32; bits 0–31 of high cover groups 33–64.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string",
+                "enum": [
+                  "MEDIA_EDIT_LEAD",
+                  "MEDIA_EDIT_FOLLOW",
+                  "VOLUME_LEAD",
+                  "VOLUME_FOLLOW",
+                  "VOLUME_VCA_LEAD",
+                  "VOLUME_VCA_FOLLOW",
+                  "PAN_LEAD",
+                  "PAN_FOLLOW",
+                  "WIDTH_LEAD",
+                  "WIDTH_FOLLOW",
+                  "MUTE_LEAD",
+                  "MUTE_FOLLOW",
+                  "SOLO_LEAD",
+                  "SOLO_FOLLOW",
+                  "RECARM_LEAD",
+                  "RECARM_FOLLOW",
+                  "POLARITY_LEAD",
+                  "POLARITY_FOLLOW",
+                  "AUTOMODE_LEAD",
+                  "AUTOMODE_FOLLOW",
+                  "VOLUME_REVERSE",
+                  "PAN_REVERSE",
+                  "WIDTH_REVERSE",
+                  "NO_LEAD_WHEN_FOLLOW",
+                  "VOLUME_VCA_FOLLOW_ISPREFX"
+                ]
+              },
+              "low": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "high": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            },
+            "required": [
+              "group",
+              "low",
+              "high"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 25,
+          "minItems": 0
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "groups",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_group",
+    "description": "Replace both 32-bit membership masks for one group role on a track. A set bit enables membership.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "group": {
+          "type": "string",
+          "enum": [
+            "MEDIA_EDIT_LEAD",
+            "MEDIA_EDIT_FOLLOW",
+            "VOLUME_LEAD",
+            "VOLUME_FOLLOW",
+            "VOLUME_VCA_LEAD",
+            "VOLUME_VCA_FOLLOW",
+            "PAN_LEAD",
+            "PAN_FOLLOW",
+            "WIDTH_LEAD",
+            "WIDTH_FOLLOW",
+            "MUTE_LEAD",
+            "MUTE_FOLLOW",
+            "SOLO_LEAD",
+            "SOLO_FOLLOW",
+            "RECARM_LEAD",
+            "RECARM_FOLLOW",
+            "POLARITY_LEAD",
+            "POLARITY_FOLLOW",
+            "AUTOMODE_LEAD",
+            "AUTOMODE_FOLLOW",
+            "VOLUME_REVERSE",
+            "PAN_REVERSE",
+            "WIDTH_REVERSE",
+            "NO_LEAD_WHEN_FOLLOW",
+            "VOLUME_VCA_FOLLOW_ISPREFX"
+          ]
+        },
+        "low": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "group",
+        "low",
+        "high",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "type": "object",
+          "properties": {
+            "group": {
+              "type": "string",
+              "enum": [
+                "MEDIA_EDIT_LEAD",
+                "MEDIA_EDIT_FOLLOW",
+                "VOLUME_LEAD",
+                "VOLUME_FOLLOW",
+                "VOLUME_VCA_LEAD",
+                "VOLUME_VCA_FOLLOW",
+                "PAN_LEAD",
+                "PAN_FOLLOW",
+                "WIDTH_LEAD",
+                "WIDTH_FOLLOW",
+                "MUTE_LEAD",
+                "MUTE_FOLLOW",
+                "SOLO_LEAD",
+                "SOLO_FOLLOW",
+                "RECARM_LEAD",
+                "RECARM_FOLLOW",
+                "POLARITY_LEAD",
+                "POLARITY_FOLLOW",
+                "AUTOMODE_LEAD",
+                "AUTOMODE_FOLLOW",
+                "VOLUME_REVERSE",
+                "PAN_REVERSE",
+                "WIDTH_REVERSE",
+                "NO_LEAD_WHEN_FOLLOW",
+                "VOLUME_VCA_FOLLOW_ISPREFX"
+              ]
+            },
+            "low": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "high": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "required": [
+            "group",
+            "low",
+            "high"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "group",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_track_routes",
+    "description": "Read sends, receives or hardware outputs owned by a track. Route indexes are local to the category and revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "send",
+            "receive",
+            "hardware"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "category"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "send",
+                  "receive",
+                  "hardware"
+                ]
+              },
+              "source_track_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "destination_track_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "properties": {
+                "type": "object",
+                "properties": {
+                  "volume": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Linear send gain; 1 is unity."
+                  },
+                  "pan": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "mute": {
+                    "type": "boolean"
+                  },
+                  "phase": {
+                    "type": "boolean"
+                  },
+                  "mono": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "type": "integer"
+                  },
+                  "source_channels": {
+                    "type": "integer"
+                  },
+                  "destination_channels": {
+                    "type": "integer"
+                  },
+                  "midi_flags": {
+                    "type": "integer"
+                  },
+                  "pan_law": {
+                    "type": "number",
+                    "minimum": -1
+                  },
+                  "automation_mode": {
+                    "type": "integer"
+                  },
+                  "slot_hint": {
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "index",
+              "category",
+              "properties"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "routes",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_track_route",
+    "description": "Create a track-to-track send or hardware output. A send requires a destination track GUID. A hardware output uses destination_channels.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "send",
+            "hardware"
+          ]
+        },
+        "destination_track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "properties": {
+          "type": "object",
+          "properties": {
+            "volume": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Linear send gain; 1 is unity."
+            },
+            "pan": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "mute": {
+              "type": "boolean"
+            },
+            "phase": {
+              "type": "boolean"
+            },
+            "mono": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "integer",
+              "enum": [
+                0,
+                1,
+                2,
+                3,
+                8
+              ]
+            },
+            "source_channels": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 2147483647,
+              "description": "I_SRCCHAN encoded channel offset/count, or -1 for no audio."
+            },
+            "destination_channels": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647,
+              "description": "I_DSTCHAN encoded channel offset and mono flag."
+            },
+            "midi_flags": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "I_MIDIFLAGS MIDI channel and bus mapping."
+            },
+            "pan_law": {
+              "type": "number",
+              "minimum": -1
+            },
+            "automation_mode": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 5
+            },
+            "slot_hint": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "category",
+        "expected_revision"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "category": {
+            "const": "send"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "destination_track_guid"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "destination_track_guid"
+          ]
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "route": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "send",
+                "receive",
+                "hardware"
+              ]
+            },
+            "source_track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "destination_track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "properties": {
+              "type": "object",
+              "properties": {
+                "volume": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Linear send gain; 1 is unity."
+                },
+                "pan": {
+                  "type": "number",
+                  "minimum": -1,
+                  "maximum": 1
+                },
+                "mute": {
+                  "type": "boolean"
+                },
+                "phase": {
+                  "type": "boolean"
+                },
+                "mono": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "type": "integer"
+                },
+                "source_channels": {
+                  "type": "integer"
+                },
+                "destination_channels": {
+                  "type": "integer"
+                },
+                "midi_flags": {
+                  "type": "integer"
+                },
+                "pan_law": {
+                  "type": "number",
+                  "minimum": -1
+                },
+                "automation_mode": {
+                  "type": "integer"
+                },
+                "slot_hint": {
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "index",
+            "category",
+            "properties"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "route",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_route",
+    "description": "Change mixer, channel mapping or MIDI routing attributes of one guarded send, receive or hardware output.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "send",
+            "receive",
+            "hardware"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "properties": {
+          "type": "object",
+          "properties": {
+            "volume": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Linear send gain; 1 is unity."
+            },
+            "pan": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "mute": {
+              "type": "boolean"
+            },
+            "phase": {
+              "type": "boolean"
+            },
+            "mono": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "integer",
+              "enum": [
+                0,
+                1,
+                2,
+                3,
+                8
+              ]
+            },
+            "source_channels": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 2147483647,
+              "description": "I_SRCCHAN encoded channel offset/count, or -1 for no audio."
+            },
+            "destination_channels": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647,
+              "description": "I_DSTCHAN encoded channel offset and mono flag."
+            },
+            "midi_flags": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "I_MIDIFLAGS MIDI channel and bus mapping."
+            },
+            "pan_law": {
+              "type": "number",
+              "minimum": -1
+            },
+            "automation_mode": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 5
+            },
+            "slot_hint": {
+              "type": "integer",
+              "minimum": -1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "category",
+        "index",
+        "properties",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "route": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "send",
+                "receive",
+                "hardware"
+              ]
+            },
+            "source_track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "destination_track_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "properties": {
+              "type": "object",
+              "properties": {
+                "volume": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Linear send gain; 1 is unity."
+                },
+                "pan": {
+                  "type": "number",
+                  "minimum": -1,
+                  "maximum": 1
+                },
+                "mute": {
+                  "type": "boolean"
+                },
+                "phase": {
+                  "type": "boolean"
+                },
+                "mono": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "type": "integer"
+                },
+                "source_channels": {
+                  "type": "integer"
+                },
+                "destination_channels": {
+                  "type": "integer"
+                },
+                "midi_flags": {
+                  "type": "integer"
+                },
+                "pan_law": {
+                  "type": "number",
+                  "minimum": -1
+                },
+                "automation_mode": {
+                  "type": "integer"
+                },
+                "slot_hint": {
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "index",
+            "category",
+            "properties"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "route",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_track_route",
+    "description": "Remove the specified route. Removing a receive also removes its source send.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "send",
+            "receive",
+            "hardware"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "category",
+        "index",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_installed_fx",
+    "description": "Search the names and identifiers of FX installed in this REAPER host. Pass an identifier from this list to add_track_fx.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "ident": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "ident"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "effects",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_track_fx",
+    "description": "List direct children of the main or input chain, or of one container by GUID. On the master, input means the monitoring chain.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "chain": {
+          "type": "string",
+          "enum": [
+            "main",
+            "input"
+          ]
+        },
+        "parent_fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "chain"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fx_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "name": {
+                "type": "string"
+              },
+              "chain": {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "input"
+                ]
+              },
+              "parent_fx_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "offline": {
+                "type": "boolean"
+              },
+              "parameter_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "child_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "preset": {
+                "type": "string"
+              },
+              "preset_index": {
+                "type": "integer",
+                "minimum": -1
+              },
+              "preset_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "fx_guid",
+              "index",
+              "name",
+              "chain",
+              "enabled",
+              "offline",
+              "parameter_count",
+              "child_count",
+              "preset",
+              "preset_index",
+              "preset_count"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "effects",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_track_fx_parameters",
+    "description": "Read indexed FX parameter names, native identifiers, normalized values and plug-in-formatted display values.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "ident": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "normalized": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "formatted": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "ident",
+              "name",
+              "normalized",
+              "formatted"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "parameters",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_track_fx",
+    "description": "Instantiate an installed FX in the given chain or container. Index is its zero-based position; omitted index appends.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "chain": {
+          "type": "string",
+          "enum": [
+            "main",
+            "input"
+          ]
+        },
+        "parent_fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "ident": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "chain",
+        "ident",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "fx": {
+          "type": "object",
+          "properties": {
+            "fx_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string"
+            },
+            "chain": {
+              "type": "string",
+              "enum": [
+                "main",
+                "input"
+              ]
+            },
+            "parent_fx_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "offline": {
+              "type": "boolean"
+            },
+            "parameter_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "child_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "preset": {
+              "type": "string"
+            },
+            "preset_index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "preset_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "fx_guid",
+            "index",
+            "name",
+            "chain",
+            "enabled",
+            "offline",
+            "parameter_count",
+            "child_count",
+            "preset",
+            "preset_index",
+            "preset_count"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "fx",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_track_fx",
+    "description": "Delete a track FX by GUID, including its children when the selected FX is a container.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "transfer_track_fx",
+    "description": "Move or copy one FX and its children to a destination track, chain and optional container. Index is the final sibling position; omitted index appends.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "destination_track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "chain": {
+          "type": "string",
+          "enum": [
+            "main",
+            "input"
+          ]
+        },
+        "parent_fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "move",
+            "copy"
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "destination_track_guid",
+        "chain",
+        "mode",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "fx": {
+          "type": "object",
+          "properties": {
+            "fx_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string"
+            },
+            "chain": {
+              "type": "string",
+              "enum": [
+                "main",
+                "input"
+              ]
+            },
+            "parent_fx_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "offline": {
+              "type": "boolean"
+            },
+            "parameter_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "child_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "preset": {
+              "type": "string"
+            },
+            "preset_index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "preset_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "fx_guid",
+            "index",
+            "name",
+            "chain",
+            "enabled",
+            "offline",
+            "parameter_count",
+            "child_count",
+            "preset",
+            "preset_index",
+            "preset_count"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "fx",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_fx",
+    "description": "Set enabled/offline state or load a named or zero-based indexed preset. Read the resulting FX state.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "offline": {
+          "type": "boolean"
+        },
+        "preset": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^[^\\u0000]*$",
+          "minLength": 1
+        },
+        "preset_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "enabled"
+          ]
+        },
+        {
+          "required": [
+            "offline"
+          ]
+        },
+        {
+          "required": [
+            "preset"
+          ]
+        },
+        {
+          "required": [
+            "preset_index"
+          ]
+        }
+      ],
+      "not": {
+        "required": [
+          "preset",
+          "preset_index"
+        ]
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "fx": {
+          "type": "object",
+          "properties": {
+            "fx_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string"
+            },
+            "chain": {
+              "type": "string",
+              "enum": [
+                "main",
+                "input"
+              ]
+            },
+            "parent_fx_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "offline": {
+              "type": "boolean"
+            },
+            "parameter_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "child_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "preset": {
+              "type": "string"
+            },
+            "preset_index": {
+              "type": "integer",
+              "minimum": -1
+            },
+            "preset_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "fx_guid",
+            "index",
+            "name",
+            "chain",
+            "enabled",
+            "offline",
+            "parameter_count",
+            "child_count",
+            "preset",
+            "preset_index",
+            "preset_count"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "fx",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "set_track_fx_parameters",
+    "description": "Set normalized values for distinct parameter indexes, optionally checking each native identifier. Returns the values the plug-in accepted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "ident": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^[^\\u0000]*$"
+              },
+              "normalized": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "index",
+              "normalized"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "parameters",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "ident": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "normalized": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "formatted": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "ident",
+              "name",
+              "normalized",
+              "formatted"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "parameters",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_track_fx_chain",
+    "description": "Export one native root FX chain as inline UTF-8 REAPER chunk text (up to 262144 bytes). Monitoring state is global and excluded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "chain": {
+          "type": "string",
+          "enum": [
+            "main",
+            "input"
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "chain"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "chain_text": {
+          "type": "string",
+          "maxLength": 262144,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "chain_text",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "replace_track_fx_chain",
+    "description": "Replace the target root FX chain from inline native chunk text. Pass the corresponding format from get_track_fx_chain. Loading FX can initialize installed plug-ins.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "chain": {
+          "type": "string",
+          "enum": [
+            "main",
+            "input"
+          ]
+        },
+        "chain_text": {
+          "type": "string",
+          "maxLength": 262144,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "chain",
+        "chain_text",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_track_fx_config",
+    "description": "Read an allowed REAPER TrackFX named configuration value, including supported parameter modulation and linking properties.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:+-]+$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "maxLength": 65536,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "value",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_fx_config",
+    "description": "Set an allowed writable REAPER TrackFX named configuration property and read back its native string value.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:+-]+$"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 65536,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "key",
+        "value",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "maxLength": 65536,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "value",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_track_fx_pin",
+    "description": "Read a plug-in audio pin channel mask. Bank 0 covers channels 1–64 and bank 1 covers channels 65–128, in low/high 32-bit halves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output"
+          ]
+        },
+        "pin": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "bank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "direction",
+        "pin"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "low": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "low",
+        "high",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_fx_pin",
+    "description": "Set both 32-bit channel masks of one plug-in input or output pin in the selected bank.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output"
+          ]
+        },
+        "pin": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "bank": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        },
+        "low": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "direction",
+        "pin",
+        "low",
+        "high",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "low": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "high": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "low",
+        "high",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_track_envelopes",
+    "description": "Discover native track and FX parameter envelopes on this track. Rows include GUID, visibility, scaling mode and underlying point and automation item counts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "envelopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "envelope_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "scaling_mode": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "point_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "automation_item_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "armed": {
+                "type": "boolean"
+              },
+              "visible": {
+                "type": "boolean"
+              },
+              "show_lane": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "envelope_guid",
+              "name",
+              "index",
+              "scaling_mode",
+              "point_count",
+              "automation_item_count",
+              "active",
+              "armed",
+              "visible",
+              "show_lane"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "envelopes",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_envelope",
+    "description": "Set active, arm or lane visibility flags on an envelope belonging to this track.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "envelope_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "armed": {
+          "type": "boolean"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "show_lane": {
+          "type": "boolean"
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "envelope_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "active"
+          ]
+        },
+        {
+          "required": [
+            "armed"
+          ]
+        },
+        {
+          "required": [
+            "visible"
+          ]
+        },
+        {
+          "required": [
+            "show_lane"
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "envelope": {
+          "type": "object",
+          "properties": {
+            "envelope_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "scaling_mode": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "point_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "automation_item_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "armed": {
+              "type": "boolean"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "show_lane": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "envelope_guid",
+            "name",
+            "index",
+            "scaling_mode",
+            "point_count",
+            "automation_item_count",
+            "active",
+            "armed",
+            "visible",
+            "show_lane"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "envelope",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "ensure_track_fx_envelope",
+    "description": "Find or create the automation envelope for a track FX parameter. The returned envelope GUID can address point and automation item tools.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "fx_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "parameter_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "fx_guid",
+        "parameter_index",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "envelope": {
+          "type": "object",
+          "properties": {
+            "envelope_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "name": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "scaling_mode": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "point_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "automation_item_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "armed": {
+              "type": "boolean"
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "show_lane": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "envelope_guid",
+            "name",
+            "index",
+            "scaling_mode",
+            "point_count",
+            "automation_item_count",
+            "active",
+            "armed",
+            "visible",
+            "show_lane"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "envelope",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_track_envelope_points",
+    "description": "Read native envelope points and their zero-based indexes, with positions in project seconds. Select an automation item to inspect its visible points.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "envelope_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "automation_item_index": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 2147483647,
+          "default": -1,
+          "description": "-1 addresses underlying envelope points. Nonnegative values select a visible automation item instance by current index."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "envelope_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "time_seconds": {
+                "type": "number"
+              },
+              "value": {
+                "type": "number",
+                "description": "Native envelope point value in the envelope scaling mode."
+              },
+              "shape": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5,
+                "description": "0 linear, 1 square, 2 slow start/end, 3 fast start, 4 fast end, 5 Bézier."
+              },
+              "tension": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "selected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "index",
+              "time_seconds",
+              "value",
+              "shape",
+              "tension",
+              "selected"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "points",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_track_envelope_points",
+    "description": "Insert, update or delete 1–1024 points in one undo step. Updates provide complete rows. All indexes address the original revision; automation pool edits can affect other instances.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "envelope_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "automation_item_index": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 2147483647,
+          "default": -1,
+          "description": "-1 addresses underlying envelope points. Nonnegative values select a visible automation item instance by current index."
+        },
+        "insert": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time_seconds": {
+                "type": "number"
+              },
+              "value": {
+                "type": "number",
+                "description": "Native envelope point value in the envelope scaling mode."
+              },
+              "shape": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5,
+                "description": "0 linear, 1 square, 2 slow start/end, 3 fast start, 4 fast end, 5 Bézier."
+              },
+              "tension": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "selected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "time_seconds",
+              "value",
+              "shape",
+              "tension",
+              "selected"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1024,
+          "minItems": 0
+        },
+        "update": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "time_seconds": {
+                "type": "number"
+              },
+              "value": {
+                "type": "number",
+                "description": "Native envelope point value in the envelope scaling mode."
+              },
+              "shape": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5,
+                "description": "0 linear, 1 square, 2 slow start/end, 3 fast start, 4 fast end, 5 Bézier."
+              },
+              "tension": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "selected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "index",
+              "time_seconds",
+              "value",
+              "shape",
+              "tension",
+              "selected"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1024,
+          "minItems": 0
+        },
+        "delete": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "envelope_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "insert"
+          ],
+          "properties": {
+            "insert": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "update"
+          ],
+          "properties": {
+            "update": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "delete"
+          ],
+          "properties": {
+            "delete": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "inserted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "updated": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "deleted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "inserted",
+        "updated",
+        "deleted",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_track_automation_items",
+    "description": "List automation items, including their timeline bounds, source offsets, modulation, loop and pool settings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "envelope_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "default": 128
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "envelope_guid"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "pool_id": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "position_seconds": {
+                "type": "number"
+              },
+              "length_seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "start_offset_seconds": {
+                "type": "number"
+              },
+              "playrate": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "baseline": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "amplitude": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "loop_source": {
+                "type": "boolean"
+              },
+              "selected": {
+                "type": "boolean"
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "pool_length_qn": {
+                "type": "number",
+                "minimum": 0
+              },
+              "pool_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "pool_id",
+              "position_seconds",
+              "length_seconds",
+              "start_offset_seconds",
+              "playrate",
+              "baseline",
+              "amplitude",
+              "loop_source",
+              "selected",
+              "muted",
+              "pool_length_qn",
+              "pool_name"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256,
+          "minItems": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_track_automation_item",
+    "description": "Insert an automation item on the track envelope. Supply an existing pool ID to share the source or omit it to create a new pool.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "envelope_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "position_seconds": {
+          "type": "number"
+        },
+        "length_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "pool_id": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 2147483647,
+          "default": -1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "envelope_guid",
+        "position_seconds",
+        "length_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "pool_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "position_seconds": {
+              "type": "number"
+            },
+            "length_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "start_offset_seconds": {
+              "type": "number"
+            },
+            "playrate": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "baseline": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "amplitude": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "loop_source": {
+              "type": "boolean"
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "muted": {
+              "type": "boolean"
+            },
+            "pool_length_qn": {
+              "type": "number",
+              "minimum": 0
+            },
+            "pool_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "pool_id",
+            "position_seconds",
+            "length_seconds",
+            "start_offset_seconds",
+            "playrate",
+            "baseline",
+            "amplitude",
+            "loop_source",
+            "selected",
+            "muted",
+            "pool_length_qn",
+            "pool_name"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "item",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_track_automation_item",
+    "description": "Change native automation item properties by guarded index. Pool name and source length can affect every pooled instance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "envelope_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "properties": {
+          "type": "object",
+          "properties": {
+            "position_seconds": {
+              "type": "number"
+            },
+            "length_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "start_offset_seconds": {
+              "type": "number"
+            },
+            "playrate": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "baseline": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "amplitude": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "loop_source": {
+              "type": "boolean"
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "muted": {
+              "type": "boolean"
+            },
+            "pool_length_qn": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "pool_name": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^[^\\u0000]*$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "track_guid",
+        "envelope_guid",
+        "index",
+        "properties",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "pool_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "position_seconds": {
+              "type": "number"
+            },
+            "length_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "start_offset_seconds": {
+              "type": "number"
+            },
+            "playrate": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "baseline": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "amplitude": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1
+            },
+            "loop_source": {
+              "type": "boolean"
+            },
+            "selected": {
+              "type": "boolean"
+            },
+            "muted": {
+              "type": "boolean"
+            },
+            "pool_length_qn": {
+              "type": "number",
+              "minimum": 0
+            },
+            "pool_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "pool_id",
+            "position_seconds",
+            "length_seconds",
+            "start_offset_seconds",
+            "playrate",
+            "baseline",
+            "amplitude",
+            "loop_source",
+            "selected",
+            "muted",
+            "pool_length_qn",
+            "pool_name"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque active-project revision from a track tool. Use the complete case-sensitive value."
+        }
+      },
+      "required": [
+        "item",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

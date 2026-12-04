@@ -1,9 +1,9 @@
 [package]
 name = "mcp-reaper"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT"
-description = "Inspect REAPER projects and edit MIDI over MCP"
+description = "Control REAPER tracks, FX, routing, automation, and MIDI over MCP"
 
 [dependencies]
 jsonschema = { version = "0.64", default-features = false }

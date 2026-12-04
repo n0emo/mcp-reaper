@@ -56,7 +56,7 @@ local function take_summary(track_guid, media_guid, item, take, take_guid)
     }
 end
 
-local function find_midi_takes(project, track_filter, item_filter, visit)
+local function visit_takes(project, track_filter, item_filter, include_non_midi, visit)
     for track_index = 0, reaper.CountTracks(project) - 1 do
         local track = reaper.GetTrack(project, track_index)
         local track_guid = reaper.GetTrackGUID(track)
@@ -64,14 +64,13 @@ local function find_midi_takes(project, track_filter, item_filter, visit)
             for item_index = 0, reaper.CountTrackMediaItems(track) - 1 do
                 local item = reaper.GetTrackMediaItem(track, item_index)
                 local media_guid = item_guid(item)
-                if media_guid and (not item_filter or media_guid:upper() == item_filter) then
+                if (media_guid or include_non_midi) and (not item_filter or (media_guid and media_guid:upper() == item_filter)) then
                     for take_index = 0, reaper.CountTakes(item) - 1 do
                         local take = reaper.GetTake(item, take_index)
-                        if take and reaper.TakeIsMIDI(take) then
+                        if take and (include_non_midi or reaper.TakeIsMIDI(take)) then
                             local ok, take_guid = reaper.GetSetMediaItemTakeInfo_String(take, "GUID", "", false)
                             if ok then
-                                local selected = visit(track_guid, media_guid, item, take, take_guid)
-                                if selected then return selected end
+                                visit(track_guid, media_guid, item, take, take_guid)
                             end
                         end
                     end
@@ -83,13 +82,18 @@ end
 
 local function resolve_take(project, requested_guid)
     local expected = guid_filter(requested_guid)
-    local found = find_midi_takes(project, nil, nil, function(track_guid, media_guid, item, take, take_guid)
+    local found, summary
+    visit_takes(project, nil, nil, true, function(track_guid, media_guid, item, take, take_guid)
         if take_guid:upper() == expected then
-            return { take = take, summary = take_summary(track_guid, media_guid, item, take, take_guid) }
+            check(not found, "Take GUID is ambiguous in the active project.")
+            found = take
+            if media_guid and reaper.TakeIsMIDI(take) then
+                summary = take_summary(track_guid, media_guid, item, take, take_guid)
+            end
         end
     end)
-    check(found, "MIDI take GUID was not found in the active project.")
-    return found.take, found.summary
+    check(summary, "MIDI take GUID was not found in the active project.")
+    return found, summary
 end
 
 function tools.list_midi_takes(project, args)
@@ -100,7 +104,7 @@ function tools.list_midi_takes(project, args)
     local offset, limit = pagination(args)
     local takes = json.array()
     local total = 0
-    find_midi_takes(project, track_filter, item_filter, function(track_guid, media_guid, item, take, take_guid)
+    visit_takes(project, track_filter, item_filter, false, function(track_guid, media_guid, item, take, take_guid)
         if total >= offset and #takes < limit then
             takes[#takes + 1] = take_summary(track_guid, media_guid, item, take, take_guid)
         end
@@ -508,6 +512,7 @@ local function insert_event(take, kind, row, index)
 end
 
 local function edit_source(project, take, description, original, typed, operation)
+    reaper.Undo_OnStateChangeEx2(project, "Prior project changes", -1, -1)
     reaper.Undo_BeginBlock2(project)
     local ok, result = pcall(operation)
     local restored = true

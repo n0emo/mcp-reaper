@@ -4,6 +4,12 @@ The original tools are `get_project_name`, `inspect_tracks`, `create_midi_item`,
 Version 0.1.1 adds take discovery, timing conversion, paginated event inspection, revision-guarded event editing,
 and packed MIDI reads/replacement. See the [MIDI schemas](schemas/midi-tools.json) and
 [editing reference](docs/midi-tools.md) for the implemented surface and its bounds.
+Version 0.1.2 adds revision-guarded track management, folders, mix/recording settings, native scalar/string properties,
+routing and groups, track FX chains and containers, parameters, presets, named configuration, pin maps, envelopes and
+automation items. The [track schemas](schemas/track-tools.json) and [track reference](docs/track-tools.md) describe their
+contracts and coverage boundaries. `execute_lua` also runs trusted local ReaScript source synchronously with structured
+arguments, results and error outcomes; see [Lua execution](docs/lua-execution.md). These routes do not establish verified
+complete coverage of the installed Lua API.
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
 execution context. The milestones below are future work.
 
@@ -88,9 +94,8 @@ and independently verifies its result. Repeat for an installed extension and a n
 
 ## 4. Run trusted Lua programs and long-lived jobs
 
-- [ ] Offer an explicit, local opt-in `execute_lua` capability for operators who grant a client the authority of a full
-  ReaScript. Keep the four domain tools usable without it. Use a distinct bridge mode and disclose filesystem, process,
-  project and UI access available to scripts on that host.
+- [x] Offer `execute_lua` to trusted local MCP clients with the full authority of a ReaScript, alongside the typed tools.
+  Document project, filesystem, process and UI access. Execution uses the same private spool as domain tools.
 - [ ] Accept source plus typed arguments and return values or a job handle. Support functions, loops, installed Lua modules,
   callbacks and persistent state. Provide a host-native script launch route for programs needing their own action identity,
   `get_action_context`, `defer`, `atexit` or `gfx` window.

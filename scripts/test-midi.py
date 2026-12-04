@@ -410,8 +410,7 @@ def main():
         scratch = Path(temporary)
         bridge = scratch / "bridge"
         bridge.mkdir(mode=0o700)
-        ini = scratch / "reaper.ini"
-        ini.write_text("[reaper]\n", encoding="utf-8")
+        ini = legacy["prepare_profile"](scratch)
         project = scratch / PROJECT_NAME
         project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
         with wave.open(str(scratch / "silence.wav"), "wb") as audio:
@@ -421,8 +420,18 @@ def main():
             audio.writeframes(bytes(8820))
 
         env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(bridge), "MCP_REAPER_PROBE_DIR": str(scratch)}
+        fixture = scratch / "load-midi-fixture.lua"
+        fixture.write_text(
+            "local ok, failure = xpcall(function() dofile("
+            + json.dumps(str(ROOT / "bridge/mcp_reaper_bridge.lua"))
+            + "); dofile("
+            + json.dumps(str(ROOT / "tests/fixtures/midi_probe.lua"))
+            + ") end, debug.traceback)\n"
+            + 'if not ok then io.stderr:write(tostring(failure), "\\n"); io.stderr:flush() end\n',
+            encoding="utf-8",
+        )
         command = [Path(reaper_executable).absolute(), "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", ini, project,
-                   ROOT / "bridge/mcp_reaper_bridge.lua", ROOT / "tests/fixtures/midi_probe.lua"]
+                   fixture]
         reaper_log = scratch / "reaper.log"
         mcp_log = scratch / "mcp.log"
         try:

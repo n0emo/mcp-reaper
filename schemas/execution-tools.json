@@ -1,0 +1,230 @@
+[
+  {
+    "name": "execute_lua",
+    "description": "Run trusted Lua source with the full privileges of a local REAPER ReaScript, including project, filesystem and process access. Pass JSON arguments, capture print output and receive ordered JSON return values. Once started, a script can leave changes or deferred work even if it reports an error. Inspect state after a timeout before retrying.",
+    "inputSchema": {
+      "type": "object",
+      "$defs": {
+        "jsonValue": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "maxLength": 262144
+            },
+            {
+              "type": "array",
+              "maxItems": 4096,
+              "items": {
+                "$ref": "#/$defs/jsonValue"
+              }
+            },
+            {
+              "type": "object",
+              "maxProperties": 4096,
+              "additionalProperties": {
+                "$ref": "#/$defs/jsonValue"
+              }
+            }
+          ]
+        }
+      },
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 262144,
+          "pattern": "^[^\\u0000]*$",
+          "description": "Lua source text, up to 262144 UTF-8 bytes. Runs synchronously in the local REAPER bridge."
+        },
+        "args": {
+          "$ref": "#/$defs/jsonValue",
+          "default": {},
+          "description": "One JSON value exposed to Lua as args. Containers nest up to 12 levels. JSON null is mcp.null."
+        },
+        "source_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+          "description": "Diagnostic label for this source chunk (up to 128 UTF-8 bytes)."
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Optional guard from a track read. Checked against the active project before source runs."
+        },
+        "undo_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+          "description": "Optionally group edits to the starting project in one REAPER undo block with this label."
+        },
+        "instruction_limit": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 50000000,
+          "description": "Optional approximate Lua VM instruction budget for this synchronous invocation. Native calls and other coroutines are outside the count."
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "$defs": {
+        "jsonValue": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "maxLength": 262144
+            },
+            {
+              "type": "array",
+              "maxItems": 4096,
+              "items": {
+                "$ref": "#/$defs/jsonValue"
+              }
+            },
+            {
+              "type": "object",
+              "maxProperties": 4096,
+              "additionalProperties": {
+                "$ref": "#/$defs/jsonValue"
+              }
+            }
+          ]
+        }
+      },
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "compile_error",
+            "runtime_error",
+            "result_error"
+          ]
+        },
+        "started": {
+          "type": "boolean",
+          "description": "True once the bridge has entered the compiled chunk; side effects may already have occurred."
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/jsonValue"
+          },
+          "maxItems": 64,
+          "description": "Ordered Lua returns. Each nil slot is JSON null. No returns produces an empty array."
+        },
+        "log": {
+          "type": "string",
+          "maxLength": 16384,
+          "description": "Captured per-call print output (up to 16384 UTF-8 bytes)."
+        },
+        "log_truncated": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 8192,
+          "description": "Diagnostic text, up to 8192 UTF-8 bytes."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Revision of the active project when forming the response, if available. The script can switch or close tabs."
+        }
+      },
+      "required": [
+        "status",
+        "started",
+        "values",
+        "log",
+        "log_truncated"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "ok"
+            },
+            "started": {
+              "const": true
+            }
+          },
+          "not": {
+            "required": [
+              "error"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "compile_error"
+            },
+            "started": {
+              "const": false
+            },
+            "values": {
+              "maxItems": 0
+            }
+          },
+          "required": [
+            "error"
+          ]
+        },
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "runtime_error",
+                "result_error"
+              ]
+            },
+            "started": {
+              "const": true
+            },
+            "values": {
+              "maxItems": 0
+            }
+          },
+          "required": [
+            "error"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

@@ -107,27 +107,35 @@ local function inspect_tracks()
 end
 
 local function find_track(guid)
+    local found
+    local master_guid = reaper.GetTrackGUID(reaper.GetMasterTrack(0)):upper()
     for index = 0, reaper.CountTracks(0) - 1 do
         local track = reaper.GetTrack(0, index)
         if reaper.GetTrackGUID(track):upper() == guid then
-            return track
+            check(not found and master_guid ~= guid, "Track GUID is ambiguous in the active project.")
+            found = track
         end
     end
-    error("Track GUID was not found in the active project.", 0)
+    check(found, "Track GUID was not found in the active project.")
+    return found
 end
 
 local function find_item(guid)
+    local found, found_guid
     for index = 0, reaper.CountMediaItems(0) - 1 do
         local item = reaper.GetMediaItem(0, index)
         local candidate = item_guid(item)
         if candidate and candidate:upper() == guid then
-            return item, candidate
+            check(not found, "Item GUID is ambiguous in the active project.")
+            found, found_guid = item, candidate
         end
     end
-    error("Item GUID was not found in the active project.", 0)
+    check(found, "Item GUID was not found in the active project.")
+    return found, found_guid
 end
 
 local function edit(description, operation, rollback)
+    reaper.Undo_OnStateChangeEx2(0, "Prior project changes", -1, -1)
     reaper.Undo_BeginBlock2(0)
     local ok, result = pcall(operation)
     local restored = true
@@ -239,6 +247,7 @@ end
 
 local bridge_source = debug.getinfo(1, "S").source
 local midi
+local track_tools, track_json, track_common, execution_tools
 
 local function handle_midi(data)
     if not midi then
@@ -250,11 +259,65 @@ local function handle_midi(data)
     return midi(data)
 end
 
+local function ensure_track_runtime()
+    if not track_common then
+        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+        track_json = dofile(source_directory .. "mcp_reaper_json.lua")
+        track_common = assert(loadfile(source_directory .. "mcp_reaper_track_common.lua"))(
+            track_json, check, guid_pattern)
+    end
+end
+
+local function track_envelope(data, handlers)
+    local request = track_json.decode(data)
+    check(track_json.is_object(request) and type(request.tool) == "string"
+        and track_json.is_object(request.arguments), "Invalid bridge envelope.")
+    for key in pairs(request) do
+        check(key == "tool" or key == "arguments", "Invalid bridge envelope field.")
+    end
+    local handler = handlers[request.tool]
+    check(type(handler) == "function", "Unknown bridge tool.")
+    return track_json.encode(handler(track_common.active_project(), request.arguments))
+end
+
+local function handle_tracks(data)
+    ensure_track_runtime()
+    if not track_tools then
+        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+        track_tools = {}
+        local fx_tools = assert(loadfile(source_directory .. "mcp_reaper_track_fx.lua"))(
+            track_json, check, track_common)
+        track_common.resolve_fx = fx_tools.resolve_fx
+        for _, module in ipairs({"mcp_reaper_tracks.lua", "mcp_reaper_track_envelopes.lua"}) do
+            local handlers = assert(loadfile(source_directory .. module))(track_json, check, track_common)
+            for name, handler in pairs(handlers) do track_tools[name] = handler end
+        end
+        for name, handler in pairs(fx_tools) do
+            if name ~= "resolve_fx" then track_tools[name] = handler end
+        end
+    end
+    return track_envelope(data, track_tools)
+end
+
+local function handle_execution(data)
+    ensure_track_runtime()
+    if not execution_tools then
+        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+        execution_tools = assert(loadfile(source_directory .. "mcp_reaper_execution.lua"))(
+            track_json, check, track_common)
+    end
+    return track_envelope(data, execution_tools)
+end
+
 local function handle(body)
     check(body and #body <= max_request_bytes and body:sub(-1) == "\n", "Invalid bridge request.")
     local command, data = body:match("^([a-z_]+)\n(.*)$")
     if command == "midi_json" then
         return handle_midi(data)
+    elseif command == "track_json" then
+        return handle_tracks(data)
+    elseif command == "execution_json" then
+        return handle_execution(data)
     end
     check(#body <= max_legacy_request_bytes, "Invalid bridge request.")
     if command == "get_project_name" and data == "" then

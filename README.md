@@ -2,8 +2,9 @@
 
 A small Rust MCP server connected to REAPER through a Lua bridge.
 
-Inspect the active project and tracks, create MIDI items, and read or edit MIDI
-notes, channel events, text, SysEx, and packed source data.
+Inspect and manage tracks, routing, FX chains and automation, or run Lua directly.
+Create MIDI items,
+and read or edit notes, channel events, text, SysEx, and packed source data.
 Python, native REAPER extensions, and Lua socket modules are not required.
 
 ```text
@@ -62,6 +63,31 @@ JSON. Your client's configuration format may differ.
 The seven MIDI editing schemas are defined in
 [schemas/midi-tools.json](schemas/midi-tools.json). See
 [the MIDI editing reference](docs/midi-tools.md) for all fields and limits.
+
+Track management, mixing, routing, grouping, FX chains, plug-in parameters and automation
+are described in [the track and FX reference](docs/track-tools.md), with canonical contracts
+in [schemas/track-tools.json](schemas/track-tools.json). These tools address master and regular
+tracks by GUID and guard edits with project revisions. Existing MIDI tools remain compatible.
+
+### Run Lua directly
+
+`execute_lua` runs a source string inside REAPER, with JSON arguments and ordered
+return values. It can use the full local ReaScript API, installed modules, files,
+and operating-system facilities. Use the typed tools for common edits and Lua for
+operations they do not expose.
+
+```json
+{
+  "source": "local t = reaper.GetTrack(0, 0)\nreturn t and reaper.GetTrackGUID(t), reaper.CountTracks(0)",
+  "source_name": "inspect-first-track"
+}
+```
+
+Inspect `status`, `started`, `values` and `log` in the response. A script error can
+leave earlier changes or deferred work in place. Optional undo grouping and an
+instruction budget have the limits described in [the Lua execution guide](docs/lua-execution.md).
+The bridge directory must stay private and user-owned, including while no MCP
+client is running; on Windows, restrict its ACL to the intended user.
 
 ### Project name
 
@@ -196,6 +222,7 @@ and REAPER on `PATH`:
 ```bash
 just test-reaper
 just test-midi
+just test-tracks
 ```
 
 The `justfile` lists common tasks and separates related recipes with blank lines.

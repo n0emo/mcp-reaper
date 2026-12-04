@@ -1,6 +1,6 @@
 ---
 name: mcp-reaper
-description: Use mcp-reaper to inspect a live REAPER project and create or edit MIDI notes, channel events, text, SysEx, and packed MIDI source data.
+description: Control a live REAPER project through mcp-reaper, including tracks, routing, FX chains, automation, MIDI editing, and direct Lua execution.
 ---
 
 # Working with a live REAPER project
@@ -14,6 +14,30 @@ that project. For a connection or bridge error, see the [setup instructions](REA
 Call `inspect_tracks` with `{}` to list regular tracks. Each entry has a `name`, a 1-based `index`, and a `track_guid`.
 Match the requested track by name or position, then pass its GUID exactly as returned, including braces.
 If two tracks match, use their indices to resolve the ambiguity. If the requested track is missing, report that.
+
+## Tracks, mixing, routing and FX
+
+Read [the track and FX reference](docs/track-tools.md) before constructing track-domain calls. Use `list_tracks`
+and `get_track` for master and regular track identities, properties and a project revision. Track-domain edits require
+`expected_revision`; refresh it after every edit or external project change. Pages can carry the same guard to prevent
+mixing results from different project states. Track revisions and MIDI revisions are separate opaque tokens.
+
+Use GUIDs to address tracks, FX and envelopes. FX addresses and route/parameter/point indexes are local to the inspected
+revision. Resolve duplicate track names using the returned hierarchy and project position. Volume properties use linear
+gain, pan uses native normalized values, and channel mappings use documented REAPER encodings; do not substitute dB,
+percentages or MIDI channel numbers without conversion.
+
+Discover installed effects before adding one. Main and input chains are distinct; a container's GUID selects its child
+chain. Master input FX are global monitoring FX, with more limited editing guarantees. Follow returned capabilities and
+the reference for supported operations. Read parameters to determine their identities and ranges before editing.
+
+For preset or chain changes, preserve existing content unless the user requested replacement. Inspect the new FX tree,
+parameters and routing after writes. Native chain and track chunks are REAPER state, not Lua or a plug-in preset file.
+Prefer typed operations; use chunk replacement for deliberately broad state changes and keep a copy of the original.
+Changing track chunks can also change media items and automation on that track.
+
+Envelope points use the documented native scaling and project-time conventions. Automation items may share a pool;
+editing their source can affect other instances. Inspect the pool and selected instance before changing points.
 
 ## Create an item and add notes
 
@@ -64,6 +88,20 @@ source data, not a `.mid` file. Raw transfers are bounded to 262,144 decoded byt
 
 Verify typed edits with a new event read. For opaque raw changes, compare a new raw read and use native REAPER inspection
 when musical interpretation matters. Source counts alone do not prove the intended pitch, timing or event payload.
+
+## Run Lua beyond the typed tools
+
+Use `execute_lua` for local REAPER APIs and scripts absent from the domain tools. Read
+[the Lua execution guide](docs/lua-execution.md) for arguments, return serialization, limits and native action launching.
+Pass inputs through `args`, return JSON-compatible readbacks, and return GUIDs rather than userdata. Multiple Lua returns
+become ordered `values`, including nil slots. Use `mcp.null` inside tables and `mcp.array()` for an explicit empty array.
+
+Read `status` and `started` even when MCP delivered a structured result. A runtime or result-conversion error can follow
+successful native changes. A transport timeout can leave the script running. Inspect the affected project, files or
+external state before retrying. The response covers the synchronous chunk; deferred actions have their own lifetime.
+`instruction_limit` bounds cooperative Lua work on the current thread, and cannot interrupt a blocked native call.
+Supply `undo_label` only when the script does not manage its own undo blocks. This groups applicable edits to the starting
+project; it does not roll back file writes or earlier script effects after an error.
 
 ## Recover from an uncertain edit
 

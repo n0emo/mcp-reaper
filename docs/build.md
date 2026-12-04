@@ -62,8 +62,8 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.1.1 -m "MIDI take inspection and revision-guarded event editing."
-git push origin v0.1.1
+git tag -a v0.1.2 -m "Track, FX, automation and direct Lua tools."
+git push origin v0.1.2
 ```
 
 Tags matching `v*` run the five package builds. When every build succeeds, the
@@ -71,3 +71,12 @@ release job checks all five SHA-256 files and creates a GitHub Release containin
 the archives and their checksums. The annotated tag supplies the release notes.
 Only this job has permission to write release assets; branch and pull-request
 builds publish Actions artifacts.
+
+## Native integration tests
+
+`just test-reaper`, `just test-midi` and `just test-tracks` launch disposable REAPER
+instances with private profiles and a dummy audio device. They reuse read-only
+plug-in scan caches from the default REAPER resource directory to avoid rescanning
+third-party plug-ins on each run. Set `REAPER_RESOURCE_DIR` when using a portable
+or nondefault installation. The tests terminate their own process groups on Unix,
+including any plug-in scan subprocesses.

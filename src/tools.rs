@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::bridge::Bridge;
 
-mod midi;
+mod schema;
 
 const MAX_NOTES: usize = 1024;
 const GUID_PATTERN: &str =
@@ -16,7 +16,7 @@ pub struct Tool(ToolKind);
 #[derive(Clone, Copy)]
 enum ToolKind {
     Legacy(LegacyTool),
-    Midi(&'static midi::MidiTool),
+    Schema(&'static schema::SchemaTool),
 }
 
 #[derive(Clone, Copy)]
@@ -38,7 +38,7 @@ pub fn list() -> Vec<Value> {
     LEGACY_TOOLS
         .into_iter()
         .map(LegacyTool::schema)
-        .chain(midi::tools().iter().map(|tool| tool.schema().clone()))
+        .chain(schema::tools().iter().map(|tool| tool.schema().clone()))
         .collect()
 }
 
@@ -49,10 +49,10 @@ impl Tool {
             .find(|tool| tool.name() == name)
             .map(ToolKind::Legacy)
             .or_else(|| {
-                midi::tools()
+                schema::tools()
                     .iter()
                     .find(|tool| tool.name() == name)
-                    .map(ToolKind::Midi)
+                    .map(ToolKind::Schema)
             })
             .map(Self)
     }
@@ -65,7 +65,7 @@ impl Tool {
                     .expect("MCP arguments must be an object"),
                 bridge,
             ),
-            ToolKind::Midi(tool) => tool.call(arguments, bridge),
+            ToolKind::Schema(tool) => tool.call(arguments, bridge),
         }
     }
 }

@@ -39,3 +39,7 @@ package target="":
 # Exercise take discovery and MIDI editing in an isolated REAPER instance.
 test-midi: build
     python3 scripts/test-midi.py
+
+# Exercise tracks, routing, FX chains and automation in an isolated REAPER instance.
+test-tracks: build
+    python3 scripts/test-tracks.py

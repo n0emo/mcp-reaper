@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 from queue import Empty, Queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,18 +23,47 @@ TRACK_NAME = "Synth Δ 漢字"
 WAIT_SECONDS = 10
 
 
+def prepare_profile(scratch):
+    """Use a private profile and reuse read-only plug-in scan caches when available."""
+    if os.environ.get("REAPER_RESOURCE_DIR"):
+        resources = Path(os.environ["REAPER_RESOURCE_DIR"])
+    elif sys.platform == "darwin":
+        resources = Path.home() / "Library/Application Support/REAPER"
+    elif os.name == "nt":
+        resources = Path(os.environ.get("APPDATA", Path.home())) / "REAPER"
+    else:
+        resources = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "REAPER"
+    for pattern in ("reaper-vstplugins*.ini", "reaper-clap*.ini"):
+        for cache in resources.glob(pattern):
+            if cache.is_file():
+                shutil.copyfile(cache, scratch / cache.name)
+    ini = scratch / "reaper.ini"
+    ini.write_text("[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n", encoding="utf-8")
+    return ini
+
+
 @contextmanager
 def run_process(command, **options):
+    if os.name == "posix":
+        options.setdefault("start_new_session", True)
     with subprocess.Popen(command, **options) as process:
         try:
             yield process
         finally:
-            if process.poll() is None:
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            elif process.poll() is None:
                 process.terminate()
             try:
                 process.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                process.kill()
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
                 process.wait()
 
 
@@ -168,8 +198,7 @@ def main():
         scratch = Path(temporary)
         bridge = scratch / "bridge"
         bridge.mkdir(mode=0o700)
-        ini = scratch / "reaper.ini"
-        ini.write_text("[reaper]\n", encoding="utf-8")
+        ini = prepare_profile(scratch)
         project = scratch / PROJECT_NAME
         project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
         env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(bridge), "MCP_REAPER_PROBE_DIR": str(scratch)}

@@ -1,7 +1,8 @@
--- JSON for the MIDI bridge. Separate array and object markers keep empty values unambiguous.
+-- JSON for the bridge. Separate array, object and null markers keep values unambiguous.
 local json = {}
 local array = {}
 local null = {}
+json.null = null
 
 function json.array(values)
     return setmetatable(values or {}, array)
@@ -174,6 +175,8 @@ function json.encode(value)
                 or (string.format("%.17g", data):gsub(",", ".")))
         elseif kind == "boolean" then
             append(tostring(data))
+        elseif data == null then
+            append("null")
         elseif json.is_array(data) then
             append("[")
             for index, row in ipairs(data) do
