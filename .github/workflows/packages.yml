@@ -89,6 +89,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out the annotated release tag
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Download all target packages
         uses: actions/download-artifact@v8
         with:
