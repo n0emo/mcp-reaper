@@ -1,0 +1,9 @@
+[package]
+name = "mcp-reaper"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Read the current REAPER project name over MCP"
+
+[dependencies]
+serde_json = "1.0"

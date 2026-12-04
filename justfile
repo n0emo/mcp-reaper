@@ -1,0 +1,37 @@
+set positional-arguments
+
+default:
+    @just --list
+
+# Format the Rust source.
+fmt:
+    cargo fmt --all
+
+# Check formatting and compile all targets for the host.
+check:
+    cargo fmt --all -- --check
+    cargo check --locked --all-targets
+
+# Run the tests on the host.
+test:
+    cargo test --locked
+
+# Exercise MIDI tools in an isolated REAPER instance.
+test-reaper: build
+    python3 scripts/test-reaper.py
+
+# Build a native release executable.
+build:
+    cargo build --locked --release
+
+# Start the MCP server on stdin and stdout.
+run *args:
+    cargo run --locked -- "$@"
+
+# Build a release executable for a Rust target triple.
+cross target:
+    bash scripts/build-release.sh "$1"
+
+# Build and archive a release for the target triple, or for the host by default.
+package target="":
+    bash scripts/package.sh "$1"

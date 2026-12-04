@@ -1,0 +1,283 @@
+local separator = package.config:sub(1, 1)
+local directory = os.getenv("MCP_REAPER_BRIDGE_DIR")
+if not directory or directory == "" then
+    local home_variable = separator == "\\" and "USERPROFILE" or "HOME"
+    local home = os.getenv(home_variable)
+    if not home or home == "" then
+        reaper.ShowConsoleMsg("mcp-reaper: set MCP_REAPER_BRIDGE_DIR or " .. home_variable .. "\n")
+        return
+    end
+    directory = home .. separator .. ".mcp-reaper" .. separator .. "bridge"
+end
+
+local max_request_bytes = 256 * 1024
+local max_notes = 1024
+local poll_interval = 0.05
+local next_poll = 0
+
+local function check(condition, message)
+    if not condition then
+        error(message, 0)
+    end
+end
+
+local function json_string(value)
+    local escaped = value:gsub('[%z\1-\31\\"]', function(byte)
+        if byte == '\\' or byte == '"' then
+            return '\\' .. byte
+        end
+        return string.format("\\u%04x", byte:byte())
+    end)
+    return '"' .. escaped .. '"'
+end
+
+local function json_number(value)
+    return (string.format("%.17g", value):gsub(",", "."))
+end
+
+local function finite(value)
+    return value and value == value and math.abs(value) < math.huge
+end
+
+local function read_number(value)
+    if value and value:match("^[%d.e+%-]+$") then
+        local number = tonumber(value)
+        if finite(number) then
+            return number
+        end
+    end
+end
+
+local guid_pattern = "^{" .. ("%x"):rep(8) .. ("%-" .. ("%x"):rep(4)):rep(3)
+    .. "%-" .. ("%x"):rep(12) .. "}$"
+
+local function checked_guid(guid)
+    check(guid and guid:match(guid_pattern), "Expected a REAPER GUID enclosed in braces.")
+    return guid:upper()
+end
+
+local function item_guid(item)
+    local ok, guid = reaper.GetSetMediaItemInfo_String(item, "GUID", "", false)
+    return ok and guid or nil
+end
+
+local function inspect_tracks()
+    local tracks = {}
+    for index = 1, reaper.CountTracks(0) do
+        local track = reaper.GetTrack(0, index - 1)
+        local _, name = reaper.GetTrackName(track)
+        local guid = reaper.GetTrackGUID(track)
+        tracks[#tracks + 1] = string.format(
+            '{"track_guid":%s,"name":%s,"index":%d}',
+            json_string(guid), json_string(name), index
+        )
+    end
+    return '{"tracks":[' .. table.concat(tracks, ",") .. ']}'
+end
+
+local function find_track(guid)
+    for index = 0, reaper.CountTracks(0) - 1 do
+        local track = reaper.GetTrack(0, index)
+        if reaper.GetTrackGUID(track):upper() == guid then
+            return track
+        end
+    end
+    error("Track GUID was not found in the active project.", 0)
+end
+
+local function find_item(guid)
+    for index = 0, reaper.CountMediaItems(0) - 1 do
+        local item = reaper.GetMediaItem(0, index)
+        local candidate = item_guid(item)
+        if candidate and candidate:upper() == guid then
+            return item, candidate
+        end
+    end
+    error("Item GUID was not found in the active project.", 0)
+end
+
+local function edit(description, operation, rollback)
+    reaper.Undo_BeginBlock2(0)
+    local ok, result = pcall(operation)
+    local restored = true
+    if not ok then
+        restored = pcall(rollback)
+    end
+    reaper.Undo_EndBlock2(0, description, (ok or not restored) and -1 or 0)
+    if not restored then
+        error(tostring(result) .. " REAPER could not restore the original state. Use Undo.", 0)
+    end
+    if not ok then
+        error(result, 0)
+    end
+    reaper.UpdateArrange()
+    return result
+end
+
+local function create_midi_item(data)
+    local guid_text, start_text, length_text = data:match("^([^\t\n]+)\t([^\t\n]+)\t([^\t\n]+)\n$")
+    local guid = checked_guid(guid_text)
+    local start, length = read_number(start_text), read_number(length_text)
+    check(start and start >= 0 and length and length > 0, "Invalid MIDI item start or length.")
+    local finish = start + length
+    check(finite(finish) and finish > start, "The MIDI item end must be finite and after its start.")
+    local track = find_track(guid)
+    local item
+
+    return edit("MCP: Create MIDI item", function()
+        item = reaper.CreateNewMIDIItemInProj(track, start, finish, false)
+        check(item, "REAPER could not create the MIDI item.")
+        local created_guid = item_guid(item)
+        check(created_guid, "REAPER did not return the new item GUID.")
+        return string.format(
+            '{"item_guid":%s,"track_guid":%s,"start_seconds":%s,"length_seconds":%s}',
+            json_string(created_guid), json_string(reaper.GetTrackGUID(track)),
+            json_number(reaper.GetMediaItemInfo_Value(item, "D_POSITION")),
+            json_number(reaper.GetMediaItemInfo_Value(item, "D_LENGTH"))
+        )
+    end, function()
+        if item then
+            check(reaper.DeleteTrackMediaItem(track, item), "Could not remove the incomplete item.")
+        end
+    end)
+end
+
+local function integer_in(value, minimum, maximum)
+    return value and value % 1 == 0 and value >= minimum and value <= maximum
+end
+
+local function parse_notes(data, take, item_start, item_end)
+    local notes = {}
+    local remaining = data
+    local first_tick = math.ceil(reaper.MIDI_GetPPQPosFromProjQN(take, item_start) - 1e-8)
+    local last_tick = math.floor(reaper.MIDI_GetPPQPosFromProjQN(take, item_end) + 1e-8)
+    while remaining ~= "" do
+        check(#notes < max_notes, "Too many MIDI notes in one request.")
+        local ending = remaining:find("\n", 1, true)
+        check(ending, "Invalid MIDI note row.")
+        local row
+        row, remaining = remaining:sub(1, ending - 1), remaining:sub(ending + 1)
+        local pitch_text, velocity_text, channel_text, start_text, duration_text =
+            row:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)$")
+        local pitch, velocity, channel = read_number(pitch_text), read_number(velocity_text), read_number(channel_text)
+        local start, duration = read_number(start_text), read_number(duration_text)
+        local label = "Note " .. (#notes + 1) .. ": "
+        check(integer_in(pitch, 0, 127) and integer_in(velocity, 1, 127) and integer_in(channel, 1, 16),
+            label .. "pitch, velocity or channel is out of range.")
+        check(start and start >= 0 and duration and duration > 0, label .. "invalid start or duration.")
+        local start_beat, end_beat = item_start + start, item_start + start + duration
+        check(finite(end_beat) and end_beat <= item_end + 1e-9, label .. "outside the MIDI item.")
+        local start_ppq = reaper.MIDI_GetPPQPosFromProjQN(take, start_beat)
+        local end_ppq = reaper.MIDI_GetPPQPosFromProjQN(take, end_beat)
+        check(finite(start_ppq) and finite(end_ppq), label .. "invalid MIDI tick position.")
+        local start_tick = math.max(first_tick, math.floor(start_ppq + 0.5))
+        local end_tick = math.min(last_tick, math.floor(end_ppq + 0.5))
+        check(end_tick > start_tick and end_ppq - start_ppq >= 1 - 1e-8,
+            label .. "the duration must be at least one MIDI tick within the item.")
+        notes[#notes + 1] = { start_tick, end_tick, channel - 1, pitch, velocity }
+    end
+    check(#notes > 0, "Expected at least one MIDI note.")
+    return notes
+end
+
+local function create_midi_notes(data)
+    local guid_text, rows = data:match("^([^\n]+)\n(.*)$")
+    local item, guid = find_item(checked_guid(guid_text))
+    local take = reaper.GetActiveTake(item)
+    check(take and reaper.TakeIsMIDI(take), "The item's active take must be MIDI.")
+    local position = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+    local length = reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
+    local item_start = reaper.TimeMap2_timeToQN(0, position)
+    local item_end = reaper.TimeMap2_timeToQN(0, position + length)
+    local notes = parse_notes(rows, take, item_start, item_end)
+    local saved, original = reaper.MIDI_GetAllEvts(take, "")
+    check(saved, "REAPER could not snapshot the original MIDI events.")
+
+    return edit("MCP: Create MIDI notes", function()
+        for index, note in ipairs(notes) do
+            local start_tick, end_tick, channel, pitch, velocity = table.unpack(note)
+            check(reaper.MIDI_InsertNote(take, false, false, start_tick, end_tick, channel, pitch, velocity, true),
+                "REAPER could not insert note " .. index .. ".")
+        end
+        reaper.MIDI_Sort(take)
+        return string.format('{"item_guid":%s,"inserted_count":%d}', json_string(guid), #notes)
+    end, function()
+        check(reaper.MIDI_SetAllEvts(take, original), "Could not restore the original MIDI events.")
+    end)
+end
+
+local function handle(body)
+    check(body and #body <= max_request_bytes and body:sub(-1) == "\n", "Invalid bridge request.")
+    local command, data = body:match("^([a-z_]+)\n(.*)$")
+    if command == "get_project_name" and data == "" then
+        local name = reaper.GetProjectName(0)
+        check(type(name) == "string", "REAPER could not read the current project name.")
+        return name
+    elseif command == "inspect_tracks" and data == "" then
+        return inspect_tracks()
+    elseif command == "create_midi_item" then
+        return create_midi_item(data)
+    elseif command == "create_midi_notes" then
+        return create_midi_notes(data)
+    end
+    error("Invalid bridge request.", 0)
+end
+
+local function respond(filename)
+    local base = directory .. separator .. filename:sub(1, -5)
+    local claimed = base .. ".run"
+    if not os.rename(base .. ".req", claimed) then
+        return
+    end
+
+    local request = io.open(claimed, "rb")
+    if not request then
+        os.remove(claimed)
+        return
+    end
+    local body = request:read(max_request_bytes + 1)
+    request:close()
+
+    local ok, result = pcall(handle, body)
+    local response = (ok and "ok\n" or "error\n") .. tostring(result)
+
+    local temporary = base .. ".reply"
+    local output = base .. ".res"
+    local file = io.open(temporary, "wb")
+    local published
+    if file then
+        local written = file:write(response)
+        local closed = file:close()
+        published = written and closed and os.rename(temporary, output)
+        if not published then
+            os.remove(temporary)
+        end
+    end
+    -- If the caller removed the claim while we were working, discard the late response.
+    if not os.remove(claimed) and published then
+        os.remove(output)
+    end
+end
+
+local function poll()
+    local now = reaper.time_precise()
+    if now >= next_poll then
+        next_poll = now + poll_interval
+        reaper.EnumerateFiles(directory, -1)
+
+        local index = 0
+        while true do
+            local filename = reaper.EnumerateFiles(directory, index)
+            if not filename then
+                break
+            end
+            if filename:match("^%d+%-%d+%-%d+%.req$") then
+                respond(filename)
+            end
+            index = index + 1
+        end
+    end
+    reaper.defer(poll)
+end
+
+poll()
