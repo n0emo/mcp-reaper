@@ -38,7 +38,12 @@ def prepare_profile(scratch):
             if cache.is_file():
                 shutil.copyfile(cache, scratch / cache.name)
     ini = scratch / "reaper.ini"
-    ini.write_text("[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n", encoding="utf-8")
+    settings = "[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n"
+    if sys.platform.startswith("linux"):
+        # Linux has its own driver selection key; audiomode is ignored there.
+        settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
+                     "linux_audio_nch_in=2\nlinux_audio_nch_out=2\n")
+    ini.write_text(settings, encoding="utf-8")
     return ini
 
 
