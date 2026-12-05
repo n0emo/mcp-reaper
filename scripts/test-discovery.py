@@ -361,6 +361,43 @@ def assert_recovered(mcp, target, recorded, manifest):
     assert not mcp.tool("get_api_qualification_profile", {"target": target})["manifest_errors"]
 
 
+def exercise_changed_actions(mcp, target, scratch):
+    profile = mcp.tool("get_api_qualification_profile", {"target": target})
+    script = scratch / "Recovered inventory action.lua"
+    script.write_text("return true\n", encoding="utf-8")
+    action_args = [value("integer", "0"), value("string", str(script)), value("boolean", True)]
+    command, = numbers(mcp, target, "AddRemoveReaScript", [value("boolean", True), *action_args])
+    reload_bridge(mcp, target)
+    added = mcp.tool("refresh_api_inventory", {"target": target})
+    assert added["previous_revision"] == profile["revision"] and added["added"]["actions"] > 0, added
+    page = mcp.tool("search_actions", {"target": target, "section_id": 0, "query": script.stem})
+    assert page["entries"][0]["command_id"] == int(command["value"]), page
+    numbers(mcp, target, "AddRemoveReaScript", [value("boolean", False), *action_args])
+    removed = mcp.tool("refresh_api_inventory", {"target": target})
+    assert removed["removed"]["actions"] == added["added"]["actions"], (added, removed)
+
+
+def exercise_recovery_fallback(binary, spool, target):
+    # Simulate older captures and damaged cache files. Parsing an old full artifact has a separate migration deadline.
+    with runtime_test.client(binary, spool, ("--timeout-ms", "10000")) as mcp:
+        profile = mcp.tool("get_api_qualification_profile", {"target": target})
+        revision = profile["revision"]
+        recovery = spool / "inventory" / f"{revision[1:-1].lower()}.recovery"
+        original = recovery.read_bytes()
+        altered = original[:-1] + bytes([original[-1] ^ 1])
+        for damaged in (None, original[:20], b"invalid recovery format", altered):
+            if damaged is None:
+                recovery.unlink()
+            else:
+                recovery.write_bytes(damaged)
+            reload_bridge(mcp, target)
+            result = mcp.tool("refresh_api_inventory", {"target": target})
+            assert result["previous_revision"] == result["revision"] == revision, result
+            assert all(not any(result[field].values()) for field in ("added", "removed", "changed")), result
+            assert mcp.tool("get_api_qualification_profile", {"target": target}) == profile
+            assert recovery.stat().st_size == len(original), recovery
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     executable = "mcp-reaper.exe" if os.name == "nt" else "mcp-reaper"
@@ -406,6 +443,9 @@ def main():
                         target = {"instance_id": instance_id}
                         reload_bridge(mcp, target)
                         assert_recovered(mcp, target, recorded, manifest)
+                        exercise_changed_actions(mcp, target, scratch)
+                        if not plugins:
+                            exercise_recovery_fallback(binary, spool, target)
             if sys.platform != "darwin":
                 with (runtime_test.start_host(reaper, profile, spool, plugins, reuse_profile=True),
                       runtime_test.client(binary, spool) as mcp):
@@ -413,6 +453,9 @@ def main():
                     previous_instances.add(restarted["instance_id"])
                     target = {"instance_id": restarted["instance_id"]}
                     assert_recovered(mcp, target, recorded, manifest)
+                    exercise_changed_actions(mcp, target, scratch)
+                    if not plugins:
+                        exercise_recovery_fallback(binary, spool, target)
             if args.comparison_reaper or plugins:
                 with runtime_test.start_host(comparison, scratch / "stock-comparison", spool), runtime_test.client(binary, spool) as mcp:
                     next_host = runtime_test.until(lambda: runtime_test.only_instance(mcp, previous_instances))
@@ -432,7 +475,8 @@ def main():
         finally:
             if args.artifact_dir and (spool / "inventory").is_dir():
                 args.artifact_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(spool / "inventory", args.artifact_dir / "inventory", dirs_exist_ok=True)
+                shutil.copytree(spool / "inventory", args.artifact_dir / "inventory",
+                                ignore=shutil.ignore_patterns("*.recovery"), dirs_exist_ok=True)
                 (args.artifact_dir / "test-run.json").write_text(json.dumps({"passed": passed,
                     "qualification_revisions": baselines, "other_revisions": "May contain synthetic help or provider fixtures."},
                     indent=2) + "\n", encoding="utf-8")

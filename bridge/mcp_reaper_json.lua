@@ -158,6 +158,7 @@ local function quote(value)
         return escape[byte] or string.format("\\u%04x", byte:byte())
     end) .. '"'
 end
+json.quote = quote
 
 function json.encode(value)
     local parts = {}

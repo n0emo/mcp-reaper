@@ -44,6 +44,8 @@ When installed help and a manifest both declare a symbol, installed help supplie
 
 Each revision has an immutable JSON artifact up to 64 MiB and a small index file in the private spool's `inventory` directory. Copy both files for each revision into a comparison spool to compare captures from different builds or hosts. Historical artifacts include local help and manifest paths, installed file evidence, action names and manifest examples. The native integration suite can retain artifacts with `--artifact-dir` or `MCP_REAPER_ARTIFACT_DIR`. Its `test-run.json` identifies actual baseline captures separately from revisions exercised with synthetic help or module fixtures. Supply a second native build with `--comparison-reaper` or `MCP_REAPER_COMPARISON_EXE` to exercise differences between builds. [Artifact schema](../schemas/api-inventory-artifact.json) · [Native test suite](../scripts/test-discovery.py)
 
+The bridge also writes a compact recovery file to speed up its first inventory check after a restart. The JSON artifact remains the portable source for comparisons. If the recovery file is missing or fails validation, the bridge reads the JSON artifact to compute the same changes and revision. On a large inventory this fallback can take longer than the default request timeout.
+
 The native suite reconnects a new MCP client to the same bridge and checks persisted data after a restart. On Linux it starts a new REAPER process with the same isolated profile. On macOS it reloads the bridge in the running REAPER process and checks that a new bridge session reads the saved inventory. [Native test suite](../scripts/test-discovery.py)
 
 ## Read profile evidence

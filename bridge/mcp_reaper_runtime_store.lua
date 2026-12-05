@@ -67,7 +67,7 @@ local function job_path(owner, id)
     return path_join(path_join(path_join(instances, owner), "jobs"), id .. ".json")
 end
 
-local function read(path, limit)
+local function read_bytes(path, limit)
     limit = limit or max_record_bytes
     local file = io.open(path, "rb")
     if not file then return end
@@ -79,14 +79,18 @@ local function read(path, limit)
     end
     local source = file:read(bytes)
     file:close()
-    if source and #source <= limit then
+    if source and #source <= limit then return source end
+end
+
+local function read(path, limit)
+    local source = read_bytes(path, limit)
+    if source then
         local ok, value = pcall(json.decode, source)
         if ok and json.is_object(value) then return value end
     end
 end
 
-local function publish(path, value, limit)
-    local source = json.encode(value)
+local function publish_bytes(path, source, limit)
     if #source > (limit or max_record_bytes) then return false end
     local temporary = path .. "." .. session_id .. ".tmp"
     local file = io.open(temporary, "wb")
@@ -110,6 +114,10 @@ local function publish(path, value, limit)
     end
     os.remove(temporary)
     return false
+end
+
+local function publish(path, value, limit)
+    return publish_bytes(path, json.encode(value), limit)
 end
 
 local function read_current(path, limit)
@@ -240,5 +248,6 @@ end
 
 store.private_directory = private_directory
 store.read_record, store.publish_record = read_current, publish
+store.read_bytes, store.publish_bytes = read_bytes, publish_bytes
 store.enumerate = enumerate
 return store

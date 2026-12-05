@@ -515,8 +515,19 @@ local function previous_inventory()
     local index, artifact = history.latest(profile_key)
     if index then
         return {revision = index.inventory.revision, inventory = index.inventory, generation = index.generation,
-            rows = artifact.catalogs, profile = artifact.qualification, config = index.config}
+            rows = artifact.catalogs, packed_actions = artifact.packed_actions,
+            profile = artifact.qualification, config = index.config}
     end
+end
+
+local function count_changes(before, after)
+    if before == after then return 0, 0, 0 end
+    local added, removed, changed = 0, 0, 0
+    for key, record in pairs(after) do
+        if not before[key] then added = added + 1 elseif not history.same(before[key], record) then changed = changed + 1 end
+    end
+    for key in pairs(before) do if not after[key] then removed = removed + 1 end end
+    return added, removed, changed
 end
 
 local function refresh(args)
@@ -539,11 +550,15 @@ local function refresh(args)
     for _, category in ipairs(categories) do
         local before = previous and previous.rows[category] or {}
         local after = next.rows[category]
-        local a, r, c = 0, 0, 0
-        for key, record in pairs(after) do
-            if not before[key] then a = a + 1 elseif not history.same(before[key], record) then c = c + 1 end
+        if category == "actions" and previous and previous.packed_actions then
+            next.packed_actions = history.pack_actions(after, next.ordered.actions)
+            if previous.packed_actions == next.packed_actions then
+                before = after
+            else
+                before = history.previous_actions(previous.inventory, previous.packed_actions)
+            end
         end
-        for key in pairs(before) do if not after[key] then r = r + 1 end end
+        local a, r, c = count_changes(before, after)
         added[category], removed[category], changed[category] = a, r, c
         dirty = dirty or a + r + c > 0
     end
@@ -554,10 +569,11 @@ local function refresh(args)
         next.inventory = {revision = next.revision, previous_revision = previous and previous.revision or json.null,
             captured_unix_ms = os.time() * 1000, counts = next.counts}
         for key, value in pairs(identity) do next.inventory[key] = value end
-        history.write(next.inventory, next.rows, next.profile, help and help.provenance, config, next.generation)
+        history.write(next, help and help.provenance)
     else
         next.inventory, next.generation = previous.inventory, previous.generation
     end
+    next.packed_actions = nil
     current = next
     return {revision = next.revision, previous_revision = previous and previous.revision or json.null,
         added = added, removed = removed, changed = changed}
