@@ -1,0 +1,846 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/preferences/qualification.schema.json",
+  "title": "Per-key and per-mode independent qualification record",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "key": {
+      "$ref": "registry.schema.json#/$defs/key"
+    },
+    "native_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+    },
+    "provider": {
+      "$ref": "registry.schema.json#/$defs/provider"
+    },
+    "provider_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "mode": {
+      "enum": [
+        "read",
+        "runtime",
+        "persist"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.-]+$"
+    },
+    "profile_path_digest": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "checks": {
+      "type": "object",
+      "properties": {
+        "isolated_ini": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "label_and_codec": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "global_scope": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "second_project_unchanged": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "project_collision_absent": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "baseline_read": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "accepted_bounds": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "invalid_rejected": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "independent_effect": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "postwrite_read": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "restored": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "normal_restart_read": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "effective_after_restart": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        },
+        "restored_after_restart": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked",
+            "untested",
+            "not_applicable"
+          ]
+        }
+      },
+      "required": [
+        "isolated_ini",
+        "label_and_codec",
+        "global_scope",
+        "second_project_unchanged",
+        "project_collision_absent",
+        "baseline_read",
+        "accepted_bounds",
+        "invalid_rejected",
+        "independent_effect",
+        "postwrite_read",
+        "restored",
+        "normal_restart_read",
+        "effective_after_restart",
+        "restored_after_restart"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_ids": {
+      "$ref": "registry.schema.json#/$defs/evidence_ids"
+    },
+    "status": {
+      "enum": [
+        "qualified",
+        "failed",
+        "blocked",
+        "untested"
+      ]
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "inventory_revision",
+    "key",
+    "native_name",
+    "provider",
+    "provider_version",
+    "mode",
+    "run_id",
+    "profile_path_digest",
+    "checks",
+    "evidence_ids",
+    "status",
+    "detail"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "qualified"
+          },
+          "mode": {
+            "const": "read"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "isolated_ini": {
+                "const": "pass"
+              },
+              "label_and_codec": {
+                "const": "pass"
+              },
+              "global_scope": {
+                "const": "pass"
+              },
+              "project_collision_absent": {
+                "const": "pass"
+              },
+              "baseline_read": {
+                "const": "pass"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "qualified"
+          },
+          "mode": {
+            "const": "runtime"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "isolated_ini": {
+                "const": "pass"
+              },
+              "label_and_codec": {
+                "const": "pass"
+              },
+              "global_scope": {
+                "const": "pass"
+              },
+              "project_collision_absent": {
+                "const": "pass"
+              },
+              "baseline_read": {
+                "const": "pass"
+              },
+              "second_project_unchanged": {
+                "const": "pass"
+              },
+              "accepted_bounds": {
+                "const": "pass"
+              },
+              "invalid_rejected": {
+                "const": "pass"
+              },
+              "independent_effect": {
+                "const": "pass"
+              },
+              "postwrite_read": {
+                "const": "pass"
+              },
+              "restored": {
+                "const": "pass"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "qualified"
+          },
+          "mode": {
+            "const": "persist"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "isolated_ini": {
+                "const": "pass"
+              },
+              "label_and_codec": {
+                "const": "pass"
+              },
+              "global_scope": {
+                "const": "pass"
+              },
+              "project_collision_absent": {
+                "const": "pass"
+              },
+              "baseline_read": {
+                "const": "pass"
+              },
+              "second_project_unchanged": {
+                "const": "pass"
+              },
+              "accepted_bounds": {
+                "const": "pass"
+              },
+              "invalid_rejected": {
+                "const": "pass"
+              },
+              "independent_effect": {
+                "const": "pass"
+              },
+              "postwrite_read": {
+                "const": "pass"
+              },
+              "restored": {
+                "const": "pass"
+              },
+              "normal_restart_read": {
+                "const": "pass"
+              },
+              "effective_after_restart": {
+                "const": "pass"
+              },
+              "restored_after_restart": {
+                "const": "pass"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "failed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "anyOf": [
+              {
+                "properties": {
+                  "isolated_ini": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "label_and_codec": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "global_scope": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "second_project_unchanged": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "project_collision_absent": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "baseline_read": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "accepted_bounds": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "invalid_rejected": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "independent_effect": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "postwrite_read": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "restored": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "normal_restart_read": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "effective_after_restart": {
+                    "const": "fail"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "restored_after_restart": {
+                    "const": "fail"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "anyOf": [
+              {
+                "properties": {
+                  "isolated_ini": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "label_and_codec": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "global_scope": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "second_project_unchanged": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "project_collision_absent": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "baseline_read": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "accepted_bounds": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "invalid_rejected": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "independent_effect": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "postwrite_read": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "restored": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "normal_restart_read": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "effective_after_restart": {
+                    "const": "blocked"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "restored_after_restart": {
+                    "const": "blocked"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "qualified"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "isolated_ini": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "label_and_codec": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "global_scope": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "second_project_unchanged": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "project_collision_absent": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "baseline_read": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "accepted_bounds": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "invalid_rejected": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "independent_effect": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "postwrite_read": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "restored": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "normal_restart_read": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "effective_after_restart": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "restored_after_restart": {
+                "enum": [
+                  "pass",
+                  "untested",
+                  "not_applicable"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "untested"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "isolated_ini": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "label_and_codec": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "global_scope": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "second_project_unchanged": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "project_collision_absent": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "baseline_read": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "accepted_bounds": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "invalid_rejected": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "independent_effect": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "postwrite_read": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "restored": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "normal_restart_read": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "effective_after_restart": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              },
+              "restored_after_restart": {
+                "enum": [
+                  "untested",
+                  "not_applicable"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,618 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/runtime/provider-adapter.schema.json",
+  "title": "Profile-qualified provider adapter contract",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.-]+$"
+    },
+    "provider_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.-]+$"
+    },
+    "provider_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "profile_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "required_exports": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+      },
+      "minItems": 1,
+      "maxItems": 128,
+      "uniqueItems": true
+    },
+    "resource_kind": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.-]+$"
+    },
+    "lifetime_scope": {
+      "enum": [
+        "bridge_project",
+        "bridge_job",
+        "native_script"
+      ]
+    },
+    "resource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ownership": {
+              "const": "owned"
+            },
+            "constructors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "api": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                  },
+                  "return_slot": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "owner_arg": {
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "api",
+                  "return_slot",
+                  "owner_arg"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            },
+            "validator": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "provider_predicate"
+                    },
+                    "api": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "api"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "project_owner_guid"
+                    },
+                    "native_owner_type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\*$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "native_owner_type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "exclusive_bridge_ownership"
+                    },
+                    "invalidation": {
+                      "const": "only_via_destructor"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "invalidation"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "destroy": {
+              "type": "object",
+              "properties": {
+                "api": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                },
+                "resource_arg": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 256
+                }
+              },
+              "required": [
+                "api",
+                "resource_arg"
+              ],
+              "additionalProperties": false
+            },
+            "cleanup_order": {
+              "const": "detach_then_destroy_once"
+            }
+          },
+          "required": [
+            "ownership",
+            "constructors",
+            "validator",
+            "destroy",
+            "cleanup_order"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ownership": {
+              "const": "borrowed"
+            },
+            "constructors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "api": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                  },
+                  "return_slot": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "owner_arg": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                },
+                "required": [
+                  "api",
+                  "return_slot",
+                  "owner_arg"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            },
+            "validator": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "provider_predicate",
+                    "project_owner_guid"
+                  ]
+                },
+                "api": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                }
+              },
+              "required": [
+                "kind",
+                "api"
+              ],
+              "additionalProperties": false
+            },
+            "cleanup_order": {
+              "const": "detach_then_expire_without_destruction"
+            }
+          },
+          "required": [
+            "ownership",
+            "constructors",
+            "validator",
+            "cleanup_order"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "buffers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "api": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+          },
+          "direction": {
+            "enum": [
+              "in",
+              "out",
+              "in_out"
+            ]
+          },
+          "storage": {
+            "enum": [
+              "reaper_array",
+              "lua_string",
+              "provider_object"
+            ]
+          },
+          "unit": {
+            "enum": [
+              "bytes",
+              "elements",
+              "sample_frames"
+            ]
+          },
+          "buffer_arg": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          },
+          "capacity": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "length_of_buffer"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "provider_length"
+                  },
+                  "api": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                  },
+                  "resource_arg": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "api",
+                  "resource_arg"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "required_capacity": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "input_length"
+                  },
+                  "arg": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                },
+                "required": [
+                  "kind",
+                  "arg"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "product"
+                  },
+                  "factors": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 256
+                    },
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "kind",
+                  "factors"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "constant"
+                  },
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 262144
+                  }
+                },
+                "required": [
+                  "kind",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "maximum_units": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 262144
+          },
+          "nul_policy": {
+            "enum": [
+              "binary_allowed",
+              "reject_embedded",
+              "not_applicable"
+            ]
+          }
+        },
+        "required": [
+          "api",
+          "direction",
+          "storage",
+          "unit",
+          "buffer_arg",
+          "capacity",
+          "required_capacity",
+          "maximum_units",
+          "nul_policy"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "callback": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "execution_state": {
+              "const": "owner_native_reascript"
+            },
+            "register_api": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+            },
+            "callback_arg": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256
+            },
+            "retain": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "callback",
+                  "context",
+                  "user_data"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 3,
+              "uniqueItems": true
+            },
+            "deregister": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "api"
+                    },
+                    "api": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+                    },
+                    "resource_arg": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 256
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "api",
+                    "resource_arg"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "provider_one_shot"
+                    },
+                    "completion_probe": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.-]+$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "completion_probe"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "invocation_probe": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            },
+            "error_probe": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            },
+            "quiescence_probe": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            },
+            "release_order": {
+              "const": "deregister_observe_quiescence_release"
+            },
+            "on_unconfirmed_detach": {
+              "const": "retain_until_provider_or_process_shutdown"
+            }
+          },
+          "required": [
+            "execution_state",
+            "register_api",
+            "callback_arg",
+            "retain",
+            "deregister",
+            "invocation_probe",
+            "error_probe",
+            "quiescence_probe",
+            "release_order",
+            "on_unconfirmed_detach"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 64,
+        "maxLength": 64,
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "minItems": 1,
+      "maxItems": 128,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "adapter_id",
+    "provider_id",
+    "provider_version",
+    "profile_id",
+    "inventory_revision",
+    "required_exports",
+    "resource_kind",
+    "lifetime_scope",
+    "resource",
+    "buffers",
+    "callback",
+    "evidence_ids"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "callback": {
+            "type": "object"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "lifetime_scope": {
+            "const": "native_script"
+          }
+        }
+      }
+    }
+  ]
+}

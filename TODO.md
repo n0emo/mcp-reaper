@@ -27,6 +27,7 @@ section-aware action dispatch and recoverable edit requests. The release workflo
 logs from its Linux jobs. See the [0.1.5 tool contracts](docs/v015-tools.md).
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
 execution context. The milestones below track implemented foundations and remaining work.
+Start a remaining milestone from its [implementation packet, proposed schemas and acceptance tests](docs/plans/implementation-handoff.md).
 
 ## What counts as complete?
 

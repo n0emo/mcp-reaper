@@ -1,0 +1,1088 @@
+[
+  {
+    "schema": "schemas/planned/preferences/registry.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "registry_revision": "reg1",
+      "entries": [
+        {
+          "key": "fixture_bit",
+          "native_name": "TEST_ONLY_word",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [
+            "337970215e7c494a2b658c34630a923cb95366fe2d2b638d78b86dadabc121a2"
+          ],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "bit_flag",
+            "width": 64,
+            "mask": "9223372036854775808",
+            "native_signed": false
+          },
+          "backend": {
+            "provider": "core",
+            "version": "fixture",
+            "get": "get_config_var_string",
+            "set": "set_config_var_string"
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            },
+            "persist": {
+              "evidence_ids": [
+                "060c93aa81070d0623bc5f1b535d8801f590043287a817fcf48d07427d9719b1"
+              ],
+              "activation": "restart_host",
+              "durability": "restart_verified"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/registry.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "registry_revision": "reg1",
+      "entries": [
+        {
+          "key": "fixture_bit",
+          "native_name": "TEST_ONLY_word",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "bit_flag",
+            "width": 64,
+            "mask": "9223372036854775808",
+            "native_signed": false
+          },
+          "backend": {
+            "provider": "core",
+            "version": "fixture",
+            "get": "get_config_var_string",
+            "set": "set_config_var_string"
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            },
+            "persist": {
+              "evidence_ids": [
+                "060c93aa81070d0623bc5f1b535d8801f590043287a817fcf48d07427d9719b1"
+              ],
+              "activation": "restart_host",
+              "durability": "restart_verified"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/registry.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "registry_revision": "reg1",
+      "entries": [
+        {
+          "key": "fixture_bit",
+          "native_name": "TEST_ONLY_word",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [
+            "337970215e7c494a2b658c34630a923cb95366fe2d2b638d78b86dadabc121a2"
+          ],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "bit_flag",
+            "width": 64,
+            "mask": 9223372036854775808,
+            "native_signed": false
+          },
+          "backend": {
+            "provider": "core",
+            "version": "fixture",
+            "get": "get_config_var_string",
+            "set": "set_config_var_string"
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            },
+            "persist": {
+              "evidence_ids": [
+                "060c93aa81070d0623bc5f1b535d8801f590043287a817fcf48d07427d9719b1"
+              ],
+              "activation": "restart_host",
+              "durability": "restart_verified"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/registry.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "registry_revision": "reg1",
+      "entries": []
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/0/inputSchema",
+    "valid": true,
+    "value": {
+      "target": {
+        "instance_id": "i1"
+      },
+      "limit": 16
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/0/inputSchema",
+    "valid": false,
+    "value": {
+      "target": {
+        "instance_id": "i1",
+        "project_id": "p1"
+      },
+      "limit": 16
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/0/outputSchema",
+    "valid": true,
+    "value": {
+      "status": "ok",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "inventory_revision": "inv",
+      "offset": 0,
+      "total": 1,
+      "next_offset": null,
+      "entries": [
+        {
+          "key": "fixture_bit",
+          "native_name": "TEST_ONLY_word",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [
+            "337970215e7c494a2b658c34630a923cb95366fe2d2b638d78b86dadabc121a2"
+          ],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "bit_flag",
+            "width": 64,
+            "mask": "9223372036854775808",
+            "native_signed": false
+          },
+          "backend": {
+            "provider": "core",
+            "version": "fixture",
+            "get": "get_config_var_string",
+            "set": "set_config_var_string"
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            },
+            "persist": {
+              "evidence_ids": [
+                "060c93aa81070d0623bc5f1b535d8801f590043287a817fcf48d07427d9719b1"
+              ],
+              "activation": "restart_host",
+              "durability": "restart_verified"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/0/outputSchema",
+    "valid": false,
+    "value": {
+      "status": "ok",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "inventory_revision": "inv",
+      "offset": 0,
+      "total": 1,
+      "next_offset": null,
+      "entries": [
+        {
+          "key": "fixture_bit",
+          "native_name": "TEST_ONLY_word",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [
+            "337970215e7c494a2b658c34630a923cb95366fe2d2b638d78b86dadabc121a2"
+          ],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "bit_flag",
+            "width": 64,
+            "mask": "9223372036854775808",
+            "native_signed": false
+          },
+          "backend": {
+            "provider": "core",
+            "version": "fixture",
+            "get": "get_config_var_string",
+            "set": "set_config_var_string"
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            },
+            "persist": {
+              "evidence_ids": [
+                "060c93aa81070d0623bc5f1b535d8801f590043287a817fcf48d07427d9719b1"
+              ],
+              "activation": "restart_host",
+              "durability": "restart_verified"
+            }
+          }
+        }
+      ],
+      "extra": true
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/1/inputSchema",
+    "valid": true,
+    "value": {
+      "target": {
+        "instance_id": "i1"
+      },
+      "key": "fixture_bit"
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/1/inputSchema",
+    "valid": false,
+    "value": {
+      "target": {
+        "instance_id": "i1",
+        "project_id": "p1"
+      },
+      "key": "fixture_bit"
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/1/outputSchema",
+    "valid": true,
+    "value": {
+      "status": "ok",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "observation": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/1/outputSchema",
+    "valid": false,
+    "value": {
+      "status": "ok",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "observation": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "extra": true
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/inputSchema",
+    "valid": true,
+    "value": {
+      "target": {
+        "instance_id": "i1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "expected_revision": "pref1",
+      "value": {
+        "type": "boolean",
+        "value": true
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/inputSchema",
+    "valid": false,
+    "value": {
+      "target": {
+        "instance_id": "i1",
+        "project_id": "p1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "expected_revision": "pref1",
+      "value": {
+        "type": "boolean",
+        "value": true
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/outputSchema",
+    "valid": true,
+    "value": {
+      "status": "applied",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": false
+        },
+        "revision": "pref1",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "1",
+        "raw_integer": "1",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "host": {
+        "provider": "core",
+        "return_code": 1
+      },
+      "persistence": "acknowledged",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": true
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/outputSchema",
+    "valid": false,
+    "value": {
+      "status": "applied",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": false
+        },
+        "revision": "pref1",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "1",
+        "raw_integer": "1",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "host": {
+        "provider": "core",
+        "return_code": 1
+      },
+      "persistence": "acknowledged",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": true,
+      "extra": true
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/0/inputSchema",
+    "valid": false,
+    "value": {
+      "target": {
+        "instance_id": "i1"
+      },
+      "offset": 1
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/inputSchema",
+    "valid": false,
+    "value": {
+      "target": {
+        "instance_id": "i1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "expected_revision": "pref1",
+      "value": {
+        "type": "integer",
+        "value": 9007199254740993
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/outputSchema",
+    "valid": false,
+    "value": {
+      "status": "applied",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": false
+        },
+        "revision": "pref1",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "1",
+        "raw_integer": "1",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "host": {
+        "provider": "core",
+        "return_code": 2
+      },
+      "persistence": "acknowledged",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": true
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/outputSchema",
+    "valid": true,
+    "value": {
+      "status": "uncertain",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": false
+        },
+        "revision": "pref1",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "1",
+        "raw_integer": "1",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": null,
+      "host": {
+        "provider": "core",
+        "return_code": 2
+      },
+      "persistence": "unknown",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": true,
+      "error": {
+        "code": "scope_mismatch",
+        "message": "Host reported a project variable."
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/outputSchema",
+    "valid": true,
+    "value": {
+      "status": "rejected",
+      "dispatched": false,
+      "error": {
+        "code": "stale_revision",
+        "message": "Read this preference again."
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/outputSchema",
+    "valid": true,
+    "value": {
+      "status": "unchanged",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "runtime",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "host": null,
+      "persistence": "not_requested",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": false
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/qualification.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "key": "fixture_bit",
+      "native_name": "TEST_ONLY_word",
+      "provider": "core",
+      "provider_version": "fixture",
+      "mode": "persist",
+      "run_id": "synthetic",
+      "profile_path_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "checks": {
+        "isolated_ini": "pass",
+        "label_and_codec": "pass",
+        "global_scope": "pass",
+        "second_project_unchanged": "pass",
+        "project_collision_absent": "pass",
+        "baseline_read": "pass",
+        "accepted_bounds": "pass",
+        "invalid_rejected": "pass",
+        "independent_effect": "pass",
+        "postwrite_read": "pass",
+        "restored": "pass",
+        "normal_restart_read": "pass",
+        "effective_after_restart": "pass",
+        "restored_after_restart": "pass"
+      },
+      "evidence_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "status": "qualified",
+      "detail": "Synthetic phase log and independent restart observation."
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/qualification.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "key": "fixture_bit",
+      "native_name": "TEST_ONLY_word",
+      "provider": "core",
+      "provider_version": "fixture",
+      "mode": "persist",
+      "run_id": "synthetic",
+      "profile_path_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "checks": {
+        "isolated_ini": "pass",
+        "label_and_codec": "pass",
+        "global_scope": "pass",
+        "second_project_unchanged": "pass",
+        "project_collision_absent": "pass",
+        "baseline_read": "pass",
+        "accepted_bounds": "pass",
+        "invalid_rejected": "pass",
+        "independent_effect": "pass",
+        "postwrite_read": "pass",
+        "restored": "pass",
+        "normal_restart_read": "pass",
+        "effective_after_restart": "pass",
+        "restored_after_restart": "untested"
+      },
+      "evidence_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "status": "qualified",
+      "detail": "Synthetic phase log and independent restart observation."
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/registry.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "registry_revision": "reg1",
+      "entries": [
+        {
+          "key": "fixture_int",
+          "native_name": "TEST_ONLY_integer",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [
+            "337970215e7c494a2b658c34630a923cb95366fe2d2b638d78b86dadabc121a2"
+          ],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "integer",
+            "minimum": "-100",
+            "maximum": "100"
+          },
+          "backend": {
+            "provider": "sws",
+            "version": "fixture",
+            "get": "SNM_GetIntConfigVar",
+            "set": "SNM_SetIntConfigVar",
+            "failure_sentinel": "-101",
+            "global_only_evidence": [
+              "bdb53d401768cf538dc9375014e4fac86d34f9f08ac42320f0e7ba3a3037593a"
+            ]
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/registry.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "registry_revision": "reg1",
+      "entries": [
+        {
+          "key": "fixture_int",
+          "native_name": "TEST_ONLY_integer",
+          "label": "Synthetic qualification fixture",
+          "scope": "application",
+          "scope_evidence_ids": [
+            "337970215e7c494a2b658c34630a923cb95366fe2d2b638d78b86dadabc121a2"
+          ],
+          "read_evidence_ids": [
+            "879735fccd74cf3d64936bc9cf84ef64c5f6cd97d9f9a58bbf131fddd9999624"
+          ],
+          "read_source": "memory",
+          "type_spec": {
+            "type": "integer",
+            "minimum": "-100",
+            "maximum": "100"
+          },
+          "backend": {
+            "provider": "sws",
+            "version": "fixture",
+            "get": "SNM_GetIntConfigVar",
+            "set": "SNM_SetIntConfigVar",
+            "failure_sentinel": "-101",
+            "global_only_evidence": [
+              "bdb53d401768cf538dc9375014e4fac86d34f9f08ac42320f0e7ba3a3037593a"
+            ]
+          },
+          "write_modes": {
+            "runtime": {
+              "evidence_ids": [
+                "706da3afdd4aaf62cfefbbdc3cb36c24d2b85f902c72057dbeb6c0c250c8789e"
+              ],
+              "activation": "unknown",
+              "durability": "not_requested"
+            },
+            "persist": {
+              "evidence_ids": [
+                "060c93aa81070d0623bc5f1b535d8801f590043287a817fcf48d07427d9719b1"
+              ],
+              "activation": "restart_host",
+              "durability": "restart_verified"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-tools.json",
+    "pointer": "/2/inputSchema",
+    "valid": false,
+    "value": {
+      "target": {
+        "instance_id": "i1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "expected_revision": "pref1",
+      "value": {
+        "type": "integer",
+        "value": "-0"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-contract.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "status": "applied",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": false
+        },
+        "revision": "pref1",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "1",
+        "raw_integer": "1",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "host": {
+        "provider": "core",
+        "return_code": 1
+      },
+      "persistence": "acknowledged",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": true
+    }
+  },
+  {
+    "schema": "schemas/planned/preferences/preference-contract.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "status": "applied",
+      "scope": {
+        "instance_id": "i1",
+        "session_id": "s1",
+        "profile_id": "fixture",
+        "registry_revision": "reg1"
+      },
+      "key": "fixture_bit",
+      "mode": "persist",
+      "previous": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": false
+        },
+        "revision": "pref1",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "1",
+        "raw_integer": "1",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "requested": {
+        "type": "boolean",
+        "value": true
+      },
+      "observed": {
+        "key": "fixture_bit",
+        "value": {
+          "type": "boolean",
+          "value": true
+        },
+        "revision": "pref2",
+        "provider": "core",
+        "read_source": "memory",
+        "raw_text": "9223372036854775809",
+        "raw_integer": "9223372036854775809",
+        "supported_modes": [
+          "runtime",
+          "persist"
+        ]
+      },
+      "host": {
+        "provider": "core",
+        "return_code": 1
+      },
+      "persistence": "acknowledged",
+      "activation": "restart_host",
+      "effective_state": "unknown",
+      "possibly_changed": true,
+      "extra": true
+    }
+  }
+]

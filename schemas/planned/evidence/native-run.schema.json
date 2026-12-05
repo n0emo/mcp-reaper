@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/evidence/native-run.schema.json",
+  "title": "Isolated startup and load diagnostic v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+    },
+    "target": {
+      "$ref": "profile.schema.json#/$defs/target"
+    },
+    "host_build": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "started_utc": {
+      "$ref": "profile.schema.json#/$defs/utc"
+    },
+    "state": {
+      "enum": [
+        "passed",
+        "failed",
+        "blocked",
+        "timed_out"
+      ]
+    },
+    "last_phase": {
+      "enum": [
+        "prepare",
+        "spawn",
+        "profile_loaded",
+        "probe_started",
+        "bridge_registered",
+        "mcp_ready",
+        "load",
+        "cleanup"
+      ]
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "enum": [
+              "prepare",
+              "spawn",
+              "profile_loaded",
+              "probe_started",
+              "bridge_registered",
+              "mcp_ready",
+              "load",
+              "cleanup"
+            ]
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400000
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "phase",
+          "elapsed_ms",
+          "detail"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "budgets": {
+      "$ref": "profile.schema.json#/$defs/file"
+    },
+    "load_report": {
+      "$ref": "profile.schema.json#/$defs/file"
+    },
+    "process_scope": {
+      "enum": [
+        "private_process_group",
+        "windows_job_object"
+      ]
+    },
+    "cleanup": {
+      "enum": [
+        "confirmed",
+        "failed",
+        "no_process_created"
+      ]
+    },
+    "log": {
+      "$ref": "profile.schema.json#/$defs/file"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "profile_id": {
+      "oneOf": [
+        {
+          "$ref": "profile.schema.json#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "target",
+    "host_build",
+    "started_utc",
+    "state",
+    "last_phase",
+    "events",
+    "budgets",
+    "process_scope",
+    "cleanup",
+    "log",
+    "reason",
+    "profile_id"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "passed"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "last_phase": {
+            "const": "cleanup"
+          },
+          "cleanup": {
+            "const": "confirmed"
+          },
+          "load_report": {
+            "$ref": "profile.schema.json#/$defs/file"
+          },
+          "profile_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "last_phase",
+          "cleanup",
+          "load_report"
+        ]
+      }
+    }
+  ]
+}

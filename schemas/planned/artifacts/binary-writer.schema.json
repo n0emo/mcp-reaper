@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/artifacts/binary-writer.schema.json",
+  "title": "Job-local binary writer conformance transcripts v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "call": {
+          "const": "begin"
+        },
+        "reserve_bytes": {
+          "$ref": "artifact.schema.json#/$defs/bytes"
+        }
+      },
+      "required": [
+        "call",
+        "reserve_bytes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "result": {
+          "const": "begun"
+        },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^writer1_[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "result",
+        "writer_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "call": {
+          "const": "append"
+        },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^writer1_[0-9a-f]{32}$"
+        },
+        "data_hex": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{2})+$",
+          "maxLength": 131072
+        }
+      },
+      "required": [
+        "call",
+        "writer_id",
+        "data_hex"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "result": {
+          "const": "appended"
+        },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^writer1_[0-9a-f]{32}$"
+        },
+        "total_bytes": {
+          "$ref": "artifact.schema.json#/$defs/bytes"
+        }
+      },
+      "required": [
+        "result",
+        "writer_id",
+        "total_bytes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "call": {
+          "const": "finish"
+        },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^writer1_[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "call",
+        "writer_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "result": {
+          "const": "finished"
+        },
+        "artifact_id": {
+          "$ref": "artifact.schema.json#/$defs/id"
+        }
+      },
+      "required": [
+        "result",
+        "artifact_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "call": {
+          "const": "abort"
+        },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^writer1_[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "call",
+        "writer_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "result": {
+          "const": "aborted"
+        },
+        "writer_id": {
+          "type": "string",
+          "pattern": "^writer1_[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "result",
+        "writer_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "invalid_request",
+                "unavailable",
+                "range",
+                "limit",
+                "quota",
+                "path_denied",
+                "source_changed",
+                "worker_unavailable",
+                "worker_lost",
+                "deadline",
+                "cancelled",
+                "io",
+                "corrupt",
+                "unsupported_format"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

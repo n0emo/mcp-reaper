@@ -1,0 +1,837 @@
+[
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 2,
+      "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+      "format": {
+        "kind": "binary",
+        "media_type": "application/octet-stream"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 8,
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+      "format": {
+        "kind": "waveform_minmax_f32le",
+        "frame_count": 16,
+        "sample_rate_hz": 48000,
+        "channels": 1,
+        "bins": 1,
+        "signal_stage": "pre_fx",
+        "source": {
+          "take_guid": "{a0000000-0000-0000-0000-000000000000}",
+          "origin": "take_accessor_seconds"
+        },
+        "start_seconds": 0,
+        "revision": "r1",
+        "metrics": [
+          {
+            "peak": 0,
+            "rms": 0,
+            "dc_offset": 0,
+            "clipped_samples": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 9,
+      "sha256": "3e7077fd2f66d689e0cee6a7cf5b37bf2dca7c979af356d0a31cbc5c85605c7d",
+      "format": {
+        "kind": "reaper_packed_midi",
+        "take_guid": "{a0000000-0000-0000-0000-000000000000}",
+        "revision": "r1",
+        "record_count": 1
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 88244,
+      "sha256": "3fa20276d8a4131431490ed129d0b05fafa4e9c82d4339b5cf635512103d6615",
+      "format": {
+        "kind": "rendered_audio",
+        "native_format": "WAVE",
+        "frame_count": 44100,
+        "sample_rate_hz": 44100,
+        "channels": 1,
+        "source_render_id": "{a0000000-0000-0000-0000-000000000000}"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 268435457,
+      "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+      "format": {
+        "kind": "binary",
+        "media_type": "application/octet-stream"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "../../jobs"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 2,
+      "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+      "format": {
+        "kind": "binary",
+        "media_type": "application/octet-stream"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/artifact.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "expires_unix_ms": 1800003600000,
+      "byte_count": 2,
+      "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+      "format": {
+        "kind": "waveform_minmax_f32le",
+        "channels": 0
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/journal.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "state": "staging",
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "created_unix_ms": 1800000000000,
+      "reserved_bytes": 2
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/journal.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "state": "ready",
+      "artifact": {
+        "version": 1,
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "owner": {
+          "instance_id": "11111111111111111111111111111111",
+          "session_id": "22222222222222222222222222222222",
+          "project_id": "33333333333333333333333333333333",
+          "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+        },
+        "created_unix_ms": 1800000000000,
+        "expires_unix_ms": 1800003600000,
+        "byte_count": 2,
+        "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+        "format": {
+          "kind": "binary",
+          "media_type": "application/octet-stream"
+        }
+      },
+      "leases": []
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/journal.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "state": "ready",
+      "artifact": {
+        "version": 1,
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "owner": {
+          "instance_id": "11111111111111111111111111111111",
+          "session_id": "22222222222222222222222222222222",
+          "project_id": "33333333333333333333333333333333",
+          "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+        },
+        "created_unix_ms": 1800000000000,
+        "expires_unix_ms": 1800003600000,
+        "byte_count": 2,
+        "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+        "format": {
+          "kind": "binary",
+          "media_type": "application/octet-stream"
+        }
+      },
+      "leases": [],
+      "path": "/tmp/file"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/journal.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "state": "retired",
+      "artifact_id": "art1_44444444444444444444444444444444",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "retired_unix_ms": 1800000000000,
+      "reason": "expired"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "start_artifact_export",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "request_id": "44444444444444444444444444444444",
+        "expected_revision": "opaque-project-revision",
+        "source": {
+          "kind": "midi",
+          "take_guid": "{a0000000-0000-0000-0000-000000000000}"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "start_artifact_export",
+      "result": {
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "open_artifact",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "artifact_id": "art1_44444444444444444444444444444444"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "open_artifact",
+      "result": {
+        "artifact": {
+          "version": 1,
+          "artifact_id": "art1_44444444444444444444444444444444",
+          "owner": {
+            "instance_id": "11111111111111111111111111111111",
+            "session_id": "22222222222222222222222222222222",
+            "project_id": "33333333333333333333333333333333",
+            "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+          },
+          "created_unix_ms": 1800000000000,
+          "expires_unix_ms": 1800003600000,
+          "byte_count": 2,
+          "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+          "format": {
+            "kind": "binary",
+            "media_type": "application/octet-stream"
+          }
+        },
+        "lease_id": "lease1_33333333333333333333333333333333",
+        "lease_expires_unix_ms": 1800000300000
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "renew_artifact",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "lease_id": "lease1_33333333333333333333333333333333"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "renew_artifact",
+      "result": {
+        "lease_id": "lease1_33333333333333333333333333333333",
+        "lease_expires_unix_ms": 1800000300000
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "read_artifact",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "lease_id": "lease1_33333333333333333333333333333333",
+        "offset_bytes": 0,
+        "limit_bytes": 2
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "read_artifact",
+      "result": {
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "offset_bytes": 0,
+        "total_bytes": 2,
+        "data_hex": "00ff",
+        "eof": true
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "release_artifact",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "lease_id": "lease1_33333333333333333333333333333333"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "release_artifact",
+      "result": {
+        "released": true
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "start_artifact_export",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "request_id": "44444444444444444444444444444444",
+        "expected_revision": "r1",
+        "source": {
+          "kind": "render",
+          "render_id": "{a0000000-0000-0000-0000-000000000000}"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "start_artifact_export",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "request_id": "44444444444444444444444444444444",
+        "expected_revision": "r1",
+        "source": {
+          "kind": "waveform",
+          "source": {
+            "take_guid": "{a0000000-0000-0000-0000-000000000000}",
+            "origin": "take_accessor_seconds"
+          },
+          "start_seconds": 0,
+          "frame_count": 16,
+          "sample_rate_hz": 48000,
+          "channels": 1,
+          "bins": 1
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "operation": "start_artifact_export",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "request_id": "44444444444444444444444444444444",
+        "expected_revision": "r1",
+        "source": {
+          "kind": "render",
+          "path": "/users/project.wav"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "operation": "read_artifact",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "lease_id": "lease1_33333333333333333333333333333333",
+        "offset_bytes": 0,
+        "limit_bytes": 65537
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "operation": "open_artifact",
+      "arguments": {
+        "target": {
+          "instance_id": "11111111111111111111111111111111",
+          "project_id": "33333333333333333333333333333333"
+        },
+        "expected_session_id": "22222222222222222222222222222222",
+        "artifact_id": "../payload"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "read_artifact",
+      "error": {
+        "code": "unavailable",
+        "message": "Artifact or lease unavailable."
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "operation": "start_artifact_export",
+      "error": {
+        "code": "limit",
+        "message": "Legacy render exceeds the 268435456-byte managed snapshot limit."
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "state": "completed",
+      "artifact": {
+        "version": 1,
+        "artifact_id": "art1_44444444444444444444444444444444",
+        "owner": {
+          "instance_id": "11111111111111111111111111111111",
+          "session_id": "22222222222222222222222222222222",
+          "project_id": "33333333333333333333333333333333",
+          "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+        },
+        "created_unix_ms": 1800000000000,
+        "expires_unix_ms": 1800003600000,
+        "byte_count": 2,
+        "sha256": "06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8",
+        "format": {
+          "kind": "binary",
+          "media_type": "application/octet-stream"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/operations.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "state": "lost",
+      "artifact_error": {
+        "code": "worker_lost",
+        "message": "Worker generation ended."
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/binary-writer.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "call": "append",
+      "writer_id": "writer1_44444444444444444444444444444444",
+      "data_hex": "00ff"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/binary-writer.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "call": "append",
+      "writer_id": "writer1_44444444444444444444444444444444",
+      "data_hex": "fff"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/binary-writer.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "call": "begin",
+      "reserve_bytes": 268435457
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "capture",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "mode": "artifact",
+      "encoding": "interleaved_f64le",
+      "frames": 16,
+      "sample_rate_hz": 48000,
+      "channels": 1,
+      "bins": 1,
+      "source": {
+        "take_guid": "{a0000000-0000-0000-0000-000000000000}",
+        "origin": "take_accessor_seconds"
+      },
+      "start_seconds": 0,
+      "revision": "r1"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "ready",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "sealed",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "byte_count": 128,
+      "frame_count": 16
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "progress",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "sequence": 1,
+      "frame_count": 8
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "cancel",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "finished",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "byte_count": 8,
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+      "metrics": [
+        {
+          "peak": 0,
+          "rms": 0,
+          "dc_offset": 0,
+          "clipped_samples": 0
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "error",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "code": "worker_lost",
+      "message": "Missing heartbeat."
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "protocol": 1,
+      "event": "capture",
+      "mode": "legacy_inline",
+      "encoding": "interleaved_f64le",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "frames": 65537,
+      "sample_rate_hz": 48000,
+      "channels": 1,
+      "bins": 128,
+      "source": {
+        "take_guid": "{a0000000-0000-0000-0000-000000000000}",
+        "origin": "take_accessor_seconds"
+      },
+      "start_seconds": 0,
+      "revision": "r1"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "protocol": 1,
+      "event": "ready",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      },
+      "command": "arbitrary"
+    }
+  },
+  {
+    "schema": "schemas/planned/artifacts/analysis-worker.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "protocol": 2,
+      "event": "cancel",
+      "owner": {
+        "instance_id": "11111111111111111111111111111111",
+        "session_id": "22222222222222222222222222222222",
+        "project_id": "33333333333333333333333333333333",
+        "job_id": "11111111111111111111111111111111-44444444444444444444444444444444"
+      }
+    }
+  }
+]

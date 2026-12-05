@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/runtime/isolation-run.schema.json",
+  "title": "Disposable process interruption and responsiveness measurements",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.-]+$"
+    },
+    "instance_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "profile_is_private": {
+      "const": true
+    },
+    "process_owned_by_test": {
+      "const": true
+    },
+    "watchdog_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000
+    },
+    "shutdown_grace_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000
+    },
+    "load": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "scenario": {
+                "enum": [
+                  "idle",
+                  "cooperative_jobs",
+                  "bulk_worker"
+                ]
+              },
+              "status": {
+                "const": "measured"
+              },
+              "target_samples": {
+                "type": "integer",
+                "minimum": 20,
+                "maximum": 10000
+              },
+              "interval_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600000
+              },
+              "p95_budget_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600000
+              },
+              "max_budget_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3600000
+              },
+              "heartbeat": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "p50_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  },
+                  "p95_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  },
+                  "max_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  },
+                  "missed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "count",
+                  "p50_ms",
+                  "p95_ms",
+                  "max_ms",
+                  "missed"
+                ],
+                "additionalProperties": false
+              },
+              "rpc": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "p50_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  },
+                  "p95_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  },
+                  "max_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  },
+                  "missed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "count",
+                  "p50_ms",
+                  "p95_ms",
+                  "max_ms",
+                  "missed"
+                ],
+                "additionalProperties": false
+              },
+              "evidence_id": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "scenario",
+              "status",
+              "target_samples",
+              "interval_ms",
+              "p95_budget_ms",
+              "max_budget_ms",
+              "heartbeat",
+              "rpc",
+              "evidence_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "scenario": {
+                "const": "bulk_worker"
+              },
+              "status": {
+                "const": "blocked"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "scenario",
+              "status",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 3
+    },
+    "interruptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case": {
+            "enum": [
+              "disconnect",
+              "cooperative_deadline",
+              "cancel",
+              "blocked_call",
+              "host_exit",
+              "bridge_reload",
+              "project_close"
+            ]
+          },
+          "client": {
+            "enum": [
+              "connected",
+              "disconnected",
+              "timed_out"
+            ]
+          },
+          "host": {
+            "enum": [
+              "responsive",
+              "graceful_exit",
+              "terminated",
+              "killed",
+              "lost"
+            ]
+          },
+          "work": {
+            "enum": [
+              "completed",
+              "expired",
+              "cancelled",
+              "failed",
+              "stopped",
+              "lost",
+              "unknown"
+            ]
+          },
+          "cleanup": {
+            "enum": [
+              "observed",
+              "failed",
+              "unknown"
+            ]
+          },
+          "request_replayed": {
+            "const": false
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600000
+          },
+          "evidence_id": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "case",
+          "client",
+          "host",
+          "work",
+          "cleanup",
+          "request_replayed",
+          "elapsed_ms",
+          "evidence_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 7
+    },
+    "budget_outcome": {
+      "enum": [
+        "passed",
+        "failed",
+        "incomplete"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "inventory_revision",
+    "run_id",
+    "instance_id",
+    "session_id",
+    "profile_is_private",
+    "process_owned_by_test",
+    "watchdog_ms",
+    "shutdown_grace_ms",
+    "load",
+    "interruptions",
+    "budget_outcome"
+  ],
+  "additionalProperties": false
+}

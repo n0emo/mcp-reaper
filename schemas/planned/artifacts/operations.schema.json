@@ -1,0 +1,595 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/artifacts/operations.schema.json",
+  "title": "Proposed artifact tool inputs, results and job payloads",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/start_artifact_exportRequest"
+    },
+    {
+      "$ref": "#/$defs/start_artifact_exportResult"
+    },
+    {
+      "$ref": "#/$defs/open_artifactRequest"
+    },
+    {
+      "$ref": "#/$defs/open_artifactResult"
+    },
+    {
+      "$ref": "#/$defs/renew_artifactRequest"
+    },
+    {
+      "$ref": "#/$defs/renew_artifactResult"
+    },
+    {
+      "$ref": "#/$defs/read_artifactRequest"
+    },
+    {
+      "$ref": "#/$defs/read_artifactResult"
+    },
+    {
+      "$ref": "#/$defs/release_artifactRequest"
+    },
+    {
+      "$ref": "#/$defs/release_artifactResult"
+    },
+    {
+      "$ref": "#/$defs/errorResult"
+    },
+    {
+      "$ref": "#/$defs/jobCompleted"
+    },
+    {
+      "$ref": "#/$defs/jobError"
+    }
+  ],
+  "$defs": {
+    "start_artifact_exportRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "start_artifact_export"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "artifact.schema.json#/$defs/scope"
+            },
+            "expected_session_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "expected_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "source": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "render"
+                    },
+                    "render_id": {
+                      "$ref": "artifact.schema.json#/$defs/guid"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "render_id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "midi"
+                    },
+                    "take_guid": {
+                      "$ref": "artifact.schema.json#/$defs/guid"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "take_guid"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "waveform"
+                    },
+                    "source": {
+                      "$ref": "artifact.schema.json#/$defs/source"
+                    },
+                    "start_seconds": {
+                      "$ref": "artifact.schema.json#/$defs/clock"
+                    },
+                    "frame_count": {
+                      "$ref": "artifact.schema.json#/$defs/frames"
+                    },
+                    "sample_rate_hz": {
+                      "$ref": "artifact.schema.json#/$defs/rate"
+                    },
+                    "channels": {
+                      "$ref": "artifact.schema.json#/$defs/channels"
+                    },
+                    "bins": {
+                      "$ref": "artifact.schema.json#/$defs/bins"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "source",
+                    "start_seconds",
+                    "frame_count",
+                    "sample_rate_hz",
+                    "channels",
+                    "bins"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "target",
+            "expected_session_id",
+            "request_id",
+            "expected_revision",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "start_artifact_exportResult": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "start_artifact_export"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "job_id": {
+              "$ref": "artifact.schema.json#/$defs/job"
+            }
+          },
+          "required": [
+            "job_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "open_artifactRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "open_artifact"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "artifact.schema.json#/$defs/scope"
+            },
+            "expected_session_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "artifact_id": {
+              "$ref": "artifact.schema.json#/$defs/id"
+            }
+          },
+          "required": [
+            "target",
+            "expected_session_id",
+            "artifact_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "open_artifactResult": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "open_artifact"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "artifact": {
+              "$ref": "artifact.schema.json"
+            },
+            "lease_id": {
+              "$ref": "artifact.schema.json#/$defs/lease"
+            },
+            "lease_expires_unix_ms": {
+              "$ref": "artifact.schema.json#/$defs/time"
+            }
+          },
+          "required": [
+            "artifact",
+            "lease_id",
+            "lease_expires_unix_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "renew_artifactRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "renew_artifact"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "artifact.schema.json#/$defs/scope"
+            },
+            "expected_session_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "artifact_id": {
+              "$ref": "artifact.schema.json#/$defs/id"
+            },
+            "lease_id": {
+              "$ref": "artifact.schema.json#/$defs/lease"
+            }
+          },
+          "required": [
+            "target",
+            "expected_session_id",
+            "artifact_id",
+            "lease_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "renew_artifactResult": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "renew_artifact"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "lease_id": {
+              "$ref": "artifact.schema.json#/$defs/lease"
+            },
+            "lease_expires_unix_ms": {
+              "$ref": "artifact.schema.json#/$defs/time"
+            }
+          },
+          "required": [
+            "lease_id",
+            "lease_expires_unix_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "read_artifactRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "read_artifact"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "artifact.schema.json#/$defs/scope"
+            },
+            "expected_session_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "artifact_id": {
+              "$ref": "artifact.schema.json#/$defs/id"
+            },
+            "lease_id": {
+              "$ref": "artifact.schema.json#/$defs/lease"
+            },
+            "offset_bytes": {
+              "$ref": "artifact.schema.json#/$defs/bytes"
+            },
+            "limit_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536,
+              "x-unit": "bytes"
+            }
+          },
+          "required": [
+            "target",
+            "expected_session_id",
+            "artifact_id",
+            "lease_id",
+            "offset_bytes",
+            "limit_bytes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "read_artifactResult": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "read_artifact"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "$ref": "artifact.schema.json#/$defs/id"
+            },
+            "offset_bytes": {
+              "$ref": "artifact.schema.json#/$defs/bytes"
+            },
+            "total_bytes": {
+              "$ref": "artifact.schema.json#/$defs/bytes"
+            },
+            "data_hex": {
+              "type": "string",
+              "pattern": "^(?:[a-f0-9]{2})*$",
+              "maxLength": 131072
+            },
+            "eof": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "artifact_id",
+            "offset_bytes",
+            "total_bytes",
+            "data_hex",
+            "eof"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "release_artifactRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "release_artifact"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "$ref": "artifact.schema.json#/$defs/scope"
+            },
+            "expected_session_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "artifact_id": {
+              "$ref": "artifact.schema.json#/$defs/id"
+            },
+            "lease_id": {
+              "$ref": "artifact.schema.json#/$defs/lease"
+            }
+          },
+          "required": [
+            "target",
+            "expected_session_id",
+            "artifact_id",
+            "lease_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "release_artifactResult": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "const": "release_artifact"
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "released": {
+              "const": true
+            }
+          },
+          "required": [
+            "released"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "errorResult": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "enum": [
+            "start_artifact_export",
+            "open_artifact",
+            "renew_artifact",
+            "read_artifact",
+            "release_artifact"
+          ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "invalid_request",
+                "unavailable",
+                "range",
+                "limit",
+                "quota",
+                "path_denied",
+                "source_changed",
+                "worker_unavailable",
+                "worker_lost",
+                "deadline",
+                "cancelled",
+                "io",
+                "corrupt",
+                "unsupported_format"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "jobCompleted": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "const": "completed"
+        },
+        "artifact": {
+          "$ref": "artifact.schema.json"
+        }
+      },
+      "required": [
+        "state",
+        "artifact"
+      ],
+      "additionalProperties": false
+    },
+    "jobError": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "failed",
+            "expired",
+            "lost",
+            "cancelled"
+          ]
+        },
+        "artifact_error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "invalid_request",
+                "unavailable",
+                "range",
+                "limit",
+                "quota",
+                "path_denied",
+                "source_changed",
+                "worker_unavailable",
+                "worker_lost",
+                "deadline",
+                "cancelled",
+                "io",
+                "corrupt",
+                "unsupported_format"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "state",
+        "artifact_error"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,1294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/runtime/capability-probe.schema.json",
+  "title": "Independent observations for one provider or action capability",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "ownership"
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "profile_id": {
+          "$ref": "../evidence/profile.schema.json#/$defs/id"
+        },
+        "inventory_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "blocked",
+            "untested"
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "allocate_or_borrow": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "identity": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "owner_deletion": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "stale_rejected": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "cleanup_once": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "foreign_target_rejected": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            }
+          },
+          "required": [
+            "allocate_or_borrow",
+            "identity",
+            "owner_deletion",
+            "stale_rejected",
+            "cleanup_once",
+            "foreign_target_rejected"
+          ],
+          "additionalProperties": false
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "minItems": 0,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "subject_id",
+        "profile_id",
+        "inventory_revision",
+        "status",
+        "checks",
+        "observation_ids",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "allocate_or_borrow": {
+                    "const": "pass"
+                  },
+                  "identity": {
+                    "const": "pass"
+                  },
+                  "owner_deletion": {
+                    "const": "pass"
+                  },
+                  "stale_rejected": {
+                    "const": "pass"
+                  },
+                  "cleanup_once": {
+                    "const": "pass"
+                  },
+                  "foreign_target_rejected": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "observation_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allocate_or_borrow": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "identity": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "owner_deletion": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "stale_rejected": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "cleanup_once": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "foreign_target_rejected": {
+                        "const": "fail"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "allocate_or_borrow": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "identity": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "owner_deletion": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "stale_rejected": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "cleanup_once": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "foreign_target_rejected": {
+                        "const": "blocked"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "untested"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "allocate_or_borrow": {
+                    "const": "untested"
+                  },
+                  "identity": {
+                    "const": "untested"
+                  },
+                  "owner_deletion": {
+                    "const": "untested"
+                  },
+                  "stale_rejected": {
+                    "const": "untested"
+                  },
+                  "cleanup_once": {
+                    "const": "untested"
+                  },
+                  "foreign_target_rejected": {
+                    "const": "untested"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "buffer"
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "profile_id": {
+          "$ref": "../evidence/profile.schema.json#/$defs/id"
+        },
+        "inventory_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "blocked",
+            "untested"
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "boundary": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "overflow_rejected_before_call": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "undersized_rejected_before_call": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "independent_readback": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            }
+          },
+          "required": [
+            "boundary",
+            "overflow_rejected_before_call",
+            "undersized_rejected_before_call",
+            "independent_readback"
+          ],
+          "additionalProperties": false
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "minItems": 0,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "subject_id",
+        "profile_id",
+        "inventory_revision",
+        "status",
+        "checks",
+        "observation_ids",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "boundary": {
+                    "const": "pass"
+                  },
+                  "overflow_rejected_before_call": {
+                    "const": "pass"
+                  },
+                  "undersized_rejected_before_call": {
+                    "const": "pass"
+                  },
+                  "independent_readback": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "observation_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "boundary": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "overflow_rejected_before_call": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "undersized_rejected_before_call": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "independent_readback": {
+                        "const": "fail"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "boundary": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "overflow_rejected_before_call": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "undersized_rejected_before_call": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "independent_readback": {
+                        "const": "blocked"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "untested"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "boundary": {
+                    "const": "untested"
+                  },
+                  "overflow_rejected_before_call": {
+                    "const": "untested"
+                  },
+                  "undersized_rejected_before_call": {
+                    "const": "untested"
+                  },
+                  "independent_readback": {
+                    "const": "untested"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "callback"
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "profile_id": {
+          "$ref": "../evidence/profile.schema.json#/$defs/id"
+        },
+        "inventory_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "blocked",
+            "untested"
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "registered": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "invoked": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "error_observed": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "owner_retained": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "detached_once": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "quiescent_after_detach": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "cancel_cleanup": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "restart_recovery": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            }
+          },
+          "required": [
+            "registered",
+            "invoked",
+            "error_observed",
+            "owner_retained",
+            "detached_once",
+            "quiescent_after_detach",
+            "cancel_cleanup",
+            "restart_recovery"
+          ],
+          "additionalProperties": false
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "minItems": 0,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "subject_id",
+        "profile_id",
+        "inventory_revision",
+        "status",
+        "checks",
+        "observation_ids",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "registered": {
+                    "const": "pass"
+                  },
+                  "invoked": {
+                    "const": "pass"
+                  },
+                  "error_observed": {
+                    "const": "pass"
+                  },
+                  "owner_retained": {
+                    "const": "pass"
+                  },
+                  "detached_once": {
+                    "const": "pass"
+                  },
+                  "quiescent_after_detach": {
+                    "const": "pass"
+                  },
+                  "cancel_cleanup": {
+                    "const": "pass"
+                  },
+                  "restart_recovery": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "observation_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "registered": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "invoked": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "error_observed": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "owner_retained": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "detached_once": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "quiescent_after_detach": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "cancel_cleanup": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "restart_recovery": {
+                        "const": "fail"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "registered": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "invoked": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "error_observed": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "owner_retained": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "detached_once": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "quiescent_after_detach": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "cancel_cleanup": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "restart_recovery": {
+                        "const": "blocked"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "untested"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "registered": {
+                    "const": "untested"
+                  },
+                  "invoked": {
+                    "const": "untested"
+                  },
+                  "error_observed": {
+                    "const": "untested"
+                  },
+                  "owner_retained": {
+                    "const": "untested"
+                  },
+                  "detached_once": {
+                    "const": "untested"
+                  },
+                  "quiescent_after_detach": {
+                    "const": "untested"
+                  },
+                  "cancel_cleanup": {
+                    "const": "untested"
+                  },
+                  "restart_recovery": {
+                    "const": "untested"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "action"
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "profile_id": {
+          "$ref": "../evidence/profile.schema.json#/$defs/id"
+        },
+        "inventory_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "blocked",
+            "untested"
+          ]
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "section_membership": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "target_owner": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "same_command_other_context_unchanged": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "reversible_effect": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            },
+            "restored": {
+              "enum": [
+                "pass",
+                "fail",
+                "blocked",
+                "untested"
+              ]
+            }
+          },
+          "required": [
+            "section_membership",
+            "target_owner",
+            "same_command_other_context_unchanged",
+            "reversible_effect",
+            "restored"
+          ],
+          "additionalProperties": false
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "minItems": 0,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "subject_id",
+        "profile_id",
+        "inventory_revision",
+        "status",
+        "checks",
+        "observation_ids",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "section_membership": {
+                    "const": "pass"
+                  },
+                  "target_owner": {
+                    "const": "pass"
+                  },
+                  "same_command_other_context_unchanged": {
+                    "const": "pass"
+                  },
+                  "reversible_effect": {
+                    "const": "pass"
+                  },
+                  "restored": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "observation_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "section_membership": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "target_owner": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "same_command_other_context_unchanged": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "reversible_effect": {
+                        "const": "fail"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "restored": {
+                        "const": "fail"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "section_membership": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "target_owner": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "same_command_other_context_unchanged": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "reversible_effect": {
+                        "const": "blocked"
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "restored": {
+                        "const": "blocked"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "untested"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "checks": {
+                "properties": {
+                  "section_membership": {
+                    "const": "untested"
+                  },
+                  "target_owner": {
+                    "const": "untested"
+                  },
+                  "same_command_other_context_unchanged": {
+                    "const": "untested"
+                  },
+                  "reversible_effect": {
+                    "const": "untested"
+                  },
+                  "restored": {
+                    "const": "untested"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

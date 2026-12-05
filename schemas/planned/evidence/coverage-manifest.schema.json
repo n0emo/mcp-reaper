@@ -1,0 +1,395 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/evidence/coverage-manifest.schema.json",
+  "title": "Build qualification coverage manifest v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "build_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "commit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "generated_utc": {
+      "$ref": "profile.schema.json#/$defs/utc"
+    },
+    "targets": {
+      "type": "object",
+      "properties": {
+        "x86_64-unknown-linux-gnu": {
+          "$ref": "#/$defs/target_summary"
+        },
+        "aarch64-unknown-linux-gnu": {
+          "$ref": "#/$defs/target_summary"
+        },
+        "x86_64-pc-windows-msvc": {
+          "$ref": "#/$defs/target_summary"
+        },
+        "aarch64-pc-windows-msvc": {
+          "$ref": "#/$defs/target_summary"
+        },
+        "aarch64-apple-darwin": {
+          "$ref": "#/$defs/target_summary"
+        }
+      },
+      "required": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "aarch64-apple-darwin"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "build_version",
+    "commit",
+    "generated_utc",
+    "targets"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "target_summary": {
+      "type": "object",
+      "properties": {
+        "native_status": {
+          "enum": [
+            "measured",
+            "blocked",
+            "untested"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/profile_summary"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "native_status",
+        "reason",
+        "profiles"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "native_status": {
+                "const": "measured"
+              }
+            },
+            "required": [
+              "native_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "profiles": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "native_status": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "native_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "profiles": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "native_status": {
+                "const": "untested"
+              }
+            },
+            "required": [
+              "native_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "profiles": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "profile_summary": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "profile.schema.json#/$defs/file"
+        },
+        "shards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "$ref": "profile.schema.json#/$defs/file"
+              },
+              "records": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              }
+            },
+            "required": [
+              "file",
+              "records"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 8192
+        },
+        "counts": {
+          "$ref": "#/$defs/status_counts"
+        },
+        "inventory_checked": {
+          "type": "boolean"
+        },
+        "complete_reachability": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "enum": [
+            "partial",
+            "verified"
+          ]
+        },
+        "manual_dates_utc": {
+          "type": "array",
+          "items": {
+            "$ref": "profile.schema.json#/$defs/utc"
+          },
+          "minItems": 0,
+          "maxItems": 4096,
+          "uniqueItems": true
+        },
+        "logs": {
+          "type": "array",
+          "items": {
+            "$ref": "profile.schema.json#/$defs/file"
+          },
+          "minItems": 1,
+          "maxItems": 8192
+        },
+        "discovery": {
+          "type": "object",
+          "properties": {
+            "expected_entries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "discovered_entries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "opaque_gaps": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "expected_entries",
+            "discovered_entries",
+            "opaque_gaps"
+          ],
+          "additionalProperties": false
+        },
+        "reachability": {
+          "type": "object",
+          "properties": {
+            "required_contexts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "reachable_contexts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "required_contexts",
+            "reachable_contexts"
+          ],
+          "additionalProperties": false
+        },
+        "composition": {
+          "type": "object",
+          "properties": {
+            "required_scenarios": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "passed_scenarios": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "required_scenarios",
+            "passed_scenarios"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "profile",
+        "shards",
+        "counts",
+        "inventory_checked",
+        "complete_reachability",
+        "coverage",
+        "manual_dates_utc",
+        "logs",
+        "discovery",
+        "reachability",
+        "composition"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "coverage": {
+                "const": "verified"
+              }
+            },
+            "required": [
+              "coverage"
+            ]
+          },
+          "then": {
+            "properties": {
+              "counts": {
+                "properties": {
+                  "passed": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "failed": {
+                    "const": 0
+                  },
+                  "blocked": {
+                    "const": 0
+                  },
+                  "untested": {
+                    "const": 0
+                  },
+                  "unsupported": {
+                    "const": 0
+                  },
+                  "reopened": {
+                    "const": 0
+                  }
+                }
+              },
+              "inventory_checked": {
+                "const": true
+              },
+              "complete_reachability": {
+                "const": true
+              },
+              "discovery": {
+                "properties": {
+                  "opaque_gaps": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "status_counts": {
+      "type": "object",
+      "properties": {
+        "passed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "untested": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unsupported": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reopened": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "passed",
+        "failed",
+        "blocked",
+        "untested",
+        "unsupported",
+        "reopened"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

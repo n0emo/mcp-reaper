@@ -1,0 +1,290 @@
+[
+  {
+    "schema": "schemas/planned/distribution/package.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "name": "mcp-reaper",
+      "version": "0.0.0-fixture",
+      "format": "ReaPack",
+      "author": "Fixture",
+      "manifest": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "bridge_files": [
+        {
+          "source": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "destination": "Scripts/mcp-reaper/bridge.lua",
+          "role": "bridge_entry"
+        }
+      ],
+      "server_archive": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "server_target": "x86_64-unknown-linux-gnu",
+      "startup": "separate_opt_in",
+      "source_commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "reapack_category": "Fixture"
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/package.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "name": "mcp-reaper",
+      "version": "0.0.0-fixture",
+      "format": "ReaPack",
+      "author": "Fixture",
+      "manifest": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "bridge_files": [
+        {
+          "source": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "destination": "Scripts/mcp-reaper/bridge.lua",
+          "role": "bridge_entry"
+        }
+      ],
+      "server_archive": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "server_target": "x86_64-unknown-linux-gnu",
+      "startup": "automatic",
+      "source_commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "reapack_category": "Fixture"
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/install-receipt.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "install_id": "fixture",
+      "package_version": "fixture",
+      "resource_identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "owned_files": [
+        {
+          "path": "Scripts/mcp-reaper/bridge.lua",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "kind": "bridge_entry"
+        }
+      ],
+      "startup": {
+        "state": "inserted",
+        "original_file": "absent",
+        "encoding": "utf8",
+        "newline": "lf",
+        "block_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/install-receipt.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "install_id": "fixture",
+      "package_version": "fixture",
+      "resource_identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "owned_files": [
+        {
+          "path": "Scripts/mcp-reaper/bridge.lua",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "kind": "bridge_entry"
+        }
+      ],
+      "startup": {
+        "state": "inserted",
+        "original_file": "present"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/signing.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "target": "aarch64-apple-darwin",
+      "archive": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "archive_signature": {
+        "state": "blocked",
+        "reason": "Fixture credentials unavailable"
+      },
+      "macos": {
+        "binary_signature": {
+          "state": "blocked",
+          "reason": "Fixture credentials unavailable"
+        },
+        "notarization": {
+          "state": "blocked",
+          "reason": "Fixture credentials unavailable"
+        },
+        "gatekeeper": {
+          "state": "blocked",
+          "reason": "Fixture credentials unavailable"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/signing.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "target": "aarch64-apple-darwin",
+      "archive": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "archive_signature": {
+        "state": "blocked",
+        "reason": "Fixture credentials unavailable"
+      },
+      "macos": "not_applicable"
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/transport-decision.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "topic": "streamable_http",
+      "decision": "deferred",
+      "decision_utc": "2026-01-01T12:00:00Z",
+      "owner": "Example maintainer",
+      "reason": "No qualifying client requirement supplied.",
+      "evidence": [],
+      "acceptance": [],
+      "compatibility": "Preserve stdio."
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/transport-decision.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "topic": "streamable_http",
+      "decision": "approved_for_prototype",
+      "decision_utc": "2026-01-01T12:00:00Z",
+      "owner": "Example maintainer",
+      "reason": "No qualifying client requirement supplied.",
+      "evidence": [],
+      "acceptance": [],
+      "compatibility": "Preserve stdio."
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/package.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "name": "mcp-reaper",
+      "version": "0.0.0-fixture",
+      "format": "ReaperPkg",
+      "author": "Fixture",
+      "manifest": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "bridge_files": [
+        {
+          "source": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "destination": "Scripts/mcp-reaper/bridge.lua",
+          "role": "bridge_entry"
+        }
+      ],
+      "server_archive": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "server_target": "x86_64-unknown-linux-gnu",
+      "startup": "separate_opt_in",
+      "source_commit": "cccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  {
+    "schema": "schemas/planned/distribution/package.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "name": "mcp-reaper",
+      "version": "0.0.0-fixture",
+      "format": "ReaPack",
+      "author": "Fixture",
+      "manifest": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "bridge_files": [
+        {
+          "source": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "destination": "Scripts/mcp-reaper/bridge.lua",
+          "role": "bridge_entry"
+        },
+        {
+          "source": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "destination": "Scripts/mcp-reaper/bridge.lua",
+          "role": "bridge_entry"
+        }
+      ],
+      "server_archive": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "server_target": "x86_64-unknown-linux-gnu",
+      "startup": "separate_opt_in",
+      "source_commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "reapack_category": "Fixture"
+    }
+  }
+]

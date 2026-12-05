@@ -276,6 +276,8 @@ Install the complete new bridge directory when upgrading; older bridge scripts c
 
 ## Development
 
+For future contributions, the [implementation handoff](docs/plans/implementation-handoff.md) maps the remaining roadmap to proposed contracts and acceptance tests. Released tool schemas live directly under `schemas/`.
+
 Install stable Rust and [just](https://github.com/casey/just), then run:
 
 ```bash

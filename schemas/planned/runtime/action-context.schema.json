@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/runtime/action-context.schema.json",
+  "title": "Verified identity or precise reason a discovered section cannot run",
+  "type": "object",
+  "properties": {
+    "state": {
+      "enum": [
+        "ready",
+        "unavailable"
+      ]
+    },
+    "context_revision": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reason": {
+      "oneOf": [
+        {
+          "enum": [
+            "unqualified_route",
+            "missing_provider",
+            "inactive_project",
+            "wrong_take",
+            "ambiguous_owner",
+            "context_closed",
+            "inactive_section",
+            "missing_focus",
+            "stale_context",
+            "unsupported_context"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "owner_kind": {
+      "enum": [
+        "inline_midi",
+        "crossfade",
+        "alternate_main",
+        "floating_media_explorer",
+        "other_section"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "instance_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "section_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "command_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "instance_id",
+        "session_id",
+        "project_id",
+        "section_id",
+        "command_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "state",
+    "context_revision",
+    "reason",
+    "owner_kind",
+    "scope"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ready"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "context_revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "reason": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "unavailable"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "context_revision": {
+            "type": "null"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ]
+}

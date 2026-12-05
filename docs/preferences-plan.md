@@ -1,6 +1,6 @@
 # REAPER application preferences
 
-REAPER exposes a native Lua API for reading configuration variables and changing a subset of application preferences. Implement an instance-scoped preference interface with per-key evidence for scope, type, application behavior and persistence. This is a proposal for a subsequent implementation.
+REAPER exposes a native Lua API for reading configuration variables and changing a subset of application preferences. Implement an instance-scoped preference interface with per-key evidence for scope, type, application behavior and persistence. This is a proposal for a subsequent implementation. The [implementation packets and draft schemas](plans/runtime-preferences.md) specify the registry, guarded writer and qualification fixtures.
 
 ## What the host supports
 

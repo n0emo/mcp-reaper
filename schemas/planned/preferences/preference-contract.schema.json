@@ -1,0 +1,824 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/preferences/preference-contract.schema.json",
+  "title": "Application preference call arguments, observations and outcomes",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/list_result"
+    },
+    {
+      "$ref": "#/$defs/set_result"
+    },
+    {
+      "$ref": "#/$defs/get_result"
+    }
+  ],
+  "$defs": {
+    "list_arguments": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "registry.schema.json#/$defs/target"
+        },
+        "query": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "expected_registry_revision": {
+          "$ref": "registry.schema.json#/$defs/token"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "offset": {
+                "minimum": 1
+              }
+            },
+            "required": [
+              "offset"
+            ]
+          },
+          "then": {
+            "required": [
+              "expected_registry_revision"
+            ]
+          }
+        }
+      ]
+    },
+    "get_arguments": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "registry.schema.json#/$defs/target"
+        },
+        "key": {
+          "$ref": "registry.schema.json#/$defs/key"
+        }
+      },
+      "required": [
+        "target",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "set_arguments": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "registry.schema.json#/$defs/target"
+        },
+        "key": {
+          "$ref": "registry.schema.json#/$defs/key"
+        },
+        "mode": {
+          "$ref": "registry.schema.json#/$defs/mode"
+        },
+        "value": {
+          "$ref": "registry.schema.json#/$defs/value"
+        },
+        "expected_revision": {
+          "$ref": "registry.schema.json#/$defs/token"
+        }
+      },
+      "required": [
+        "target",
+        "key",
+        "mode",
+        "value",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "list_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "ok"
+            },
+            "scope": {
+              "$ref": "registry.schema.json#/$defs/scope"
+            },
+            "inventory_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "next_offset": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "$ref": "registry.schema.json#/$defs/entry"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "status",
+            "scope",
+            "inventory_revision",
+            "offset",
+            "total",
+            "next_offset",
+            "entries"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "rejected"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          },
+          "required": [
+            "status",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "get_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "ok"
+            },
+            "scope": {
+              "$ref": "registry.schema.json#/$defs/scope"
+            },
+            "observation": {
+              "$ref": "#/$defs/observation"
+            }
+          },
+          "required": [
+            "status",
+            "scope",
+            "observation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "rejected"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          },
+          "required": [
+            "status",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "set_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "applied"
+            },
+            "scope": {
+              "$ref": "registry.schema.json#/$defs/scope"
+            },
+            "key": {
+              "$ref": "registry.schema.json#/$defs/key"
+            },
+            "mode": {
+              "$ref": "registry.schema.json#/$defs/mode"
+            },
+            "previous": {
+              "$ref": "#/$defs/observation"
+            },
+            "requested": {
+              "$ref": "registry.schema.json#/$defs/value"
+            },
+            "observed": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/observation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "host": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/host"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "persistence": {
+              "enum": [
+                "not_requested",
+                "acknowledged",
+                "unknown"
+              ]
+            },
+            "activation": {
+              "$ref": "registry.schema.json#/$defs/activation"
+            },
+            "effective_state": {
+              "enum": [
+                "unknown",
+                "independently_observed"
+              ]
+            },
+            "possibly_changed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "status",
+            "scope",
+            "key",
+            "mode",
+            "previous",
+            "requested",
+            "observed",
+            "host",
+            "persistence",
+            "activation",
+            "effective_state",
+            "possibly_changed"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "observed": {
+                  "$ref": "#/$defs/observation"
+                },
+                "host": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "const": "core"
+                        },
+                        "return_code": {
+                          "const": 1
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "return_code"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "const": "sws"
+                        },
+                        "success": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "success"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "runtime"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "persistence": {
+                    "const": "not_requested"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "persist"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "persistence": {
+                    "const": "acknowledged"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "unchanged"
+            },
+            "scope": {
+              "$ref": "registry.schema.json#/$defs/scope"
+            },
+            "key": {
+              "$ref": "registry.schema.json#/$defs/key"
+            },
+            "mode": {
+              "$ref": "registry.schema.json#/$defs/mode"
+            },
+            "previous": {
+              "$ref": "#/$defs/observation"
+            },
+            "requested": {
+              "$ref": "registry.schema.json#/$defs/value"
+            },
+            "observed": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/observation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "host": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/host"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "persistence": {
+              "enum": [
+                "not_requested",
+                "acknowledged",
+                "unknown"
+              ]
+            },
+            "activation": {
+              "$ref": "registry.schema.json#/$defs/activation"
+            },
+            "effective_state": {
+              "enum": [
+                "unknown",
+                "independently_observed"
+              ]
+            },
+            "possibly_changed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "status",
+            "scope",
+            "key",
+            "mode",
+            "previous",
+            "requested",
+            "observed",
+            "host",
+            "persistence",
+            "activation",
+            "effective_state",
+            "possibly_changed"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "mode": {
+                  "const": "runtime"
+                },
+                "possibly_changed": {
+                  "const": false
+                },
+                "host": {
+                  "type": "null"
+                },
+                "observed": {
+                  "$ref": "#/$defs/observation"
+                },
+                "persistence": {
+                  "const": "not_requested"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "rejected"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            },
+            "dispatched": {
+              "const": false
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "dispatched"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "uncertain"
+            },
+            "scope": {
+              "$ref": "registry.schema.json#/$defs/scope"
+            },
+            "key": {
+              "$ref": "registry.schema.json#/$defs/key"
+            },
+            "mode": {
+              "$ref": "registry.schema.json#/$defs/mode"
+            },
+            "previous": {
+              "$ref": "#/$defs/observation"
+            },
+            "requested": {
+              "$ref": "registry.schema.json#/$defs/value"
+            },
+            "observed": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/observation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "host": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/host"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "persistence": {
+              "enum": [
+                "not_requested",
+                "acknowledged",
+                "unknown"
+              ]
+            },
+            "activation": {
+              "$ref": "registry.schema.json#/$defs/activation"
+            },
+            "effective_state": {
+              "enum": [
+                "unknown",
+                "independently_observed"
+              ]
+            },
+            "possibly_changed": {
+              "type": "boolean"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          },
+          "required": [
+            "status",
+            "scope",
+            "key",
+            "mode",
+            "previous",
+            "requested",
+            "observed",
+            "host",
+            "persistence",
+            "activation",
+            "effective_state",
+            "possibly_changed",
+            "error"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "possibly_changed": {
+                  "const": true
+                },
+                "effective_state": {
+                  "const": "unknown"
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "runtime"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "persistence": {
+                    "const": "not_requested"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "unknown_key",
+            "provider_unavailable",
+            "profile_mismatch",
+            "registry_changed",
+            "stale_revision",
+            "unsupported_mode",
+            "type_mismatch",
+            "out_of_range",
+            "invalid_encoding",
+            "read_failed",
+            "unrecognized_value",
+            "scope_unqualified",
+            "scope_mismatch",
+            "native_rejected",
+            "readback_failed",
+            "readback_mismatch",
+            "ambiguous_outcome",
+            "invalid_mask",
+            "profile_unavailable"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "registry.schema.json#/$defs/key"
+        },
+        "revision": {
+          "$ref": "registry.schema.json#/$defs/token"
+        },
+        "value": {
+          "$ref": "registry.schema.json#/$defs/value"
+        },
+        "provider": {
+          "$ref": "registry.schema.json#/$defs/provider"
+        },
+        "read_source": {
+          "$ref": "registry.schema.json#/$defs/read_source"
+        },
+        "raw_text": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 4096,
+              "pattern": "^[^\\u0000]*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_integer": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20,
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supported_modes": {
+          "type": "array",
+          "items": {
+            "$ref": "registry.schema.json#/$defs/mode"
+          },
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "key",
+        "revision",
+        "value",
+        "provider",
+        "read_source",
+        "raw_text",
+        "raw_integer",
+        "supported_modes"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "core"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "properties": {
+              "raw_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 4096,
+                "pattern": "^[^\\u0000]*$"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "sws"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "properties": {
+              "raw_text": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "host": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "const": "core"
+            },
+            "return_code": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "provider",
+            "return_code"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "const": "sws"
+            },
+            "success": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "provider",
+            "success"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "$ref": "registry.schema.json#/$defs/provider"
+            },
+            "exception": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "provider",
+            "exception"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

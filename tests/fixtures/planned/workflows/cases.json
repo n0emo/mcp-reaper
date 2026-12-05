@@ -1,0 +1,148 @@
+[
+  {
+    "schema": "schemas/planned/workflows/observation.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "case_id": "WF.LIVE.01",
+      "area": "transport_input",
+      "profile_id": "example-profile",
+      "run_id": "example-only",
+      "route": "manual",
+      "status": "untested",
+      "prerequisites": [
+        {
+          "kind": "midi_device",
+          "name": "MIDI loopback",
+          "state": "unknown",
+          "detail": "Collect device and driver from the operator."
+        }
+      ],
+      "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
+      "cleanup": "unrun",
+      "reason": "Synthetic planning example",
+      "observations": [],
+      "evidence": []
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/observation.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "case_id": "WF.LIVE.01",
+      "area": "transport_input",
+      "profile_id": "example-profile",
+      "run_id": "example-only",
+      "route": "manual",
+      "status": "blocked",
+      "prerequisites": [
+        {
+          "kind": "midi_device",
+          "name": "MIDI loopback",
+          "state": "unknown",
+          "detail": "Collect device and driver from the operator."
+        }
+      ],
+      "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
+      "cleanup": "unrun",
+      "reason": "Example runner reported no device.",
+      "observations": [],
+      "evidence": [],
+      "observed_unix_ms": 1800000000000
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/observation.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "case_id": "WF.LIVE.01",
+      "area": "transport_input",
+      "profile_id": "example-profile",
+      "run_id": "example-only",
+      "route": "manual",
+      "status": "passed",
+      "prerequisites": [
+        {
+          "kind": "midi_device",
+          "name": "MIDI loopback",
+          "state": "unknown",
+          "detail": "Collect device and driver from the operator."
+        }
+      ],
+      "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
+      "cleanup": "unrun",
+      "reason": "Synthetic planning example",
+      "observations": [],
+      "evidence": []
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/observation.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "case_id": "WF.LIVE.01",
+      "area": "transport_input",
+      "profile_id": "example-profile",
+      "run_id": "example-only",
+      "route": "manual",
+      "status": "blocked",
+      "prerequisites": [
+        {
+          "kind": "midi_device",
+          "name": "MIDI loopback",
+          "state": "observed",
+          "detail": "Collect device and driver from the operator."
+        }
+      ],
+      "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
+      "cleanup": "unrun",
+      "reason": "Synthetic planning example",
+      "observations": [],
+      "evidence": [],
+      "observed_unix_ms": 1800000000000
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/native-boundary.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "case_id": "WF.SDK.01",
+      "profile_id": "example-profile",
+      "capability": "audio_thread_dsp",
+      "hook_name": "audio_hook",
+      "sdk_revision": "unselected",
+      "lua_inventory_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "investigation": "uninvestigated",
+      "callback_thread": "unknown",
+      "evidence": [],
+      "limitations": "Synthetic planning example. Select a disposable SDK host and its inventory."
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/native-boundary.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "case_id": "WF.SDK.01",
+      "profile_id": "example-profile",
+      "capability": "audio_thread_dsp",
+      "hook_name": "audio_hook",
+      "sdk_revision": "unselected",
+      "lua_inventory_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "investigation": "sdk_only",
+      "callback_thread": "unknown",
+      "evidence": [],
+      "limitations": "Synthetic planning example. Select a disposable SDK host and its inventory."
+    }
+  }
+]

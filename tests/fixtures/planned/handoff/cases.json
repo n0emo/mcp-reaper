@@ -1,0 +1,142 @@
+[
+  {
+    "schema": "schemas/planned/work-packets.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "scope": {
+        "provider-actions": {
+          "source": "TODO.md",
+          "anchor": "Extend provider adapters and retain native ownership, buffer and callback evidence for additional provider",
+          "kind": "milestone"
+        },
+        "native-profiles": {
+          "source": "TODO.md",
+          "anchor": "Collect named native qualification profiles for additional extension versions, REAPER builds and operating systems.",
+          "kind": "milestone"
+        }
+      },
+      "packets": [
+        {
+          "id": "RT-01",
+          "title": "Qualify an ownership and buffer adapter",
+          "phase": "implementation",
+          "minimum_capability": "native_probe",
+          "document": "docs/plans/runtime-preferences.md",
+          "depends_on": [],
+          "covers": [
+            "provider-actions",
+            "native-profiles"
+          ],
+          "source_paths": [
+            "bridge/mcp_reaper_api_adapters.lua",
+            "bridge/mcp_reaper_runtime_resources.lua",
+            "scripts/test-v015.py"
+          ],
+          "contracts": [
+            "schemas/planned/runtime/provider-adapter.schema.json",
+            "schemas/planned/runtime/capability-probe.schema.json"
+          ],
+          "commands": [
+            "cargo build --locked --release",
+            "python3 scripts/test-v015.py"
+          ],
+          "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+          "acceptance": [
+            "Measure exactly-once destruction and bounded native reads on an identified provider."
+          ],
+          "failure_cases": [
+            "Wrong owner, overflow, double release and expired handle."
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/work-packets.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "scope": {
+        "provider-actions": {
+          "source": "TODO.md",
+          "anchor": "Extend provider adapters and retain native ownership, buffer and callback evidence for additional provider",
+          "kind": "milestone"
+        },
+        "native-profiles": {
+          "source": "TODO.md",
+          "anchor": "Collect named native qualification profiles for additional extension versions, REAPER builds and operating systems.",
+          "kind": "milestone"
+        }
+      },
+      "packets": []
+    }
+  },
+  {
+    "schema": "schemas/planned/tool-response.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "Artifact lease expired."
+        }
+      ],
+      "structuredContent": {
+        "operation": "read_artifact",
+        "error": {
+          "code": "unavailable",
+          "message": "Artifact lease expired."
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/tool-response.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "isError": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "Artifact lease expired."
+        }
+      ],
+      "structuredContent": {
+        "operation": "read_artifact",
+        "error": {
+          "code": "unavailable",
+          "message": "Artifact lease expired."
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/tool-response.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "Invalid arguments."
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/tool-response.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "isError": true,
+      "content": []
+    }
+  }
+]

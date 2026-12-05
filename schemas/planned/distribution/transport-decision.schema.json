@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/distribution/transport-decision.schema.json",
+  "title": "Conditional transport design decision v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "topic": {
+      "enum": [
+        "official_rust_sdk",
+        "streamable_http"
+      ]
+    },
+    "decision": {
+      "enum": [
+        "deferred",
+        "rejected",
+        "approved_for_prototype"
+      ]
+    },
+    "decision_utc": {
+      "$ref": "../evidence/profile.schema.json#/$defs/utc"
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "client_need": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "../evidence/profile.schema.json#/$defs/file"
+      },
+      "minItems": 0,
+      "maxItems": 16
+    },
+    "acceptance": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "minItems": 0,
+      "maxItems": 16
+    },
+    "access_model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "compatibility": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "rollback": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    }
+  },
+  "required": [
+    "schema_version",
+    "topic",
+    "decision",
+    "decision_utc",
+    "owner",
+    "reason",
+    "evidence",
+    "acceptance",
+    "compatibility"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "approved_for_prototype"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "then": {
+        "required": [
+          "client_need",
+          "rollback"
+        ],
+        "properties": {
+          "evidence": {
+            "minItems": 1
+          },
+          "acceptance": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "topic": {
+            "const": "streamable_http"
+          },
+          "decision": {
+            "const": "approved_for_prototype"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "access_model"
+        ]
+      }
+    }
+  ]
+}

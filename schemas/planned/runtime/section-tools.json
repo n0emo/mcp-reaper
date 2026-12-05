@@ -1,0 +1,612 @@
+[
+  {
+    "name": "get_action_state",
+    "description": "Resolve an action in a native Main or MIDI section and inspect its toggle state and available editor context.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "midi_event_list",
+                "media_explorer"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          ]
+        },
+        "command": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "string",
+              "maxLength": 1024,
+              "minLength": 1,
+              "pattern": "^_[A-Za-z0-9_]+$"
+            }
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque revision from a tool read of the target project."
+        },
+        "expected_take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "description": "Required take when the section targets a particular MIDI editor or inline take."
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "section",
+        "command"
+      ],
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SectionFromUniqueID",
+        "reaper.kbd_getTextFromCmd",
+        "reaper.GetToggleCommandStateEx"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "object",
+          "properties": {
+            "section": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "midi_editor",
+                    "midi_event_list",
+                    "media_explorer"
+                  ]
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              ]
+            },
+            "command": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string"
+            },
+            "toggle_state": {
+              "type": "integer",
+              "description": "REAPER section-local toggle state. A value of 1 means on, 0 means off, and −1 indicates that toggle feedback is unavailable."
+            },
+            "available_context": {
+              "type": "boolean",
+              "description": "Whether the route can currently prove its required target and UI context."
+            },
+            "section_id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispatch_route": {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "media_explorer",
+                "unsupported",
+                "inline_midi",
+                "crossfade",
+                "alternate_main",
+                "floating_media_explorer",
+                "qualified_section"
+              ]
+            },
+            "interaction": {
+              "type": "string",
+              "description": "Expected interaction for known built-in commands. Other actions have unknown interaction requirements.",
+              "enum": [
+                "opens_dialog",
+                "prompts_for_input",
+                "unknown"
+              ]
+            },
+            "context": {
+              "$ref": "action-context.schema.json"
+            }
+          },
+          "required": [
+            "section",
+            "command",
+            "name",
+            "toggle_state",
+            "available_context",
+            "section_id",
+            "dispatch_route",
+            "interaction"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "available_context": {
+                    "const": true
+                  },
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "unavailable"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "available_context": {
+                    "const": false
+                  },
+                  "dispatch_route": {
+                    "const": "unsupported"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  },
+                  "available_context": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque revision from a tool read of the target project."
+        }
+      },
+      "required": [
+        "action",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "run_action",
+    "description": "Dispatch a known Main or MIDI action in the requested section. A native dialog or deferred action can continue beyond this call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "midi_event_list",
+                "media_explorer"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          ]
+        },
+        "command": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "string",
+              "maxLength": 1024,
+              "minLength": 1,
+              "pattern": "^_[A-Za-z0-9_]+$"
+            }
+          ]
+        },
+        "expected_revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque revision from a tool read of the target project."
+        },
+        "expected_take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "description": "Required take when the section targets a particular MIDI editor or inline take."
+        },
+        "expected_context_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Required when dispatching through a newly qualified context route. Re-read context immediately before dispatch."
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "section",
+        "command",
+        "expected_revision"
+      ],
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.MIDIEditor_OnCommand",
+        "reaper.Main_OnCommandEx",
+        "reaper.JS_Window_OnCommand"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "expected_context_revision"
+            ]
+          },
+          "then": {
+            "required": [
+              "target"
+            ],
+            "properties": {
+              "target": {
+                "required": [
+                  "instance_id",
+                  "project_id"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "object",
+          "properties": {
+            "section": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "midi_editor",
+                    "midi_event_list",
+                    "media_explorer"
+                  ]
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              ]
+            },
+            "command": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string"
+            },
+            "toggle_state": {
+              "type": "integer",
+              "description": "REAPER section-local toggle state. A value of 1 means on, 0 means off, and −1 indicates that toggle feedback is unavailable."
+            },
+            "available_context": {
+              "type": "boolean",
+              "description": "Whether the route can currently prove its required target and UI context."
+            },
+            "section_id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispatch_route": {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "media_explorer",
+                "unsupported",
+                "inline_midi",
+                "crossfade",
+                "alternate_main",
+                "floating_media_explorer",
+                "qualified_section"
+              ]
+            },
+            "interaction": {
+              "type": "string",
+              "description": "Expected interaction for known built-in commands. Other actions have unknown interaction requirements.",
+              "enum": [
+                "opens_dialog",
+                "prompts_for_input",
+                "unknown"
+              ]
+            },
+            "context": {
+              "$ref": "action-context.schema.json"
+            }
+          },
+          "required": [
+            "section",
+            "command",
+            "name",
+            "toggle_state",
+            "available_context",
+            "section_id",
+            "dispatch_route",
+            "interaction"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "available_context": {
+                    "const": true
+                  },
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "unavailable"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "available_context": {
+                    "const": false
+                  },
+                  "dispatch_route": {
+                    "const": "unsupported"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  },
+                  "available_context": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "available_context": {
+                  "const": true
+                },
+                "dispatch_route": {
+                  "not": {
+                    "const": "unsupported"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "dispatched": {
+          "type": "boolean"
+        },
+        "project_open": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "description": "Opaque revision from a tool read of the target project."
+        }
+      },
+      "required": [
+        "action",
+        "dispatched",
+        "project_open"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false
+    }
+  }
+]

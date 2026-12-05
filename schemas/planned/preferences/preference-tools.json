@@ -1,0 +1,56 @@
+[
+  {
+    "name": "list_preferences",
+    "description": "List the qualified application preference registry for one instance.",
+    "inputSchema": {
+      "type": "object",
+      "$ref": "preference-contract.schema.json#/$defs/list_arguments"
+    },
+    "outputSchema": {
+      "type": "object",
+      "$ref": "preference-contract.schema.json#/$defs/list_result"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_preference",
+    "description": "Read one registered application preference in the selected instance.",
+    "inputSchema": {
+      "type": "object",
+      "$ref": "preference-contract.schema.json#/$defs/get_arguments"
+    },
+    "outputSchema": {
+      "type": "object",
+      "$ref": "preference-contract.schema.json#/$defs/get_result"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_preference",
+    "description": "Compare an observation revision and apply a qualified application preference mode.",
+    "inputSchema": {
+      "type": "object",
+      "$ref": "preference-contract.schema.json#/$defs/set_arguments"
+    },
+    "outputSchema": {
+      "type": "object",
+      "$ref": "preference-contract.schema.json#/$defs/set_result"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  }
+]

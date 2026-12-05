@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/evidence/client-run.schema.json",
+  "title": "Independent MCP client protocol observation v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "client": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "client_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "implementation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "target": {
+      "$ref": "profile.schema.json#/$defs/target"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+    },
+    "observed_utc": {
+      "$ref": "profile.schema.json#/$defs/utc"
+    },
+    "requested_protocol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "negotiated_protocol": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "transport": {
+      "const": "stdio"
+    },
+    "checks": {
+      "type": "object",
+      "properties": {
+        "initialize": {
+          "$ref": "#/$defs/check"
+        },
+        "structured_result": {
+          "$ref": "#/$defs/check"
+        },
+        "tool_error": {
+          "$ref": "#/$defs/check"
+        },
+        "extension_presence": {
+          "$ref": "#/$defs/check"
+        },
+        "extension_absence": {
+          "$ref": "#/$defs/check"
+        },
+        "in_flight_cancellation": {
+          "$ref": "#/$defs/check"
+        },
+        "cooperative_job_cancellation": {
+          "$ref": "#/$defs/check"
+        },
+        "disconnect_recovery": {
+          "$ref": "#/$defs/check"
+        }
+      },
+      "required": [
+        "initialize",
+        "structured_result",
+        "tool_error",
+        "extension_presence",
+        "extension_absence",
+        "in_flight_cancellation",
+        "cooperative_job_cancellation",
+        "disconnect_recovery"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "client",
+    "client_version",
+    "implementation",
+    "target",
+    "profile_id",
+    "observed_utc",
+    "requested_protocol",
+    "negotiated_protocol",
+    "transport",
+    "checks"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "check": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "passed",
+            "failed",
+            "blocked",
+            "unsupported",
+            "untested"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "transcript": {
+          "$ref": "profile.schema.json#/$defs/file"
+        }
+      },
+      "required": [
+        "outcome",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "required": [
+              "transcript"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "required": [
+              "transcript"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "initialize": {
+                "properties": {
+                  "outcome": {
+                    "const": "passed"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "negotiated_protocol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        }
+      }
+    }
+  ]
+}

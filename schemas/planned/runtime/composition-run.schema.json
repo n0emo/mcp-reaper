@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/runtime/composition-run.schema.json",
+  "title": "Paired observations for the same standalone and bridge fixture",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "scenario": {
+      "enum": [
+        "returns_binary",
+        "module_window_defer",
+        "provider_callback",
+        "cancel_cleanup",
+        "client_disconnect",
+        "restart_loss"
+      ]
+    },
+    "source_sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "fixture_sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "standalone": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "standalone",
+            "managed_native",
+            "cooperative_job"
+          ]
+        },
+        "state": {
+          "enum": [
+            "completed",
+            "cancelled",
+            "stopped",
+            "failed",
+            "lost",
+            "blocked"
+          ]
+        },
+        "result_digest": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action_context": {
+          "enum": [
+            "own_registration",
+            "bridge",
+            "unavailable"
+          ]
+        },
+        "cleanup": {
+          "enum": [
+            "observed",
+            "failed",
+            "unknown",
+            "not_started"
+          ]
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "mode",
+        "state",
+        "result_digest",
+        "action_context",
+        "cleanup",
+        "evidence_ids"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "properties": {
+            "mode": {
+              "const": "standalone"
+            }
+          }
+        }
+      ]
+    },
+    "managed": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "standalone",
+            "managed_native",
+            "cooperative_job"
+          ]
+        },
+        "state": {
+          "enum": [
+            "completed",
+            "cancelled",
+            "stopped",
+            "failed",
+            "lost",
+            "blocked"
+          ]
+        },
+        "result_digest": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action_context": {
+          "enum": [
+            "own_registration",
+            "bridge",
+            "unavailable"
+          ]
+        },
+        "cleanup": {
+          "enum": [
+            "observed",
+            "failed",
+            "unknown",
+            "not_started"
+          ]
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "mode",
+        "state",
+        "result_digest",
+        "action_context",
+        "cleanup",
+        "evidence_ids"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "properties": {
+            "mode": {
+              "enum": [
+                "managed_native",
+                "cooperative_job"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "comparison": {
+      "enum": [
+        "equivalent",
+        "different",
+        "blocked"
+      ]
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "inventory_revision",
+    "scenario",
+    "source_sha256",
+    "fixture_sha256",
+    "standalone",
+    "managed",
+    "comparison",
+    "detail"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "comparison": {
+            "const": "equivalent"
+          }
+        },
+        "required": [
+          "comparison"
+        ]
+      },
+      "then": {
+        "properties": {
+          "standalone": {
+            "properties": {
+              "result_digest": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "cleanup": {
+                "const": "observed"
+              }
+            }
+          },
+          "managed": {
+            "properties": {
+              "result_digest": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "cleanup": {
+                "const": "observed"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

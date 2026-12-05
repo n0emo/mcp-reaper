@@ -1,0 +1,672 @@
+[
+  {
+    "schema": "schemas/planned/evidence/profile.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "target": "x86_64-unknown-linux-gnu",
+      "os_version": "fixture-os",
+      "reaper_build": "fixture-host",
+      "lua_version": "fixture-lua",
+      "bridge_version": "fixture-bridge",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "profile_kind": "stock",
+      "captured_utc": "2026-01-01T12:00:00Z",
+      "inventory_revision": "fixture-r1",
+      "inventory": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "providers": [],
+      "fixture_bundle": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "os_family": "linux",
+      "native_arch": "x86_64"
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/profile.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "target": "x86_64-unknown-linux-gnu",
+      "os_version": "fixture-os",
+      "reaper_build": "fixture-host",
+      "lua_version": "fixture-lua",
+      "bridge_version": "fixture-bridge",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "profile_kind": "stock",
+      "captured_utc": "2026-01-01T12:00:00Z",
+      "inventory_revision": "fixture-r1",
+      "inventory": {
+        "path": "../inventory.json",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "providers": [],
+      "fixture_bundle": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "os_family": "linux",
+      "native_arch": "x86_64"
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/capability.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "inventory_revision": "fixture-r1",
+      "kind": "api",
+      "entry_key": "reaper.GetTrack",
+      "context": "project",
+      "dependencies_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "route": "generated_call",
+      "status": "passed",
+      "reason": "Fixture project contains the expected track.",
+      "prerequisites": [],
+      "readbacks": [
+        {
+          "method": "host_probe",
+          "procedure": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "expected": "Track 1",
+          "observed": "Track 1",
+          "log": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "observed_utc": "2026-01-01T12:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/capability.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "inventory_revision": "fixture-r1",
+      "kind": "api",
+      "entry_key": "reaper.GetTrack",
+      "context": "project",
+      "dependencies_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "route": "generated_call",
+      "status": "passed",
+      "reason": "Fixture project contains the expected track.",
+      "prerequisites": [],
+      "readbacks": []
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/capability.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "inventory_revision": "fixture-r1",
+      "kind": "api",
+      "entry_key": "reaper.GetTrack",
+      "context": "project",
+      "dependencies_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "route": "generated_call",
+      "status": "blocked",
+      "reason": "No device supplied.",
+      "prerequisites": [
+        {
+          "id": "device",
+          "kind": "audio_device",
+          "detail": "Loopback",
+          "availability": "missing"
+        }
+      ],
+      "readbacks": []
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/capability.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "inventory_revision": "fixture-r1",
+      "kind": "api",
+      "entry_key": "reaper.GetTrack",
+      "context": "project",
+      "dependencies_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "route": "generated_call",
+      "status": "blocked",
+      "reason": "Fixture project contains the expected track.",
+      "prerequisites": [],
+      "readbacks": [
+        {
+          "method": "host_probe",
+          "procedure": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "expected": "Track 1",
+          "observed": "Track 1",
+          "log": {
+            "path": "synthetic/log.txt",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 21
+          },
+          "observed_utc": "2026-01-01T12:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/coverage-manifest.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "build_version": "fixture",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generated_utc": "2026-01-01T12:00:00Z",
+      "targets": {
+        "x86_64-unknown-linux-gnu": {
+          "native_status": "measured",
+          "reason": "Synthetic example.",
+          "profiles": [
+            {
+              "profile": {
+                "path": "synthetic/log.txt",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "bytes": 21
+              },
+              "shards": [
+                {
+                  "file": {
+                    "path": "synthetic/log.txt",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "bytes": 21
+                  },
+                  "records": 1
+                }
+              ],
+              "counts": {
+                "passed": 1,
+                "failed": 0,
+                "blocked": 0,
+                "untested": 0,
+                "unsupported": 0,
+                "reopened": 0
+              },
+              "inventory_checked": true,
+              "complete_reachability": true,
+              "coverage": "verified",
+              "manual_dates_utc": [],
+              "logs": [
+                {
+                  "path": "synthetic/log.txt",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "bytes": 21
+                }
+              ],
+              "discovery": {
+                "expected_entries": 1,
+                "discovered_entries": 1,
+                "opaque_gaps": 0
+              },
+              "reachability": {
+                "required_contexts": 1,
+                "reachable_contexts": 1
+              },
+              "composition": {
+                "required_scenarios": 0,
+                "passed_scenarios": 0
+              }
+            }
+          ]
+        },
+        "aarch64-unknown-linux-gnu": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "x86_64-pc-windows-msvc": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "aarch64-pc-windows-msvc": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "aarch64-apple-darwin": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/coverage-manifest.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "build_version": "fixture",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generated_utc": "2026-01-01T12:00:00Z",
+      "targets": {
+        "x86_64-unknown-linux-gnu": {
+          "native_status": "measured",
+          "reason": "Synthetic example.",
+          "profiles": [
+            {
+              "profile": {
+                "path": "synthetic/log.txt",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "bytes": 21
+              },
+              "shards": [
+                {
+                  "file": {
+                    "path": "synthetic/log.txt",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "bytes": 21
+                  },
+                  "records": 1
+                }
+              ],
+              "counts": {
+                "passed": 1,
+                "failed": 0,
+                "blocked": 1,
+                "untested": 0,
+                "unsupported": 0,
+                "reopened": 0
+              },
+              "inventory_checked": true,
+              "complete_reachability": true,
+              "coverage": "verified",
+              "manual_dates_utc": [],
+              "logs": [
+                {
+                  "path": "synthetic/log.txt",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "bytes": 21
+                }
+              ],
+              "discovery": {
+                "expected_entries": 1,
+                "discovered_entries": 1,
+                "opaque_gaps": 0
+              },
+              "reachability": {
+                "required_contexts": 1,
+                "reachable_contexts": 1
+              },
+              "composition": {
+                "required_scenarios": 0,
+                "passed_scenarios": 0
+              }
+            }
+          ]
+        },
+        "aarch64-unknown-linux-gnu": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "x86_64-pc-windows-msvc": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "aarch64-pc-windows-msvc": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "aarch64-apple-darwin": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/native-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "run_id": "fixture",
+      "target": "x86_64-unknown-linux-gnu",
+      "host_build": "fixture-host",
+      "started_utc": "2026-01-01T12:00:00Z",
+      "state": "timed_out",
+      "last_phase": "spawn",
+      "events": [
+        {
+          "phase": "spawn",
+          "elapsed_ms": 5,
+          "detail": "Process started"
+        }
+      ],
+      "budgets": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "process_scope": "private_process_group",
+      "cleanup": "confirmed",
+      "log": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "reason": "Private process exited after deadline",
+      "profile_id": null
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/native-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "run_id": "fixture",
+      "target": "x86_64-unknown-linux-gnu",
+      "host_build": "fixture-host",
+      "started_utc": "2026-01-01T12:00:00Z",
+      "state": "passed",
+      "last_phase": "spawn",
+      "events": [
+        {
+          "phase": "spawn",
+          "elapsed_ms": 5,
+          "detail": "Process started"
+        }
+      ],
+      "budgets": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "process_scope": "private_process_group",
+      "cleanup": "confirmed",
+      "log": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "reason": "Private process exited after deadline",
+      "profile_id": null
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-fixture",
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-fixture",
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/profile.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "linux-stock-fixture",
+      "target": "x86_64-unknown-linux-gnu",
+      "os_version": "fixture-os",
+      "reaper_build": "fixture-host",
+      "lua_version": "fixture-lua",
+      "bridge_version": "fixture-bridge",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "profile_kind": "stock",
+      "captured_utc": "2026-01-01T12:00:00Z",
+      "inventory_revision": "fixture-r1",
+      "inventory": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "providers": [],
+      "fixture_bundle": {
+        "path": "synthetic/log.txt",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 21
+      },
+      "os_family": "linux",
+      "native_arch": "arm64"
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-fixture",
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "failed",
+          "detail": "No compatible protocol accepted.",
+          "transcript": {
+            "path": "synthetic/failed.jsonl",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "bytes": 0
+          }
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-fixture",
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "No compatible protocol accepted.",
+          "transcript": {
+            "path": "synthetic/failed.jsonl",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "bytes": 0
+          }
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  }
+]

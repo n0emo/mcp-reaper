@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/evidence/capability.schema.json",
+  "title": "Per-entry, per-context native observation v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "kind": {
+      "enum": [
+        "api",
+        "action",
+        "provider",
+        "tool",
+        "workflow",
+        "composition",
+        "preference",
+        "transport"
+      ]
+    },
+    "entry_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "context": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+    },
+    "dependencies_sha256": {
+      "$ref": "profile.schema.json#/$defs/sha256"
+    },
+    "route": {
+      "enum": [
+        "domain_tool",
+        "generated_call",
+        "section_action",
+        "trusted_script",
+        "native_script",
+        "native_extension",
+        "stdio",
+        "none"
+      ]
+    },
+    "status": {
+      "$ref": "profile.schema.json#/$defs/status"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "prerequisites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+          },
+          "kind": {
+            "enum": [
+              "os",
+              "host",
+              "provider",
+              "audio_device",
+              "midi_device",
+              "ui",
+              "human",
+              "native_extension",
+              "plugin",
+              "fixture",
+              "client"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "availability": {
+            "enum": [
+              "present",
+              "missing",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "detail",
+          "availability"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 64
+    },
+    "readbacks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "enum": [
+              "host_probe",
+              "file_inspection",
+              "ui_observation",
+              "hardware_measurement",
+              "standalone_comparison",
+              "client_transcript"
+            ]
+          },
+          "procedure": {
+            "$ref": "profile.schema.json#/$defs/file"
+          },
+          "expected": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "observed": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "log": {
+            "$ref": "profile.schema.json#/$defs/file"
+          },
+          "observed_utc": {
+            "$ref": "profile.schema.json#/$defs/utc"
+          }
+        },
+        "required": [
+          "method",
+          "procedure",
+          "expected",
+          "observed",
+          "log",
+          "observed_utc"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "supersedes_sha256": {
+      "$ref": "profile.schema.json#/$defs/sha256"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "inventory_revision",
+    "kind",
+    "entry_key",
+    "context",
+    "dependencies_sha256",
+    "route",
+    "status",
+    "reason",
+    "prerequisites",
+    "readbacks"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "passed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "route": {
+            "not": {
+              "const": "none"
+            }
+          },
+          "readbacks": {
+            "minItems": 1
+          },
+          "prerequisites": {
+            "items": {
+              "properties": {
+                "availability": {
+                  "const": "present"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "prerequisites": {
+            "contains": {
+              "properties": {
+                "availability": {
+                  "enum": [
+                    "missing",
+                    "unknown"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "failed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "readbacks": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "reopened"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "supersedes_sha256"
+        ]
+      }
+    }
+  ]
+}

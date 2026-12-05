@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/tool-response.schema.json",
+  "title": "Planned tools/call result for a tool failure or uncertain preference write",
+  "description": "Validates the JSON-RPC result member for these outcomes. Existing success responses and separate JSON-RPC error responses retain their published shapes.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "isError": {
+          "const": true
+        },
+        "content": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 131072
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "isError",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "isError": {
+          "const": true
+        },
+        "content": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 131072
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "structuredContent": {
+          "oneOf": [
+            {
+              "$ref": "artifacts/operations.schema.json#/$defs/errorResult"
+            },
+            {
+              "allOf": [
+                {
+                  "$ref": "preferences/preference-contract.schema.json"
+                },
+                {
+                  "properties": {
+                    "status": {
+                      "const": "rejected"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "isError",
+        "content",
+        "structuredContent"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 131072
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "structuredContent": {
+          "allOf": [
+            {
+              "$ref": "preferences/preference-contract.schema.json"
+            },
+            {
+              "properties": {
+                "status": {
+                  "const": "uncertain"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            }
+          ]
+        },
+        "isError": {
+          "const": false
+        }
+      },
+      "required": [
+        "content",
+        "structuredContent"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

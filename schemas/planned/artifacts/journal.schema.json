@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/artifacts/journal.schema.json",
+  "title": "Private artifact journal v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "state": {
+          "const": "staging"
+        },
+        "artifact_id": {
+          "$ref": "artifact.schema.json#/$defs/id"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "created_unix_ms": {
+          "$ref": "artifact.schema.json#/$defs/time"
+        },
+        "reserved_bytes": {
+          "$ref": "artifact.schema.json#/$defs/bytes"
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "artifact_id",
+        "owner",
+        "created_unix_ms",
+        "reserved_bytes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "state": {
+          "const": "ready"
+        },
+        "artifact": {
+          "$ref": "artifact.schema.json"
+        },
+        "leases": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "properties": {
+              "lease_id": {
+                "$ref": "artifact.schema.json#/$defs/lease"
+              },
+              "expires_unix_ms": {
+                "$ref": "artifact.schema.json#/$defs/time"
+              },
+              "released": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "lease_id",
+              "expires_unix_ms",
+              "released"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "artifact",
+        "leases"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "state": {
+          "const": "retired"
+        },
+        "artifact_id": {
+          "$ref": "artifact.schema.json#/$defs/id"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "retired_unix_ms": {
+          "$ref": "artifact.schema.json#/$defs/time"
+        },
+        "reason": {
+          "enum": [
+            "expired",
+            "cancelled",
+            "lost",
+            "project_closed",
+            "corrupt",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "artifact_id",
+        "owner",
+        "retired_unix_ms",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

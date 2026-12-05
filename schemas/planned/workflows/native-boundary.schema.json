@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/workflows/native-boundary.schema.json",
+  "title": "Profile-specific native SDK investigation v1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^WF[.]([A-Z]+[.])+[0-9]{2}$"
+    },
+    "profile_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "capability": {
+      "enum": [
+        "audio_thread_dsp",
+        "native_hook"
+      ]
+    },
+    "hook_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "sdk_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "lua_inventory_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "investigation": {
+      "enum": [
+        "uninvestigated",
+        "sdk_only",
+        "lua_route_observed",
+        "absent_from_profile",
+        "inconclusive"
+      ]
+    },
+    "callback_thread": {
+      "enum": [
+        "unknown",
+        "audio",
+        "main",
+        "other"
+      ]
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9._/-]+$",
+            "maxLength": 512
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "limitations": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    }
+  },
+  "required": [
+    "version",
+    "case_id",
+    "profile_id",
+    "capability",
+    "hook_name",
+    "sdk_revision",
+    "lua_inventory_sha256",
+    "investigation",
+    "callback_thread",
+    "evidence",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "investigation": {
+            "const": "sdk_only"
+          }
+        },
+        "required": [
+          "investigation"
+        ]
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "investigation": {
+            "const": "lua_route_observed"
+          }
+        },
+        "required": [
+          "investigation"
+        ]
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "investigation": {
+            "const": "absent_from_profile"
+          }
+        },
+        "required": [
+          "investigation"
+        ]
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ]
+}

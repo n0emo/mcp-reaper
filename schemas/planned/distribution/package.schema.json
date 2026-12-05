@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/distribution/package.schema.json",
+  "title": "Bridge package input metadata and companion binary v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "const": "mcp-reaper"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[0-9]+[.][0-9]+[.][0-9]+([-+][A-Za-z0-9.-]+)?$"
+    },
+    "format": {
+      "enum": [
+        "ReaperPkg",
+        "ReaPack"
+      ]
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "manifest": {
+      "$ref": "../evidence/profile.schema.json#/$defs/file"
+    },
+    "bridge_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "../evidence/profile.schema.json#/$defs/file"
+          },
+          "destination": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 480,
+            "pattern": "^(Scripts|Docs)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          },
+          "role": {
+            "enum": [
+              "bridge_entry",
+              "bridge_module",
+              "documentation"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "destination",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 1024,
+      "contains": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "const": "bridge_entry"
+          }
+        }
+      },
+      "minContains": 1,
+      "maxContains": 1
+    },
+    "server_archive": {
+      "$ref": "../evidence/profile.schema.json#/$defs/file"
+    },
+    "server_target": {
+      "$ref": "../evidence/profile.schema.json#/$defs/target"
+    },
+    "startup": {
+      "const": "separate_opt_in"
+    },
+    "source_commit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$",
+      "minLength": 40,
+      "maxLength": 40
+    },
+    "reapack_category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "version",
+    "format",
+    "author",
+    "manifest",
+    "bridge_files",
+    "server_archive",
+    "server_target",
+    "startup",
+    "source_commit"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "ReaPack"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reapack_category"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "reapack_category"
+          ]
+        }
+      }
+    }
+  ]
+}

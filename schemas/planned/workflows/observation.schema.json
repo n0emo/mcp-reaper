@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/workflows/observation.schema.json",
+  "title": "Workflow qualification observation v1",
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^WF[.]([A-Z]+[.])+[0-9]{2}$"
+    },
+    "area": {
+      "enum": [
+        "projects_timeline",
+        "tracks_mixing",
+        "items_takes_sources",
+        "midi",
+        "fx_automation",
+        "transport_input",
+        "render_audio",
+        "ui_scripts_extensions"
+      ]
+    },
+    "profile_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "run_id": {
+      "$ref": "../evidence/profile.schema.json#/$defs/id"
+    },
+    "route": {
+      "enum": [
+        "domain",
+        "generated",
+        "standalone_script",
+        "managed_job",
+        "native_script",
+        "manual",
+        "native_probe"
+      ]
+    },
+    "status": {
+      "enum": [
+        "untested",
+        "blocked",
+        "failed",
+        "passed"
+      ]
+    },
+    "prerequisites": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "host",
+              "audio_device",
+              "midi_device",
+              "plugin",
+              "extension",
+              "window",
+              "focus",
+              "human",
+              "controller",
+              "sdk",
+              "isolation"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "state": {
+            "enum": [
+              "observed",
+              "missing",
+              "unknown"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "state",
+          "detail"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "procedure": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "cleanup": {
+      "enum": [
+        "unrun",
+        "verified",
+        "failed",
+        "unconfirmed"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "observations": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9._/-]+$",
+            "maxLength": 512
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "observed_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "x-unit": "unix_ms"
+    }
+  },
+  "required": [
+    "version",
+    "case_id",
+    "area",
+    "profile_id",
+    "run_id",
+    "route",
+    "status",
+    "prerequisites",
+    "procedure",
+    "cleanup",
+    "observations",
+    "evidence"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "passed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "cleanup": {
+            "const": "verified"
+          },
+          "observations": {
+            "minItems": 1
+          },
+          "evidence": {
+            "minItems": 1
+          },
+          "prerequisites": {
+            "items": {
+              "properties": {
+                "state": {
+                  "const": "observed"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "observed_unix_ms"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "failed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "observations": {
+            "minItems": 1
+          },
+          "evidence": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "reason",
+          "observed_unix_ms"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "prerequisites": {
+            "contains": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "missing",
+                    "unknown"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "reason",
+          "observed_unix_ms"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "untested"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "cleanup": {
+            "const": "unrun"
+          },
+          "observations": {
+            "maxItems": 0
+          },
+          "evidence": {
+            "maxItems": 0
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "not": {
+          "required": [
+            "observed_unix_ms"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/artifacts/analysis-worker.schema.json",
+  "title": "Private desktop analysis worker messages v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/capture"
+    },
+    {
+      "$ref": "#/$defs/ready"
+    },
+    {
+      "$ref": "#/$defs/sealed"
+    },
+    {
+      "$ref": "#/$defs/progress"
+    },
+    {
+      "$ref": "#/$defs/cancel"
+    },
+    {
+      "$ref": "#/$defs/finished"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "capture": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "capture"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "mode": {
+          "enum": [
+            "artifact",
+            "legacy_inline"
+          ]
+        },
+        "encoding": {
+          "const": "interleaved_f64le"
+        },
+        "frames": {
+          "$ref": "artifact.schema.json#/$defs/frames"
+        },
+        "sample_rate_hz": {
+          "$ref": "artifact.schema.json#/$defs/rate"
+        },
+        "channels": {
+          "$ref": "artifact.schema.json#/$defs/channels"
+        },
+        "bins": {
+          "$ref": "artifact.schema.json#/$defs/bins"
+        },
+        "source": {
+          "$ref": "artifact.schema.json#/$defs/source"
+        },
+        "start_seconds": {
+          "$ref": "artifact.schema.json#/$defs/clock"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner",
+        "mode",
+        "encoding",
+        "frames",
+        "sample_rate_hz",
+        "channels",
+        "bins",
+        "source",
+        "start_seconds",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "ready": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "ready"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "sealed": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "sealed"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "byte_count": {
+          "$ref": "artifact.schema.json#/$defs/bytes"
+        },
+        "frame_count": {
+          "$ref": "artifact.schema.json#/$defs/frames"
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner",
+        "byte_count",
+        "frame_count"
+      ],
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "progress"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "frame_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 33554432,
+          "x-unit": "sample_frames"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner",
+        "frame_count",
+        "sequence"
+      ],
+      "additionalProperties": false
+    },
+    "cancel": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "cancel"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "finished": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "finished"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "byte_count": {
+          "$ref": "artifact.schema.json#/$defs/bytes"
+        },
+        "sha256": {
+          "$ref": "artifact.schema.json#/$defs/digest"
+        },
+        "metrics": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "artifact.schema.json#/$defs/metric"
+          }
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner",
+        "byte_count",
+        "sha256",
+        "metrics"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "event": {
+          "const": "error"
+        },
+        "owner": {
+          "$ref": "artifact.schema.json#/$defs/owner"
+        },
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unavailable",
+            "range",
+            "limit",
+            "quota",
+            "path_denied",
+            "source_changed",
+            "worker_unavailable",
+            "worker_lost",
+            "deadline",
+            "cancelled",
+            "io",
+            "corrupt",
+            "unsupported_format"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "protocol",
+        "event",
+        "owner",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

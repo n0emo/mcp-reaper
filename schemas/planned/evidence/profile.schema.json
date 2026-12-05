@@ -1,0 +1,325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-reaper.local/schemas/planned/evidence/profile.schema.json",
+  "title": "Named native qualification profile v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "$ref": "#/$defs/id"
+    },
+    "target": {
+      "$ref": "#/$defs/target"
+    },
+    "os_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "reaper_build": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "lua_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "bridge_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "commit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "profile_kind": {
+      "enum": [
+        "stock",
+        "extensions",
+        "custom"
+      ]
+    },
+    "captured_utc": {
+      "$ref": "#/$defs/utc"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "inventory": {
+      "$ref": "#/$defs/file"
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "availability": {
+            "enum": [
+              "runtime_export",
+              "installed_only",
+              "manifest_only",
+              "absent"
+            ]
+          },
+          "fingerprint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "availability",
+          "fingerprint"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 4096
+    },
+    "fixture_bundle": {
+      "$ref": "#/$defs/file"
+    },
+    "os_family": {
+      "enum": [
+        "linux",
+        "windows",
+        "macos"
+      ]
+    },
+    "native_arch": {
+      "enum": [
+        "x86_64",
+        "arm64"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "target",
+    "os_version",
+    "reaper_build",
+    "lua_version",
+    "bridge_version",
+    "commit",
+    "profile_kind",
+    "captured_utc",
+    "inventory_revision",
+    "inventory",
+    "providers",
+    "fixture_bundle",
+    "os_family",
+    "native_arch"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "file": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967296
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "target": {
+      "enum": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc",
+        "aarch64-apple-darwin"
+      ]
+    },
+    "utc": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "format": "date-time"
+    },
+    "status": {
+      "enum": [
+        "passed",
+        "failed",
+        "blocked",
+        "untested",
+        "unsupported",
+        "reopened"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 480,
+      "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9._-]*(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)*$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "x86_64-unknown-linux-gnu"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "os_family": {
+            "const": "linux"
+          },
+          "native_arch": {
+            "const": "x86_64"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "aarch64-unknown-linux-gnu"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "os_family": {
+            "const": "linux"
+          },
+          "native_arch": {
+            "const": "arm64"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "x86_64-pc-windows-msvc"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "os_family": {
+            "const": "windows"
+          },
+          "native_arch": {
+            "const": "x86_64"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "aarch64-pc-windows-msvc"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "os_family": {
+            "const": "windows"
+          },
+          "native_arch": {
+            "const": "arm64"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "aarch64-apple-darwin"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "os_family": {
+            "const": "macos"
+          },
+          "native_arch": {
+            "const": "arm64"
+          }
+        }
+      }
+    }
+  ]
+}

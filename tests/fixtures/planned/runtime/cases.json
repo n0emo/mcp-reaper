@@ -1,0 +1,909 @@
+[
+  {
+    "schema": "schemas/planned/runtime/provider-adapter.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "adapter_id": "example.accessor",
+      "provider_id": "reaper",
+      "provider_version": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "fixture-inventory",
+      "required_exports": [
+        "CreateTrackAudioAccessor",
+        "ValidatePtr2",
+        "GetTrackGUID",
+        "DestroyAudioAccessor",
+        "GetAudioAccessorSamples"
+      ],
+      "resource_kind": "reaper.audio_accessor",
+      "lifetime_scope": "bridge_project",
+      "resource": {
+        "ownership": "owned",
+        "constructors": [
+          {
+            "api": "CreateTrackAudioAccessor",
+            "return_slot": 1,
+            "owner_arg": 1
+          }
+        ],
+        "validator": {
+          "kind": "project_owner_guid",
+          "native_owner_type": "MediaTrack*"
+        },
+        "destroy": {
+          "api": "DestroyAudioAccessor",
+          "resource_arg": 1
+        },
+        "cleanup_order": "detach_then_destroy_once"
+      },
+      "buffers": [
+        {
+          "api": "GetAudioAccessorSamples",
+          "direction": "out",
+          "storage": "reaper_array",
+          "unit": "elements",
+          "buffer_arg": 6,
+          "capacity": {
+            "kind": "length_of_buffer"
+          },
+          "required_capacity": {
+            "kind": "product",
+            "factors": [
+              5,
+              3
+            ]
+          },
+          "maximum_units": 262144,
+          "nul_policy": "not_applicable"
+        }
+      ],
+      "callback": null,
+      "evidence_ids": [
+        "29a2ef988761480fe757214515405201a3bf3e221693177b5c8b164be051390a"
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/provider-adapter.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "adapter_id": "example.accessor",
+      "provider_id": "reaper",
+      "provider_version": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "fixture-inventory",
+      "required_exports": [
+        "CreateTrackAudioAccessor",
+        "ValidatePtr2",
+        "GetTrackGUID",
+        "DestroyAudioAccessor",
+        "GetAudioAccessorSamples"
+      ],
+      "resource_kind": "reaper.audio_accessor",
+      "lifetime_scope": "bridge_project",
+      "resource": {
+        "ownership": "owned",
+        "constructors": [
+          {
+            "api": "CreateTrackAudioAccessor",
+            "return_slot": 1,
+            "owner_arg": 1
+          }
+        ],
+        "validator": {
+          "kind": "project_owner_guid",
+          "native_owner_type": "MediaTrack*"
+        },
+        "cleanup_order": "detach_then_destroy_once"
+      },
+      "buffers": [
+        {
+          "api": "GetAudioAccessorSamples",
+          "direction": "out",
+          "storage": "reaper_array",
+          "unit": "elements",
+          "buffer_arg": 6,
+          "capacity": {
+            "kind": "length_of_buffer"
+          },
+          "required_capacity": {
+            "kind": "product",
+            "factors": [
+              5,
+              3
+            ]
+          },
+          "maximum_units": 262144,
+          "nul_policy": "not_applicable"
+        }
+      ],
+      "callback": null,
+      "evidence_ids": [
+        "29a2ef988761480fe757214515405201a3bf3e221693177b5c8b164be051390a"
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/provider-adapter.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "adapter_id": "fixture_callback",
+      "provider_id": "fixture_provider",
+      "provider_version": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "fixture-inventory",
+      "required_exports": [
+        "TEST_ONLY_Borrow",
+        "TEST_ONLY_Alive",
+        "TEST_ONLY_Subscribe",
+        "TEST_ONLY_Unsubscribe"
+      ],
+      "resource_kind": "fixture.callback",
+      "lifetime_scope": "native_script",
+      "resource": {
+        "ownership": "borrowed",
+        "constructors": [
+          {
+            "api": "TEST_ONLY_Borrow",
+            "return_slot": 1,
+            "owner_arg": 1
+          }
+        ],
+        "validator": {
+          "kind": "provider_predicate",
+          "api": "TEST_ONLY_Alive"
+        },
+        "cleanup_order": "detach_then_expire_without_destruction"
+      },
+      "buffers": [],
+      "callback": {
+        "execution_state": "owner_native_reascript",
+        "register_api": "TEST_ONLY_Subscribe",
+        "callback_arg": 2,
+        "retain": [
+          "callback",
+          "context"
+        ],
+        "deregister": {
+          "kind": "api",
+          "api": "TEST_ONLY_Unsubscribe",
+          "resource_arg": 1
+        },
+        "invocation_probe": "fixture_invocation",
+        "error_probe": "fixture_failure",
+        "quiescence_probe": "fixture_detached",
+        "release_order": "deregister_observe_quiescence_release",
+        "on_unconfirmed_detach": "retain_until_provider_or_process_shutdown"
+      },
+      "evidence_ids": [
+        "29a2ef988761480fe757214515405201a3bf3e221693177b5c8b164be051390a"
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/provider-adapter.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "adapter_id": "fixture_callback",
+      "provider_id": "fixture_provider",
+      "provider_version": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "fixture-inventory",
+      "required_exports": [
+        "TEST_ONLY_Borrow",
+        "TEST_ONLY_Alive",
+        "TEST_ONLY_Subscribe",
+        "TEST_ONLY_Unsubscribe"
+      ],
+      "resource_kind": "fixture.callback",
+      "lifetime_scope": "bridge_project",
+      "resource": {
+        "ownership": "borrowed",
+        "constructors": [
+          {
+            "api": "TEST_ONLY_Borrow",
+            "return_slot": 1,
+            "owner_arg": 1
+          }
+        ],
+        "validator": {
+          "kind": "provider_predicate",
+          "api": "TEST_ONLY_Alive"
+        },
+        "cleanup_order": "detach_then_expire_without_destruction"
+      },
+      "buffers": [],
+      "callback": {
+        "execution_state": "owner_native_reascript",
+        "register_api": "TEST_ONLY_Subscribe",
+        "callback_arg": 2,
+        "retain": [
+          "callback",
+          "context"
+        ],
+        "deregister": {
+          "kind": "api",
+          "api": "TEST_ONLY_Unsubscribe",
+          "resource_arg": 1
+        },
+        "invocation_probe": "fixture_invocation",
+        "error_probe": "fixture_failure",
+        "quiescence_probe": "fixture_detached",
+        "release_order": "deregister_observe_quiescence_release",
+        "on_unconfirmed_detach": "retain_until_provider_or_process_shutdown"
+      },
+      "evidence_ids": [
+        "29a2ef988761480fe757214515405201a3bf3e221693177b5c8b164be051390a"
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/provider-adapter.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "adapter_id": "fixture_callback",
+      "provider_id": "fixture_provider",
+      "provider_version": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "fixture-inventory",
+      "required_exports": [
+        "TEST_ONLY_Borrow",
+        "TEST_ONLY_Alive",
+        "TEST_ONLY_Subscribe",
+        "TEST_ONLY_Unsubscribe"
+      ],
+      "resource_kind": "fixture.callback",
+      "lifetime_scope": "native_script",
+      "resource": {
+        "ownership": "borrowed",
+        "constructors": [
+          {
+            "api": "TEST_ONLY_Borrow",
+            "return_slot": 1,
+            "owner_arg": 1
+          }
+        ],
+        "validator": {
+          "kind": "provider_predicate",
+          "api": "TEST_ONLY_Alive"
+        },
+        "cleanup_order": "detach_then_expire_without_destruction",
+        "destroy": {
+          "api": "TEST_ONLY_Destroy",
+          "resource_arg": 1
+        }
+      },
+      "buffers": [],
+      "callback": {
+        "execution_state": "owner_native_reascript",
+        "register_api": "TEST_ONLY_Subscribe",
+        "callback_arg": 2,
+        "retain": [
+          "callback",
+          "context"
+        ],
+        "deregister": {
+          "kind": "api",
+          "api": "TEST_ONLY_Unsubscribe",
+          "resource_arg": 1
+        },
+        "invocation_probe": "fixture_invocation",
+        "error_probe": "fixture_failure",
+        "quiescence_probe": "fixture_detached",
+        "release_order": "deregister_observe_quiescence_release",
+        "on_unconfirmed_detach": "retain_until_provider_or_process_shutdown"
+      },
+      "evidence_ids": [
+        "29a2ef988761480fe757214515405201a3bf3e221693177b5c8b164be051390a"
+      ]
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "kind": "ownership",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "allocate_or_borrow": "pass",
+        "identity": "pass",
+        "owner_deletion": "pass",
+        "stale_rejected": "pass",
+        "cleanup_once": "pass",
+        "foreign_target_rejected": "pass"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "kind": "ownership",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "allocate_or_borrow": "pass",
+        "identity": "pass",
+        "owner_deletion": "pass",
+        "stale_rejected": "pass",
+        "cleanup_once": "pass",
+        "foreign_target_rejected": "blocked"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "kind": "buffer",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "boundary": "pass",
+        "overflow_rejected_before_call": "pass",
+        "undersized_rejected_before_call": "pass",
+        "independent_readback": "pass"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "kind": "buffer",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "boundary": "pass",
+        "overflow_rejected_before_call": "pass",
+        "undersized_rejected_before_call": "pass",
+        "independent_readback": "blocked"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "kind": "callback",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "registered": "pass",
+        "invoked": "pass",
+        "error_observed": "pass",
+        "owner_retained": "pass",
+        "detached_once": "pass",
+        "quiescent_after_detach": "pass",
+        "cancel_cleanup": "pass",
+        "restart_recovery": "pass"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "kind": "callback",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "registered": "pass",
+        "invoked": "pass",
+        "error_observed": "pass",
+        "owner_retained": "pass",
+        "detached_once": "pass",
+        "quiescent_after_detach": "pass",
+        "cancel_cleanup": "pass",
+        "restart_recovery": "blocked"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "kind": "action",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "section_membership": "pass",
+        "target_owner": "pass",
+        "same_command_other_context_unchanged": "pass",
+        "reversible_effect": "pass",
+        "restored": "pass"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/capability-probe.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "kind": "action",
+      "subject_id": "fixture",
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "status": "passed",
+      "checks": {
+        "section_membership": "pass",
+        "target_owner": "pass",
+        "same_command_other_context_unchanged": "pass",
+        "reversible_effect": "pass",
+        "restored": "blocked"
+      },
+      "observation_ids": [
+        "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+      ],
+      "detail": "Synthetic test data."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/action-context.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "state": "unavailable",
+      "context_revision": null,
+      "reason": "ambiguous_owner",
+      "owner_kind": "floating_media_explorer",
+      "scope": {
+        "instance_id": "fixture",
+        "session_id": "s1",
+        "project_id": "p1",
+        "section_id": 32063,
+        "command_id": 42026
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/action-context.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "state": "ready",
+      "context_revision": null,
+      "reason": "ambiguous_owner",
+      "owner_kind": "floating_media_explorer",
+      "scope": {
+        "instance_id": "fixture",
+        "session_id": "s1",
+        "project_id": "p1",
+        "section_id": 32063,
+        "command_id": 42026
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/0/inputSchema",
+    "valid": true,
+    "value": {
+      "section": 32062,
+      "command": 1,
+      "target": {
+        "instance_id": "fixture",
+        "project_id": "p1"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/0/inputSchema",
+    "valid": false,
+    "value": {
+      "section": 65536,
+      "command": 1,
+      "target": {
+        "instance_id": "fixture",
+        "project_id": "p1"
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/0/outputSchema",
+    "valid": true,
+    "value": {
+      "action": {
+        "section": 32063,
+        "section_id": 32063,
+        "name": "Synthetic action",
+        "command": 42026,
+        "toggle_state": -1,
+        "dispatch_route": "unsupported",
+        "available_context": false,
+        "interaction": "unknown",
+        "context": {
+          "state": "unavailable",
+          "context_revision": null,
+          "reason": "ambiguous_owner",
+          "owner_kind": "floating_media_explorer",
+          "scope": {
+            "instance_id": "fixture",
+            "session_id": "s1",
+            "project_id": "p1",
+            "section_id": 32063,
+            "command_id": 42026
+          }
+        }
+      },
+      "revision": "r1"
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/0/outputSchema",
+    "valid": false,
+    "value": {
+      "action": {
+        "section": 32063,
+        "section_id": 32063,
+        "name": "Synthetic action",
+        "command": 42026,
+        "toggle_state": -1,
+        "dispatch_route": "unsupported",
+        "available_context": false,
+        "interaction": "unknown",
+        "context": {
+          "state": "unavailable",
+          "context_revision": null,
+          "reason": "ambiguous_owner",
+          "owner_kind": "floating_media_explorer",
+          "scope": {
+            "instance_id": "fixture",
+            "session_id": "s1",
+            "project_id": "p1",
+            "section_id": 32063,
+            "command_id": 42026
+          }
+        }
+      },
+      "revision": "r1",
+      "unknown": true
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/1/inputSchema",
+    "valid": true,
+    "value": {
+      "section": 32062,
+      "command": 1,
+      "target": {
+        "instance_id": "fixture",
+        "project_id": "p1"
+      },
+      "expected_revision": "r1",
+      "expected_context_revision": "ctx1"
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/1/inputSchema",
+    "valid": false,
+    "value": {
+      "section": 65536,
+      "command": 1,
+      "target": {
+        "instance_id": "fixture",
+        "project_id": "p1"
+      },
+      "expected_revision": "r1",
+      "expected_context_revision": "ctx1"
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/1/outputSchema",
+    "valid": true,
+    "value": {
+      "action": {
+        "section": 32063,
+        "section_id": 32063,
+        "name": "Synthetic action",
+        "command": 42026,
+        "toggle_state": -1,
+        "dispatch_route": "floating_media_explorer",
+        "available_context": true,
+        "interaction": "unknown",
+        "context": {
+          "state": "ready",
+          "context_revision": "c1",
+          "reason": null,
+          "owner_kind": "floating_media_explorer",
+          "scope": {
+            "instance_id": "fixture",
+            "session_id": "s1",
+            "project_id": "p1",
+            "section_id": 32063,
+            "command_id": 42026
+          }
+        }
+      },
+      "dispatched": true,
+      "project_open": true
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/section-tools.json",
+    "pointer": "/1/outputSchema",
+    "valid": false,
+    "value": {
+      "action": {
+        "section": 32063,
+        "section_id": 32063,
+        "name": "Synthetic action",
+        "command": 42026,
+        "toggle_state": -1,
+        "dispatch_route": "floating_media_explorer",
+        "available_context": true,
+        "interaction": "unknown",
+        "context": {
+          "state": "ready",
+          "context_revision": "c1",
+          "reason": null,
+          "owner_kind": "floating_media_explorer",
+          "scope": {
+            "instance_id": "fixture",
+            "session_id": "s1",
+            "project_id": "p1",
+            "section_id": 32063,
+            "command_id": 42026
+          }
+        }
+      },
+      "dispatched": true,
+      "project_open": true,
+      "unknown": true
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/isolation-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "run_id": "example",
+      "instance_id": "fixture",
+      "session_id": "s1",
+      "profile_is_private": true,
+      "process_owned_by_test": true,
+      "watchdog_ms": 30000,
+      "shutdown_grace_ms": 2000,
+      "load": [
+        {
+          "scenario": "idle",
+          "status": "measured",
+          "target_samples": 20,
+          "interval_ms": 50,
+          "p95_budget_ms": 250,
+          "max_budget_ms": 1000,
+          "heartbeat": {
+            "count": 20,
+            "p50_ms": 25,
+            "p95_ms": 31,
+            "max_ms": 81,
+            "missed": 0
+          },
+          "rpc": {
+            "count": 20,
+            "p50_ms": 25,
+            "p95_ms": 31,
+            "max_ms": 81,
+            "missed": 0
+          },
+          "evidence_id": "0eea30b53b96b87acd36a3c9959a782362eefa6a3f92244b5b323c8c42e1d4e6"
+        }
+      ],
+      "interruptions": [
+        {
+          "case": "blocked_call",
+          "client": "timed_out",
+          "host": "terminated",
+          "work": "unknown",
+          "cleanup": "unknown",
+          "request_replayed": false,
+          "elapsed_ms": 32000,
+          "evidence_id": "3aaaa560ab897c579de6faa1502a49590c3f31304751742ed0a5e98e0ee3e559"
+        }
+      ],
+      "budget_outcome": "incomplete"
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/isolation-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "run_id": "example",
+      "instance_id": "fixture",
+      "session_id": "s1",
+      "profile_is_private": true,
+      "process_owned_by_test": false,
+      "watchdog_ms": 30000,
+      "shutdown_grace_ms": 2000,
+      "load": [
+        {
+          "scenario": "idle",
+          "status": "measured",
+          "target_samples": 20,
+          "interval_ms": 50,
+          "p95_budget_ms": 250,
+          "max_budget_ms": 1000,
+          "heartbeat": {
+            "count": 20,
+            "p50_ms": 25,
+            "p95_ms": 31,
+            "max_ms": 81,
+            "missed": 0
+          },
+          "rpc": {
+            "count": 20,
+            "p50_ms": 25,
+            "p95_ms": 31,
+            "max_ms": 81,
+            "missed": 0
+          },
+          "evidence_id": "0eea30b53b96b87acd36a3c9959a782362eefa6a3f92244b5b323c8c42e1d4e6"
+        }
+      ],
+      "interruptions": [
+        {
+          "case": "blocked_call",
+          "client": "timed_out",
+          "host": "terminated",
+          "work": "unknown",
+          "cleanup": "unknown",
+          "request_replayed": false,
+          "elapsed_ms": 32000,
+          "evidence_id": "3aaaa560ab897c579de6faa1502a49590c3f31304751742ed0a5e98e0ee3e559"
+        }
+      ],
+      "budget_outcome": "incomplete"
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/composition-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "scenario": "returns_binary",
+      "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "fixture_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "standalone": {
+        "mode": "standalone",
+        "state": "completed",
+        "result_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "action_context": "own_registration",
+        "cleanup": "observed",
+        "evidence_ids": [
+          "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+        ]
+      },
+      "managed": {
+        "mode": "managed_native",
+        "state": "completed",
+        "result_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "action_context": "own_registration",
+        "cleanup": "observed",
+        "evidence_ids": [
+          "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+        ]
+      },
+      "comparison": "equivalent",
+      "detail": "Synthetic pair."
+    }
+  },
+  {
+    "schema": "schemas/planned/runtime/composition-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "profile_id": "fixture",
+      "inventory_revision": "inv",
+      "scenario": "returns_binary",
+      "source_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "fixture_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "standalone": {
+        "mode": "standalone",
+        "state": "completed",
+        "result_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "action_context": "own_registration",
+        "cleanup": "observed",
+        "evidence_ids": [
+          "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+        ]
+      },
+      "managed": {
+        "mode": "managed_native",
+        "state": "completed",
+        "result_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "action_context": "own_registration",
+        "cleanup": "unknown",
+        "evidence_ids": [
+          "f1ec60d9c149941c81f290605a83afd7b376b3c8d276b2fc2c09311ba98d937a"
+        ]
+      },
+      "comparison": "equivalent",
+      "detail": "Synthetic pair."
+    }
+  }
+]

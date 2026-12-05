@@ -1,0 +1,931 @@
+{
+  "schema_version": 1,
+  "scope": {
+    "native-profiles": {
+      "source": "TODO.md",
+      "anchor": "Collect named native qualification profiles for additional extension versions, REAPER builds and operating systems.",
+      "kind": "milestone"
+    },
+    "provider-actions": {
+      "source": "TODO.md",
+      "anchor": "Extend provider adapters and retain native ownership, buffer and callback evidence for additional provider",
+      "kind": "milestone"
+    },
+    "callbacks": {
+      "source": "TODO.md",
+      "anchor": "Qualify callback registration, deregistration, failures and object lifetimes for each installed extension. Native",
+      "kind": "milestone"
+    },
+    "isolation-load": {
+      "source": "TODO.md",
+      "anchor": "Use a disposable REAPER instance for tests requiring isolation or an OS-level termination deadline. Measure",
+      "kind": "milestone"
+    },
+    "large-artifacts": {
+      "source": "TODO.md",
+      "anchor": "Give large artifacts such as rendered audio, waveform arrays and MIDI dumps an ID, byte count, format, digest, expiry",
+      "kind": "milestone"
+    },
+    "workflow-boundaries": {
+      "source": "TODO.md",
+      "anchor": "Record workflows requiring audio/MIDI hardware, an open plug-in UI, a particular extension or a human response. Route",
+      "kind": "milestone"
+    },
+    "target-matrix": {
+      "source": "TODO.md",
+      "anchor": "Keep isolated REAPER profiles and fixture projects for Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS ARM64. Run",
+      "kind": "milestone"
+    },
+    "native-recovery": {
+      "source": "TODO.md",
+      "anchor": "Run real-host readback for every editing workflow, plus interruption tests for request cleanup, client disconnect,",
+      "kind": "milestone"
+    },
+    "clients-transports": {
+      "source": "TODO.md",
+      "anchor": "Validate MCP negotiation, structured results, cancellation and extension availability with independent clients.",
+      "kind": "milestone"
+    },
+    "installation-signing": {
+      "source": "TODO.md",
+      "anchor": "Provide ReaperPkg or ReaPack installation and optional startup integration that preserves existing startup scripts.",
+      "kind": "milestone"
+    },
+    "coverage-publication": {
+      "source": "TODO.md",
+      "anchor": "Publish the machine-readable coverage manifest alongside each build, including the native run logs, manual verification",
+      "kind": "milestone"
+    },
+    "workflow-projects": {
+      "source": "TODO.md",
+      "anchor": "| Projects and timeline |",
+      "kind": "workflow"
+    },
+    "workflow-tracks": {
+      "source": "TODO.md",
+      "anchor": "| Tracks and mixing |",
+      "kind": "workflow"
+    },
+    "workflow-items": {
+      "source": "TODO.md",
+      "anchor": "| Items, takes and sources |",
+      "kind": "workflow"
+    },
+    "workflow-midi": {
+      "source": "TODO.md",
+      "anchor": "| MIDI |",
+      "kind": "workflow"
+    },
+    "workflow-fx": {
+      "source": "TODO.md",
+      "anchor": "| FX, instruments and automation |",
+      "kind": "workflow"
+    },
+    "workflow-live": {
+      "source": "TODO.md",
+      "anchor": "| Transport and live input |",
+      "kind": "workflow"
+    },
+    "workflow-render": {
+      "source": "TODO.md",
+      "anchor": "| Rendering and audio |",
+      "kind": "workflow"
+    },
+    "workflow-ui": {
+      "source": "TODO.md",
+      "anchor": "| UI, scripts and extensions |",
+      "kind": "workflow"
+    },
+    "preferences": {
+      "source": "docs/preferences-plan.md",
+      "anchor": "## Proposed tool contract",
+      "kind": "proposal"
+    },
+    "composition": {
+      "source": "TODO.md",
+      "anchor": "| Composition |",
+      "kind": "exit_criterion"
+    }
+  },
+  "packets": [
+    {
+      "id": "MCP-00",
+      "title": "Return typed domain failures and post-dispatch outcomes",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/implementation-handoff.md",
+      "depends_on": [],
+      "covers": [
+        "clients-transports",
+        "large-artifacts",
+        "preferences"
+      ],
+      "source_paths": [
+        "src/mcp.rs",
+        "src/tools.rs",
+        "src/tools/schema.rs",
+        "tests/stdio.rs"
+      ],
+      "contracts": [
+        "schemas/planned/tool-response.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked --test stdio",
+        "cargo test --locked --test planned_contracts"
+      ],
+      "prerequisites": "Existing stdio test harness and synthetic bridge replies.",
+      "acceptance": [
+        "Select an explicit result variant for new tool contracts; serialize typed rejection and uncertain completion with the documented envelope."
+      ],
+      "failure_cases": [
+        "Malformed JSON, unknown tool, invalid arguments, invalid bridge result, uncertain native effect and legacy payload with coincidentally named error field."
+      ]
+    },
+    {
+      "id": "RT-01",
+      "title": "Qualify an ownership and buffer adapter",
+      "phase": "implementation",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [],
+      "covers": [
+        "provider-actions",
+        "native-profiles"
+      ],
+      "source_paths": [
+        "bridge/mcp_reaper_api_adapters.lua",
+        "bridge/mcp_reaper_runtime_resources.lua",
+        "scripts/test-v015.py"
+      ],
+      "contracts": [
+        "schemas/planned/runtime/provider-adapter.schema.json",
+        "schemas/planned/runtime/capability-probe.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-v015.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Measure exactly-once destruction and bounded native reads on an identified provider."
+      ],
+      "failure_cases": [
+        "Wrong owner, overflow, double release and expired handle."
+      ]
+    },
+    {
+      "id": "RT-02",
+      "title": "Qualify one callback lifecycle",
+      "phase": "implementation",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [
+        "RT-01"
+      ],
+      "covers": [
+        "callbacks",
+        "provider-actions"
+      ],
+      "source_paths": [
+        "bridge/mcp_reaper_api_adapters.lua",
+        "bridge/mcp_reaper_native_scripts.lua",
+        "scripts/test-native-scripts.py",
+        "scripts/test-v015.py"
+      ],
+      "contracts": [
+        "schemas/planned/runtime/capability-probe.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-native-scripts.py",
+        "python3 scripts/test-v015.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Register, observe invocation independently, deregister and verify lifetime."
+      ],
+      "failure_cases": [
+        "Registration failure, callback failure, reload, stale callback and destroyed owner."
+      ]
+    },
+    {
+      "id": "RT-03",
+      "title": "Probe editor/section/window context and dispatch",
+      "phase": "implementation",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [],
+      "covers": [
+        "provider-actions"
+      ],
+      "source_paths": [
+        "bridge/mcp_reaper_workflows.lua",
+        "bridge/mcp_reaper_bridge.lua",
+        "bridge/mcp_reaper_edit_requests.lua",
+        "schemas/workflow-tools.json",
+        "scripts/test-v015.py"
+      ],
+      "contracts": [
+        "schemas/planned/runtime/action-context.schema.json",
+        "schemas/planned/runtime/section-tools.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-v015.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Round-trip section-local identity and require measured owner before dispatch."
+      ],
+      "failure_cases": [
+        "Floating owner mismatch, unsupported section, stale editor and modal action."
+      ]
+    },
+    {
+      "id": "RT-04",
+      "title": "Isolate disposable native workloads and deadlines",
+      "phase": "implementation",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [],
+      "covers": [
+        "isolation-load"
+      ],
+      "source_paths": [
+        "scripts/test-runtime.py",
+        "scripts/test-runtime-isolation.py",
+        "scripts/test-native.sh"
+      ],
+      "contracts": [
+        "schemas/planned/runtime/isolation-run.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-runtime-isolation.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Record load latency against a declared budget and verify owned process cleanup."
+      ],
+      "failure_cases": [
+        "Dead host, modal/native timeout and foreign process survival."
+      ]
+    },
+    {
+      "id": "RT-05",
+      "title": "Compare paired native and bridge script lifecycles",
+      "phase": "implementation",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [
+        "RT-02",
+        "RT-04"
+      ],
+      "covers": [
+        "composition",
+        "callbacks"
+      ],
+      "source_paths": [
+        "scripts/test-native-scripts.py",
+        "tests/fixtures/runtime-composition.lua"
+      ],
+      "contracts": [
+        "schemas/planned/runtime/composition-run.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-native-scripts.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Compare results, UI/deferred state and cleanup after cancellation and disconnect."
+      ],
+      "failure_cases": [
+        "Missing module, callback failure, intervention and lost host."
+      ]
+    },
+    {
+      "id": "PREF-01",
+      "title": "Read and list qualified instance preferences",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [
+        "MCP-00"
+      ],
+      "covers": [
+        "preferences"
+      ],
+      "source_paths": [
+        "src/tools/schema.rs",
+        "bridge/mcp_reaper_preferences.lua",
+        "bridge/mcp_reaper_runtime.lua",
+        "schemas/preference-tools.json",
+        "scripts/test-preferences.py",
+        "tests/schema_contracts.rs",
+        "bridge/mcp_reaper_preference_registry.lua"
+      ],
+      "contracts": [
+        "schemas/planned/preferences/preference-contract.schema.json",
+        "schemas/planned/preferences/registry.schema.json",
+        "schemas/planned/preferences/preference-tools.json"
+      ],
+      "commands": [
+        "cargo test --locked",
+        "cargo build --locked --release",
+        "python3 scripts/test-preferences.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Resolve one instance, retain empty success, canonical conversion and profile/session-bound observation revision."
+      ],
+      "failure_cases": [
+        "Unknown key, unavailable provider, paging mismatch and project target."
+      ]
+    },
+    {
+      "id": "PREF-02",
+      "title": "Guard runtime and persistent preference writes",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [
+        "PREF-01"
+      ],
+      "covers": [
+        "preferences"
+      ],
+      "source_paths": [
+        "src/tools/schema.rs",
+        "bridge/mcp_reaper_preferences.lua",
+        "bridge/mcp_reaper_runtime.lua",
+        "schemas/preference-tools.json",
+        "scripts/test-preferences.py",
+        "tests/schema_contracts.rs",
+        "src/tools.rs",
+        "bridge/mcp_reaper_edit_requests.lua"
+      ],
+      "contracts": [
+        "schemas/planned/preferences/preference-contract.schema.json",
+        "schemas/planned/preferences/registry.schema.json",
+        "schemas/planned/preferences/preference-tools.json"
+      ],
+      "commands": [
+        "cargo test --locked",
+        "cargo build --locked --release",
+        "python3 scripts/test-preferences.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Re-read before dispatch, preserve unowned bits, report observed host result separately from persistence."
+      ],
+      "failure_cases": [
+        "Stale revision, project scope, disallowed mode, native rejection and partial readback."
+      ]
+    },
+    {
+      "id": "PREF-03",
+      "title": "Qualify and promote one reversible preference",
+      "phase": "qualification",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/runtime-preferences.md",
+      "depends_on": [
+        "PREF-02"
+      ],
+      "covers": [
+        "preferences",
+        "native-profiles"
+      ],
+      "source_paths": [
+        "scripts/test-preferences.py",
+        "docs/preferences-plan.md",
+        "bridge/mcp_reaper_preference_registry.lua",
+        "bridge/mcp_reaper_preferences.lua"
+      ],
+      "contracts": [
+        "schemas/planned/preferences/qualification.schema.json",
+        "schemas/planned/preferences/registry.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-preferences.py --qualify"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Use two private projects, restart same profile and independently observe activation, durable value and restoration."
+      ],
+      "failure_cases": [
+        "Shared file, unknown scope, restart unmeasured and unsupported provider."
+      ]
+    },
+    {
+      "id": "ART-01",
+      "title": "Implement immutable artifact spool and range reads",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/artifacts-workflows.md",
+      "depends_on": [
+        "MCP-00"
+      ],
+      "covers": [
+        "large-artifacts"
+      ],
+      "source_paths": [
+        "src/artifacts.rs",
+        "src/tools/schema.rs",
+        "bridge/mcp_reaper_runtime_store.lua"
+      ],
+      "contracts": [
+        "schemas/planned/artifacts/artifact.schema.json",
+        "schemas/planned/artifacts/journal.schema.json",
+        "schemas/planned/artifacts/operations.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked artifacts"
+      ],
+      "prerequisites": "Offline Rust/Python fixtures",
+      "acceptance": [
+        "Enforce maximum lifetime, bytes, quotas, owner, digest and chunk bounds; recover cleanup across reconnect."
+      ],
+      "failure_cases": [
+        "Expired, bad offset, owner mismatch, double release, corruption and interrupted commit."
+      ]
+    },
+    {
+      "id": "ART-02",
+      "title": "Export render files and packed MIDI snapshots",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/artifacts-workflows.md",
+      "depends_on": [
+        "ART-01"
+      ],
+      "covers": [
+        "large-artifacts",
+        "workflow-render",
+        "workflow-midi"
+      ],
+      "source_paths": [
+        "bridge/mcp_reaper_midi.lua",
+        "bridge/mcp_reaper_render.lua",
+        "bridge/mcp_reaper_runtime.lua",
+        "scripts/workflow_render_cases.py",
+        "scripts/test-midi.py",
+        "scripts/test-runtime.py"
+      ],
+      "contracts": [
+        "schemas/planned/artifacts/binary-writer.schema.json",
+        "schemas/planned/artifacts/operations.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-workflows.py",
+        "python3 scripts/test-midi.py",
+        "python3 scripts/test-runtime.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Verify digest and byte-identical chunk reconstruction from changing source fixtures."
+      ],
+      "failure_cases": [
+        "Path not granted, stale take, ongoing render and cancellation before publish."
+      ]
+    },
+    {
+      "id": "ART-03",
+      "title": "Move bulk sample analysis into bounded worker",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/artifacts-workflows.md",
+      "depends_on": [
+        "ART-01"
+      ],
+      "covers": [
+        "large-artifacts",
+        "isolation-load",
+        "workflow-render"
+      ],
+      "source_paths": [
+        "src/analysis_worker.rs",
+        "src/main.rs",
+        "bridge/mcp_reaper_workflows.lua",
+        "scripts/workflow_render_cases.py"
+      ],
+      "contracts": [
+        "schemas/planned/artifacts/analysis-worker.schema.json",
+        "schemas/planned/artifacts/binary-writer.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked analysis_worker",
+        "cargo build --locked --release",
+        "python3 scripts/test-workflows.py"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Capture bounded main-thread blocks, compare worker bins and known offline fixture; observe host responsiveness.",
+        "Check start_audio_analysis at 65,536 interleaved scalar samples on the existing path and immediately above it in legacy_inline mode. Both retain the published result and deadline semantics. Artifact mode publishes the waveform artifact."
+      ],
+      "failure_cases": [
+        "Deleted source, partial capture, cancellation, worker death, quota and stale revision.",
+        "Missing/incompatible companion worker, occupied slot at the legacy deadline and cancellation while waiting."
+      ]
+    },
+    {
+      "id": "WF-01",
+      "title": "Exercise the eight workflow families and manual prerequisites",
+      "phase": "qualification",
+      "minimum_capability": "operator",
+      "document": "docs/plans/artifacts-workflows.md",
+      "depends_on": [
+        "ART-02",
+        "ART-03",
+        "RT-05"
+      ],
+      "covers": [
+        "workflow-boundaries",
+        "native-recovery",
+        "composition",
+        "workflow-projects",
+        "workflow-tracks",
+        "workflow-items",
+        "workflow-midi",
+        "workflow-fx",
+        "workflow-live",
+        "workflow-render",
+        "workflow-ui"
+      ],
+      "source_paths": [
+        "scripts/test-native.sh",
+        "scripts/test-workflows.py",
+        "tests/fixtures/workflow_probe.lua",
+        "scripts/test-native-scripts.py",
+        "scripts/test-timeline.py",
+        "scripts/test-tracks.py",
+        "scripts/test-midi.py"
+      ],
+      "contracts": [
+        "schemas/planned/workflows/observation.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "bash scripts/test-native.sh"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build; appropriate devices, plug-ins and operator for manual cases",
+      "acceptance": [
+        "Record independent oracle, actual prerequisites and cleanup per host and scenario."
+      ],
+      "failure_cases": [
+        "Missing I/O device, UI focus, provider, plug-in UI, operator unavailable and failed restoration."
+      ]
+    },
+    {
+      "id": "WF-02",
+      "title": "Investigate one native-only boundary",
+      "phase": "decision",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/artifacts-workflows.md",
+      "depends_on": [
+        "WF-01"
+      ],
+      "covers": [
+        "workflow-boundaries"
+      ],
+      "source_paths": [
+        "tests/fixtures/native_probe/",
+        "docs/plans/artifacts-workflows.md",
+        "scripts/test-native-boundary.py"
+      ],
+      "contracts": [
+        "schemas/planned/workflows/native-boundary.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked --test planned_contracts",
+        "python3 scripts/test-native-boundary.py --sdk \"$REAPER_SDK\" --reaper \"$REAPER_EXE\" --case WF.SDK.01 --evidence-dir \"$MCP_REAPER_EVIDENCE_DIR\"",
+        "python3 scripts/test-native-boundary.py --sdk \"$REAPER_SDK\" --reaper \"$REAPER_EXE\" --case WF.SDK.02 --evidence-dir \"$MCP_REAPER_EVIDENCE_DIR\""
+      ],
+      "prerequisites": "Native SDK and the target host/hardware for a positive probe",
+      "acceptance": [
+        "Record Lua reachability, required native hook, exact SDK/host target and evidence before any extension proposal."
+      ],
+      "failure_cases": [
+        "Unavailable hardware or SDK, unverified thread context and unsupported Lua route."
+      ]
+    },
+    {
+      "id": "EVD-01",
+      "title": "Capture an immutable profile and evidence rows",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [],
+      "covers": [
+        "native-profiles",
+        "target-matrix",
+        "coverage-publication"
+      ],
+      "source_paths": [
+        "scripts/qualification.py",
+        "scripts/test-discovery.py",
+        "scripts/test-v015.py",
+        "scripts/test-qualification.py"
+      ],
+      "contracts": [
+        "schemas/planned/evidence/profile.schema.json",
+        "schemas/planned/evidence/capability.schema.json"
+      ],
+      "commands": [
+        "python3 scripts/test-qualification.py",
+        "cargo build --locked --release",
+        "python3 scripts/test-discovery.py"
+      ],
+      "prerequisites": "Offline inventory fixtures; named hosts/providers for positive native rows",
+      "acceptance": [
+        "Inventory each key/context, preserve provider fingerprint, attach dated independent proof and exact file digests."
+      ],
+      "failure_cases": [
+        "Duplicate key, missing context, wrong profile, unknown prerequisite and absent declaration."
+      ]
+    },
+    {
+      "id": "EVD-02",
+      "title": "Diagnose launches and measure each supported target",
+      "phase": "qualification",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "EVD-01",
+        "RT-04"
+      ],
+      "covers": [
+        "target-matrix",
+        "native-profiles",
+        "isolation-load"
+      ],
+      "source_paths": [
+        "scripts/test-reaper.py",
+        "scripts/test-native.sh",
+        "scripts/test-runtime-isolation.py",
+        ".github/workflows/packages.yml"
+      ],
+      "contracts": [
+        "schemas/planned/evidence/native-run.schema.json",
+        "schemas/planned/evidence/profile.schema.json",
+        "schemas/planned/runtime/isolation-run.schema.json"
+      ],
+      "commands": [
+        "cargo build --locked --release",
+        "python3 scripts/test-runtime-isolation.py",
+        "bash scripts/test-native.sh"
+      ],
+      "prerequisites": "Five named OS/CPU combinations and official target host binaries",
+      "acceptance": [
+        "Five target slots; measured startup, load budgets and confirmed private process cleanup for passing attempts."
+      ],
+      "failure_cases": [
+        "Cross-build only, emulator, launch before marker, modal timeout and failed cleanup."
+      ]
+    },
+    {
+      "id": "EVD-03",
+      "title": "Generate, verify and attach a build coverage bundle",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "EVD-01"
+      ],
+      "covers": [
+        "coverage-publication",
+        "native-profiles",
+        "target-matrix"
+      ],
+      "source_paths": [
+        "scripts/build-coverage.py",
+        "scripts/test-qualification.py",
+        "scripts/tool-coverage.py",
+        ".github/workflows/packages.yml"
+      ],
+      "contracts": [
+        "schemas/planned/evidence/coverage-manifest.schema.json",
+        "schemas/planned/evidence/capability.schema.json"
+      ],
+      "commands": [
+        "python3 scripts/test-qualification.py",
+        "python3 scripts/build-coverage.py --input native-evidence --output dist/coverage"
+      ],
+      "prerequisites": "Offline native-evidence fixture plus actual build artifacts for publication",
+      "acceptance": [
+        "Recompute shard checksums and counts from original evidence; include partial targets, logs, dates and prior-revision invalidations."
+      ],
+      "failure_cases": [
+        "Missing file, broken join, omitted inventory key, mixed contexts, changed dependency, fake full coverage and excessive shard size."
+      ]
+    },
+    {
+      "id": "EVD-04",
+      "title": "Verify real editing outcomes and interruptions",
+      "phase": "qualification",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "EVD-01",
+        "RT-04",
+        "WF-01"
+      ],
+      "covers": [
+        "native-recovery",
+        "workflow-boundaries"
+      ],
+      "source_paths": [
+        "scripts/test-native.sh",
+        "scripts/test-reaper.py",
+        "scripts/test-runtime.py",
+        "scripts/test-v015.py",
+        "scripts/test-workflows.py",
+        "tests/stdio.rs"
+      ],
+      "contracts": [
+        "schemas/planned/evidence/capability.schema.json",
+        "schemas/planned/workflows/observation.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked --test stdio",
+        "cargo build --locked --release",
+        "bash scripts/test-native.sh"
+      ],
+      "prerequisites": "Disposable native REAPER, release server and when required exact provider build",
+      "acceptance": [
+        "Independent before/after/undo readback for every claimed editing workflow; restart, disconnect, duplicate hosts and cleanup outcomes retained."
+      ],
+      "failure_cases": [
+        "Corrupt/oversized frame, closed project, stale session, lost host and ambiguous in-flight completion."
+      ]
+    },
+    {
+      "id": "MCP-01",
+      "title": "Qualify two independent stdio clients",
+      "phase": "qualification",
+      "minimum_capability": "native_probe",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "EVD-01"
+      ],
+      "covers": [
+        "clients-transports",
+        "native-recovery"
+      ],
+      "source_paths": [
+        "scripts/test-mcp-clients.py",
+        "tests/fixtures/mcp-clients/",
+        "src/mcp.rs",
+        "tests/stdio.rs"
+      ],
+      "contracts": [
+        "schemas/planned/evidence/client-run.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked --test stdio",
+        "cargo build --locked --release",
+        "python3 scripts/test-mcp-clients.py"
+      ],
+      "prerequisites": "Two separately implemented client packages; stock and extension profiles",
+      "acceptance": [
+        "Pin two clients; verify negotiation, results, extension presence/absence, request and job cancellation against exact protocol."
+      ],
+      "failure_cases": [
+        "Late result, unknown cancellation ID, expiry, dropped transport and unsupported cancellation."
+      ]
+    },
+    {
+      "id": "MCP-02",
+      "title": "Evaluate SDK and HTTP decision gates independently",
+      "phase": "decision",
+      "minimum_capability": "maintainer",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "MCP-01"
+      ],
+      "covers": [
+        "clients-transports"
+      ],
+      "source_paths": [
+        "docs/build.md",
+        "src/mcp.rs"
+      ],
+      "contracts": [
+        "schemas/planned/distribution/transport-decision.schema.json"
+      ],
+      "commands": [
+        "cargo test --locked --test planned_contracts"
+      ],
+      "prerequisites": "Measured transcripts; maintainer and named client requirement",
+      "acceptance": [
+        "Record requirement, compatibility, cost, acceptance and rollback. HTTP additionally requires a specific client and approved access model."
+      ],
+      "failure_cases": [
+        "Missing client need, access model, identity/authorization decision or compatible cancellation. Defer the proposal."
+      ]
+    },
+    {
+      "id": "DIST-01",
+      "title": "Produce installable bridge package metadata",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [],
+      "covers": [
+        "installation-signing"
+      ],
+      "source_paths": [
+        "scripts/package.sh",
+        "scripts/package-bridge.py",
+        "scripts/test-packaging.py",
+        "docs/build.md"
+      ],
+      "contracts": [
+        "schemas/planned/distribution/package.schema.json"
+      ],
+      "commands": [
+        "python3 scripts/test-packaging.py",
+        "python3 scripts/package-bridge.py --format ReaPack --output dist"
+      ],
+      "prerequisites": "Archive fixtures; disposable native host for final import",
+      "acceptance": [
+        "Build one ReaPack-installable package containing every module and matching the existing companion archive.",
+        "For an ART-03-enabled bridge generation, verify the companion executable and worker protocol with one legacy job and one artifact-mode job."
+      ],
+      "failure_cases": [
+        "Unregistered entry, registered support module, duplicate/unsafe destination and digest mismatch."
+      ]
+    },
+    {
+      "id": "DIST-02",
+      "title": "Preserve startup across upgrade and uninstall",
+      "phase": "implementation",
+      "minimum_capability": "code",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "DIST-01"
+      ],
+      "covers": [
+        "installation-signing"
+      ],
+      "source_paths": [
+        "scripts/install-bridge.py",
+        "scripts/test-packaging.py",
+        "scripts/test-reaper.py",
+        "README.md"
+      ],
+      "contracts": [
+        "schemas/planned/distribution/install-receipt.schema.json",
+        "schemas/planned/distribution/package.schema.json"
+      ],
+      "commands": [
+        "python3 scripts/test-packaging.py",
+        "cargo build --locked --release",
+        "python3 scripts/test-packaging.py --native-startup"
+      ],
+      "prerequisites": "Temporary resource roots; native host for restart",
+      "acceptance": [
+        "Round-trip original startup bytes; cold-start on two launches, recover partial transaction and remove only unchanged owned content."
+      ],
+      "failure_cases": [
+        "Foreign/edited block, duplicates, stale receipt, symlink, interrupted write and conflicting concurrent installer."
+      ]
+    },
+    {
+      "id": "DIST-03",
+      "title": "Verify final archive signatures and macOS notarization",
+      "phase": "qualification",
+      "minimum_capability": "credentialed_operator",
+      "document": "docs/plans/evidence-distribution.md",
+      "depends_on": [
+        "DIST-01"
+      ],
+      "covers": [
+        "installation-signing"
+      ],
+      "source_paths": [
+        "scripts/sign-package.sh",
+        "scripts/test-signing.py",
+        "scripts/package.sh",
+        ".github/workflows/packages.yml",
+        "docs/build.md"
+      ],
+      "contracts": [
+        "schemas/planned/distribution/signing.schema.json"
+      ],
+      "commands": [
+        "python3 scripts/test-signing.py",
+        "python3 scripts/test-signing.py --native-macos"
+      ],
+      "prerequisites": "Fixture keys offline; authorized archive signing identity and macOS Developer ID/notary credentials for release verification",
+      "acceptance": [
+        "Verify final archive using expected public identity; separately confirm actual binary signature, notarization, and end-user Gatekeeper."
+      ],
+      "failure_cases": [
+        "Missing credentials/machine, rejected submission, tampering, incorrect signer and failed verification."
+      ]
+    }
+  ]
+}
