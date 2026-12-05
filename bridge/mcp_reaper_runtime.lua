@@ -89,6 +89,8 @@ local context = {new_id = new_id, session_id = runtime.session_id, projects = fu
     project_by_id = function(id) return projects_by_id[id] end,
     diagnostic = diagnostic, report_cleanup = report_cleanup}
 local resources = submodule("mcp_reaper_runtime_resources.lua", json, check, common, context)
+local adapters = submodule("mcp_reaper_api_adapters.lua", check, common, resources)
+runtime.api_adapter = adapters.describe
 
 function runtime.observe_project_changes()
     sync_projects()
@@ -322,23 +324,26 @@ function handlers.execute_lua_typed(args, target)
     return run()
 end
 
-function runtime.call_api(callback, args, target, validate)
+function runtime.call_api(callback, args, target, validate, namespace, name)
     local project = target_project(target)
     local function run()
         local inputs = wire.decode(args, function(handle) return resources.resolve(project, handle) end)
         validate(inputs)
+        local created = {}
+        local invoke = adapters.prepare(namespace, name, project, callback, inputs, created)
         local result = {status = "ok", started = true, log = "", log_truncated = false,
             values = json.array(), wire_version = wire.version, instance_id = instance_id,
             session_id = runtime.session_id, project_id = project.id}
         common.invalidate_revision()
-        local returned = table.pack(pcall(callback, table.unpack(inputs, 1, inputs.n)))
+        local returned = table.pack(pcall(invoke, table.unpack(inputs, 1, inputs.n)))
         sync_projects()
         if projects_by_id[project.id] then result.revision = common.project_revision(project.pointer) end
         if not returned[1] then
+            resources.cleanup(created)
             result.status, result.error = "runtime_error", diagnostic(returned[2])
             return result
         end
-        local values, created = {n = returned.n - 1}, {}
+        local values = {n = returned.n - 1}
         for index = 2, returned.n do values[index - 1] = returned[index] end
         local ok, encoded = pcall(wire.encode, values, function(value)
             check(projects_by_id[project.id], "The originating project closed before returning this resource.")
@@ -638,7 +643,7 @@ local function advance(job, now)
     runtime.observe_project_changes()
 end
 
-local discovery = submodule("mcp_reaper_discovery.lua", json, check, runtime, common)
+local discovery = submodule("mcp_reaper_discovery.lua", json, check, runtime, common, submodule, store)
 for name, handler in pairs(discovery) do handlers[name] = handler end
 
 local native_scripts = submodule("mcp_reaper_native_scripts.lua", json, check, common, {
@@ -649,6 +654,17 @@ local native_scripts = submodule("mcp_reaper_native_scripts.lua", json, check, c
     diagnostic = diagnostic, report_cleanup = report_cleanup,
 }, wire)
 for name, handler in pairs(native_scripts.handlers) do handlers[name] = handler end
+
+function handlers.start_reaimgui_size_callback(args, target)
+    options(args, {})
+    check_target(target)
+    if not adapters.callback_available() then
+        return {available = false, reason = "The installed ReaImGui exports do not support the size callback adapter."}
+    end
+    return native_scripts.handlers.start_native_script({
+        source = adapters.callback_source, source_name = "MCP ReaImGui size callback",
+    }, target)
+end
 
 local next_heartbeat, next_sweep = 0, 0
 local stopped = false
@@ -688,5 +704,16 @@ function runtime.dispatch(tool, args, target)
     check(handler, "Unknown REAPER runtime tool.")
     return handler(args, target)
 end
+
+local edit_requests = submodule("mcp_reaper_edit_requests.lua", json, check, common, {
+    store = store, instance_id = instance_id, session_id = runtime.session_id, check_target = check_target,
+    target_project = target_project, selected = selected, diagnostic = diagnostic,
+    project_if_open = function(project)
+        sync_projects()
+        return projects_by_id[project.id] == project
+    end,
+})
+handlers.get_edit_request = edit_requests.get_edit_request
+runtime.apply_edit_request = edit_requests.apply_edit_request
 
 return runtime

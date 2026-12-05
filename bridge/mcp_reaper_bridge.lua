@@ -134,7 +134,12 @@ local function find_item(guid)
     return found, found_guid
 end
 
+local track_common
+
 local function edit(description, operation, rollback)
+    if track_common and track_common.in_edit_group() then
+        return track_common.edit(track_common.active_project(), description, operation, rollback)
+    end
     reaper.Undo_OnStateChangeEx2(0, "Prior project changes", -1, -1)
     reaper.Undo_BeginBlock2(0)
     local ok, result = pcall(operation)
@@ -166,6 +171,8 @@ local function create_midi_item(data)
     return edit("MCP: Create MIDI item", function()
         item = reaper.CreateNewMIDIItemInProj(track, start, finish, false)
         check(item, "REAPER could not create the MIDI item.")
+        -- Include the new item in a native Undo block that also changes track metadata.
+        reaper.MarkTrackItemsDirty(track, item)
         local created_guid = item_guid(item)
         check(created_guid, "REAPER did not return the new item GUID.")
         return string.format(
@@ -249,7 +256,7 @@ local bridge_source = debug.getinfo(1, "S").source
 local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
 local root_directory = directory
 local midi
-local track_tools, track_json, track_common, execution_tools
+local track_tools, track_json, execution_tools
 local runtime, workflow_tools, timeline_tools
 
 local function ensure_track_runtime()
@@ -269,7 +276,7 @@ local function handle_midi(data)
     ensure_track_runtime()
     if not midi then
         local load_midi = assert(loadfile(source_directory .. "mcp_reaper_midi.lua"))
-        midi = load_midi(track_json, check, guid_pattern, item_guid)
+        midi = load_midi(track_json, check, guid_pattern, item_guid, track_common)
     end
     local request = track_json.decode(data)
     local target = request.target
@@ -277,13 +284,18 @@ local function handle_midi(data)
     return runtime.with_target(target, function() return midi(track_json.encode(request)) end)
 end
 
-local function track_envelope(data, handlers)
+local function read_envelope(data)
     local request = track_json.decode(data)
     check(track_json.is_object(request) and type(request.tool) == "string"
         and track_json.is_object(request.arguments), "Invalid bridge envelope.")
     for key in pairs(request) do
         check(key == "tool" or key == "arguments" or key == "target", "Invalid bridge envelope field.")
     end
+    return request
+end
+
+local function track_envelope(data, handlers)
+    local request = read_envelope(data)
     local handler = handlers[request.tool]
     check(type(handler) == "function", "Unknown bridge tool.")
     return runtime.with_target(request.target, function(project)
@@ -291,7 +303,7 @@ local function track_envelope(data, handlers)
     end)
 end
 
-local function handle_tracks(data)
+local function load_tracks()
     ensure_track_runtime()
     if not track_tools then
         local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
@@ -307,49 +319,82 @@ local function handle_tracks(data)
             if name ~= "resolve_fx" then track_tools[name] = handler end
         end
     end
-    return track_envelope(data, track_tools)
+    return track_tools
 end
 
-local function handle_execution(data)
+local function load_execution()
     ensure_track_runtime()
     if not execution_tools then
         local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
         execution_tools = assert(loadfile(source_directory .. "mcp_reaper_execution.lua"))(
             track_json, check, track_common)
     end
-    return track_envelope(data, execution_tools)
+    return execution_tools
 end
 
 local handle
 
+local function task_handler(tool)
+    if not timeline_tools then
+        timeline_tools = assert(loadfile(source_directory .. "mcp_reaper_timeline.lua"))(
+            track_json, check, track_common, runtime)
+    end
+    if not timeline_tools[tool] and not workflow_tools then
+        workflow_tools = assert(loadfile(source_directory .. "mcp_reaper_workflows.lua"))(
+            track_json, check, track_common, runtime)
+    end
+    return timeline_tools[tool] or (workflow_tools and workflow_tools[tool])
+end
+
+local function edit_step(step, args, project, target)
+    local tool, namespace = step.tool, step.namespace
+    if args.expected_revision == nil and namespace ~= "midi_json" and namespace ~= "legacy" and tool ~= "call_api" then
+        if namespace == "track_json" or namespace == "execution_json" or not runtime.handlers[tool]
+            or tool == "execute_lua_typed" or tool == "start_lua_job" then
+            -- Typed runtime handlers reject unknown arguments; these handlers accept the project token.
+            args.expected_revision = track_common.project_revision(project)
+        end
+    end
+    if namespace == "legacy" then
+        local body = step.legacy_request
+        check(type(body) == "string" and body:sub(1, #tool + 1) == tool .. "\n", "Invalid legacy edit step.")
+        return track_json.decode(handle(body))
+    elseif namespace == "midi_json" then
+        return track_json.decode(handle_midi(track_json.encode({tool = tool, arguments = args, target = target})))
+    elseif namespace == "track_json" then
+        local handler = load_tracks()[tool]
+        return handler(project, args)
+    elseif namespace == "execution_json" then
+        local handler = load_execution()[tool]
+        return handler(project, args)
+    elseif runtime.handlers[tool] then
+        return runtime.dispatch(tool, args, target)
+    end
+    local handler = task_handler(tool)
+    check(type(handler) == "function", "Unknown bridge edit tool.")
+    return handler(project, args)
+end
+
 local function handle_v013(data)
     ensure_track_runtime()
-    local request = track_json.decode(data)
-    check(track_json.is_object(request) and type(request.tool) == "string"
-        and track_json.is_object(request.arguments), "Invalid bridge envelope.")
-    for key in pairs(request) do
-        check(key == "tool" or key == "arguments" or key == "target", "Invalid bridge envelope field.")
-    end
+    local request = read_envelope(data)
     if request.tool == "legacy_dispatch" then
         local body = request.arguments.request
         check(type(body) == "string" and (body:match("^get_project_name\n")
             or body:match("^inspect_tracks\n") or body:match("^create_midi_item\n")
             or body:match("^create_midi_notes\n")), "Invalid legacy request.")
         return runtime.with_target(request.target, function() return handle(body) end)
-    end
-    if runtime.handlers[request.tool] then
+    elseif request.tool == "apply_edit_request" then
+        return track_json.encode(runtime.apply_edit_request(request.arguments, request.target, edit_step))
+    elseif runtime.handlers[request.tool] then
         return track_json.encode(runtime.dispatch(request.tool, request.arguments, request.target))
     end
-    if not timeline_tools then
-        timeline_tools = assert(loadfile(source_directory .. "mcp_reaper_timeline.lua"))(
-            track_json, check, track_common, runtime)
-    end
-    if not timeline_tools[request.tool] and not workflow_tools then
-        workflow_tools = assert(loadfile(source_directory .. "mcp_reaper_workflows.lua"))(
-            track_json, check, track_common, runtime)
-    end
-    local handler = timeline_tools[request.tool] or (workflow_tools and workflow_tools[request.tool])
+    local handler = task_handler(request.tool)
     check(type(handler) == "function", "Unknown bridge tool.")
+    if (request.tool == "get_action_state" or request.tool == "run_action")
+        and request.arguments.section ~= "main" and request.arguments.section ~= 0 then
+        return track_json.encode(handler(runtime.project(request.target), request.arguments))
+    end
     return runtime.with_target(request.target, function(project)
         return track_json.encode(handler(project, request.arguments))
     end)
@@ -361,9 +406,9 @@ handle = function(body)
     if command == "midi_json" then
         return handle_midi(data)
     elseif command == "track_json" then
-        return handle_tracks(data)
+        return track_envelope(data, load_tracks())
     elseif command == "execution_json" then
-        return handle_execution(data)
+        return track_envelope(data, load_execution())
     elseif command == "v013_json" then
         return handle_v013(data)
     end

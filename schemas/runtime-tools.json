@@ -33,7 +33,8 @@
               },
               "heartbeat_unix_ms": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "milliseconds_since_unix_epoch"
               },
               "reaper_version": {
                 "type": "string",
@@ -116,7 +117,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "active": {
                 "type": "boolean"
@@ -204,7 +206,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -539,7 +542,8 @@
         "instruction_limit": {
           "type": "integer",
           "minimum": 1000,
-          "maximum": 50000000
+          "maximum": 50000000,
+          "x-unit": "instructions"
         }
       },
       "required": [
@@ -1070,12 +1074,14 @@
         "instruction_limit": {
           "type": "integer",
           "minimum": 1000,
-          "maximum": 50000000
+          "maximum": 50000000,
+          "x-unit": "instructions"
         },
         "deadline_seconds": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 86400
+          "maximum": 86400,
+          "x-unit": "seconds"
         }
       },
       "required": [
@@ -1332,7 +1338,8 @@
             "progress": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "message": {
               "type": "string",
@@ -1659,7 +1666,8 @@
             "progress": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "message": {
               "type": "string",
@@ -1980,7 +1988,8 @@
               "progress": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "normalized"
               },
               "message": {
                 "type": "string",
@@ -2308,7 +2317,8 @@
             "progress": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "message": {
               "type": "string",

@@ -218,13 +218,33 @@ local function midi_editor(project)
     if take and reaper.ValidatePtr2(project, take, "MediaItem_Take*") then return editor, take end
 end
 
+local sections = {main = 0, midi_editor = 32060, midi_event_list = 32061, media_explorer = 32063}
+
 local function action_section(value)
-    local id = ({main = 0, midi_editor = 32060, midi_event_list = 32061})[value]
-    check(id ~= nil, "Unknown action section.")
+    local id = sections[value] or value
+    check(common.integer(id, 0, 0xffff), "Unknown action section.")
     local section = reaper.SectionFromUniqueID(id)
     check(section, "REAPER did not expose the requested action section.")
     return id, section
 end
+
+local function media_explorer(project)
+    if reaper.EnumProjects(-1) ~= project or not reaper.JS_Window_FindChild or not reaper.JS_Window_FindChildByID
+        or not reaper.JS_Window_IsWindow or not reaper.JS_Window_IsVisible or not reaper.JS_Window_OnCommand then return end
+    local main = reaper.GetMainHwnd()
+    if not main then return end
+    local title = reaper.LocalizeString("Media Explorer", "common", 0)
+    local window = reaper.JS_Window_FindChild(main, title, true)
+    if window and reaper.JS_Window_IsWindow(window) and reaper.JS_Window_IsVisible(window)
+        and reaper.JS_Window_FindChildByID(window, 1001) then return window end
+end
+
+local routes = {[0] = "main", [32060] = "midi_editor", [32061] = "midi_editor", [32063] = "media_explorer"}
+local main_interactions = {
+    [40022] = "opens_dialog", -- File: Save project as...
+    [40025] = "opens_dialog", -- File: Open project
+    [2000] = "prompts_for_input", -- Action: Prompt to continue (only valid within custom actions)
+}
 
 local function action(project, args)
     local section_id, section = action_section(args.section)
@@ -237,11 +257,24 @@ local function action(project, args)
     check(common.integer(command, 1, 2147483647), "The action command was not found.")
     local name = reaper.kbd_getTextFromCmd(command, section)
     check(name and name ~= "", "The command was not found in the requested action section.")
-    local state = reaper.GetToggleCommandStateEx(section_id, command)
-    local editor = section_id ~= 0 and midi_editor(project) or nil
-    if editor and reaper.MIDIEditor_GetMode(editor) ~= (section_id == 32060 and 0 or 1) then editor = nil end
-    return {command = command, section = args.section, name = common.utf8_string(name), toggle_state = state,
-        available_context = section_id == 0 or editor ~= nil}, editor
+    local route = routes[section_id] or "unsupported"
+    local context_window
+    if route == "midi_editor" then
+        local editor, take = midi_editor(project)
+        local expected = args.expected_take_guid and common.guid(args.expected_take_guid)
+        if editor and reaper.MIDIEditor_GetMode(editor) == (section_id == 32060 and 0 or 1)
+            and (not expected or item.take_guid(take) == expected and take == item.resolve_take(project, expected)) then
+            context_window = editor
+        end
+    else
+        check(not args.expected_take_guid, "expected_take_guid is only used for MIDI editor actions.")
+        if route == "media_explorer" then context_window = media_explorer(project) end
+    end
+    local interaction = section_id == 0 and main_interactions[command] or "unknown"
+    return {command = command, section = args.section, section_id = section_id, name = common.utf8_string(name),
+        toggle_state = reaper.GetToggleCommandStateEx(section_id, command), dispatch_route = route,
+        interaction = interaction, available_context = route == "main" and interaction ~= "prompts_for_input"
+            or context_window ~= nil}, context_window
 end
 
 function tools.get_ui_state(project, args)
@@ -274,13 +307,19 @@ end
 
 function tools.run_action(project, args)
     common.check_revision(project, args.expected_revision, true)
-    local entry, editor = action(project, args)
+    local entry, window = action(project, args)
     local original_project = runtime.project_id(project)
-    check(entry.available_context, "Open the matching MIDI editor mode in the target project first.")
-    if editor then
-        check(reaper.MIDIEditor_OnCommand(editor, entry.command), "REAPER did not dispatch the MIDI editor action.")
-    else
+    if entry.dispatch_route == "main" then
+        check(entry.available_context, "This prompt runs inside a custom action.")
         reaper.Main_OnCommandEx(entry.command, 0, project)
+    elseif entry.dispatch_route == "midi_editor" then
+        check(window, "Open the matching MIDI editor mode and take in the target project first.")
+        check(reaper.MIDIEditor_OnCommand(window, entry.command), "REAPER did not dispatch the MIDI editor action.")
+    elseif entry.dispatch_route == "media_explorer" then
+        check(window, "Dock and show Media Explorer in the active target project and install js_ReaScriptAPI.")
+        check(reaper.JS_Window_OnCommand(window, entry.command), "REAPER did not dispatch the Media Explorer action.")
+    else
+        error("The bridge has no dispatch route for this action section.", 0)
     end
     common.invalidate_revision()
     local open, current = pcall(runtime.project_id, project)

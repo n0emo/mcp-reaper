@@ -16,13 +16,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -32,7 +34,14 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountMediaItems",
+        "reaper.CountTrackMediaItems",
+        "reaper.GetMediaItem",
+        "reaper.GetTrackMediaItem",
+        "reaper.IsMediaItemSelected"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -57,25 +66,31 @@
               "take_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "properties": {
                 "type": "object",
                 "properties": {
                   "position_seconds": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "seconds"
                   },
                   "length_seconds": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "seconds"
                   },
                   "snap_offset_seconds": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "seconds"
                   },
                   "fade_in_seconds": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "seconds"
                   },
                   "fade_out_seconds": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "seconds"
                   },
                   "fade_in_shape": {
                     "type": "integer"
@@ -84,7 +99,9 @@
                     "type": "integer"
                   },
                   "volume": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "linear_gain",
+                    "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                   },
                   "group_id": {
                     "type": "integer"
@@ -145,22 +162,26 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "next_offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "revision": {
           "type": "string",
@@ -202,7 +223,11 @@
       "required": [
         "item_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaItemInfo_Value",
+        "reaper.GetSetMediaItemInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -225,25 +250,31 @@
             "take_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "position_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "length_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "snap_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_out_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_shape": {
                   "type": "integer"
@@ -252,7 +283,9 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "group_id": {
                   "type": "integer"
@@ -338,12 +371,14 @@
         "position_seconds": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "length_seconds": {
           "type": "number",
           "minimum": 1e-09,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -358,7 +393,12 @@
         "length_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.AddMediaItemToTrack",
+        "reaper.SetMediaItemPosition",
+        "reaper.SetMediaItemLength"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -381,25 +421,31 @@
             "take_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "position_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "length_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "snap_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_out_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_shape": {
                   "type": "integer"
@@ -408,7 +454,9 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "group_id": {
                   "type": "integer"
@@ -494,12 +542,14 @@
         "position_seconds": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "length_seconds": {
           "type": "number",
           "minimum": 1e-09,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "path": {
           "type": "string",
@@ -524,7 +574,13 @@
         "path",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.AddMediaItemToTrack",
+        "reaper.AddTakeToMediaItem",
+        "reaper.PCM_Source_CreateFromFileEx",
+        "reaper.SetMediaItemTake_Source"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -547,25 +603,31 @@
             "take_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "position_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "length_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "snap_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_out_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_shape": {
                   "type": "integer"
@@ -574,7 +636,9 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "group_id": {
                   "type": "integer"
@@ -644,7 +708,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -652,30 +717,38 @@
             "stretch_marker_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "fx_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "source_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "play_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "ratio"
                 },
                 "pitch_semitones": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "semitones"
                 },
                 "preserve_pitch": {
                   "type": "boolean"
@@ -713,7 +786,9 @@
                   "type": "string"
                 },
                 "length": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Source length uses the adjacent length_unit (seconds or quarter notes)."
                 },
                 "length_unit": {
                   "type": "string",
@@ -723,10 +798,12 @@
                   ]
                 },
                 "sample_rate": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "hertz"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "is_midi": {
                   "type": "boolean"
@@ -735,10 +812,12 @@
                   "type": "object",
                   "properties": {
                     "offset_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "length_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "reversed": {
                       "type": "boolean"
@@ -816,27 +895,32 @@
             "position_seconds": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "length_seconds": {
               "type": "number",
               "minimum": 1e-09,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "snap_offset_seconds": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "fade_in_seconds": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "fade_out_seconds": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "fade_in_shape": {
               "type": "integer",
@@ -851,7 +935,9 @@
             "volume": {
               "type": "number",
               "minimum": 0,
-              "maximum": 16
+              "maximum": 16,
+              "x-unit": "linear_gain",
+              "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
             },
             "group_id": {
               "type": "integer",
@@ -895,7 +981,14 @@
         "item_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaItemInfo_Value",
+        "reaper.GetMediaItemTrack",
+        "reaper.GetSetMediaItemInfo_String",
+        "reaper.MoveMediaItemToTrack",
+        "reaper.SetMediaItemInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -918,25 +1011,31 @@
             "take_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "position_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "length_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "snap_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_out_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_shape": {
                   "type": "integer"
@@ -945,7 +1044,9 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "group_id": {
                   "type": "integer"
@@ -1031,7 +1132,8 @@
         "position_seconds": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -1045,7 +1147,10 @@
         "position_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SplitMediaItem"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1068,25 +1173,31 @@
             "take_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "position_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "length_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "snap_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_out_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_shape": {
                   "type": "integer"
@@ -1095,7 +1206,9 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "group_id": {
                   "type": "integer"
@@ -1169,25 +1282,31 @@
             "take_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "position_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "length_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "snap_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_out_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "fade_in_shape": {
                   "type": "integer"
@@ -1196,7 +1315,9 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "group_id": {
                   "type": "integer"
@@ -1291,7 +1412,12 @@
         "item_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.DeleteTrackMediaItem",
+        "reaper.GetMediaItemTrack",
+        "reaper.ValidatePtr2"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1331,13 +1457,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -1349,7 +1477,11 @@
       "required": [
         "item_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTakes",
+        "reaper.GetTake"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1370,7 +1502,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "active": {
                 "type": "boolean"
@@ -1378,30 +1511,38 @@
               "stretch_marker_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "fx_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "properties": {
                 "type": "object",
                 "properties": {
                   "source_offset_seconds": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "seconds"
                   },
                   "volume": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "linear_gain",
+                    "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                   },
                   "pan": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "bipolar_normalized"
                   },
                   "play_rate": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "ratio"
                   },
                   "pitch_semitones": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "semitones"
                   },
                   "preserve_pitch": {
                     "type": "boolean"
@@ -1439,7 +1580,9 @@
                     "type": "string"
                   },
                   "length": {
-                    "type": "number"
+                    "type": "number",
+                    "x-unit": "dependent",
+                    "description": "Source length uses the adjacent length_unit (seconds or quarter notes)."
                   },
                   "length_unit": {
                     "type": "string",
@@ -1449,10 +1592,12 @@
                     ]
                   },
                   "sample_rate": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "hertz"
                   },
                   "channels": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "channels"
                   },
                   "is_midi": {
                     "type": "boolean"
@@ -1461,10 +1606,12 @@
                     "type": "object",
                     "properties": {
                       "offset_seconds": {
-                        "type": "number"
+                        "type": "number",
+                        "x-unit": "seconds"
                       },
                       "length_seconds": {
-                        "type": "number"
+                        "type": "number",
+                        "x-unit": "seconds"
                       },
                       "reversed": {
                         "type": "boolean"
@@ -1506,22 +1653,26 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "next_offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "revision": {
           "type": "string",
@@ -1563,7 +1714,12 @@
       "required": [
         "take_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaItemTakeInfo_Value",
+        "reaper.GetSetMediaItemTakeInfo_String",
+        "reaper.GetMediaItemTake_Source"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1582,7 +1738,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -1590,30 +1747,38 @@
             "stretch_marker_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "fx_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "source_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "play_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "ratio"
                 },
                 "pitch_semitones": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "semitones"
                 },
                 "preserve_pitch": {
                   "type": "boolean"
@@ -1651,7 +1816,9 @@
                   "type": "string"
                 },
                 "length": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Source length uses the adjacent length_unit (seconds or quarter notes)."
                 },
                 "length_unit": {
                   "type": "string",
@@ -1661,10 +1828,12 @@
                   ]
                 },
                 "sample_rate": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "hertz"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "is_midi": {
                   "type": "boolean"
@@ -1673,10 +1842,12 @@
                   "type": "object",
                   "properties": {
                     "offset_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "length_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "reversed": {
                       "type": "boolean"
@@ -1746,27 +1917,33 @@
             "source_offset_seconds": {
               "type": "number",
               "minimum": -1000000000,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "volume": {
               "type": "number",
               "minimum": 0,
-              "maximum": 16
+              "maximum": 16,
+              "x-unit": "linear_gain",
+              "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
             },
             "pan": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "play_rate": {
               "type": "number",
               "minimum": 0.001,
-              "maximum": 1000
+              "maximum": 1000,
+              "x-unit": "ratio"
             },
             "pitch_semitones": {
               "type": "number",
               "minimum": -120,
-              "maximum": 120
+              "maximum": 120,
+              "x-unit": "semitones"
             },
             "preserve_pitch": {
               "type": "boolean"
@@ -1804,7 +1981,14 @@
         "take_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetActiveTake",
+        "reaper.GetMediaItemTakeInfo_Value",
+        "reaper.GetSetMediaItemTakeInfo_String",
+        "reaper.SetActiveTake",
+        "reaper.SetMediaItemTakeInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1823,7 +2007,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -1831,30 +2016,38 @@
             "stretch_marker_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "fx_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "source_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "play_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "ratio"
                 },
                 "pitch_semitones": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "semitones"
                 },
                 "preserve_pitch": {
                   "type": "boolean"
@@ -1892,7 +2085,9 @@
                   "type": "string"
                 },
                 "length": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Source length uses the adjacent length_unit (seconds or quarter notes)."
                 },
                 "length_unit": {
                   "type": "string",
@@ -1902,10 +2097,12 @@
                   ]
                 },
                 "sample_rate": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "hertz"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "is_midi": {
                   "type": "boolean"
@@ -1914,10 +2111,12 @@
                   "type": "object",
                   "properties": {
                     "offset_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "length_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "reversed": {
                       "type": "boolean"
@@ -2006,7 +2205,12 @@
         "path",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.AddTakeToMediaItem",
+        "reaper.PCM_Source_CreateFromFileEx",
+        "reaper.SetMediaItemTake_Source"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2025,7 +2229,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -2033,30 +2238,38 @@
             "stretch_marker_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "fx_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "source_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "play_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "ratio"
                 },
                 "pitch_semitones": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "semitones"
                 },
                 "preserve_pitch": {
                   "type": "boolean"
@@ -2094,7 +2307,9 @@
                   "type": "string"
                 },
                 "length": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Source length uses the adjacent length_unit (seconds or quarter notes)."
                 },
                 "length_unit": {
                   "type": "string",
@@ -2104,10 +2319,12 @@
                   ]
                 },
                 "sample_rate": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "hertz"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "is_midi": {
                   "type": "boolean"
@@ -2116,10 +2333,12 @@
                   "type": "object",
                   "properties": {
                     "offset_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "length_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "reversed": {
                       "type": "boolean"
@@ -2201,7 +2420,11 @@
         "path",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.PCM_Source_CreateFromFileEx",
+        "reaper.SetMediaItemTake_Source"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2220,7 +2443,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -2228,30 +2452,38 @@
             "stretch_marker_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "fx_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "properties": {
               "type": "object",
               "properties": {
                 "source_offset_seconds": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "seconds"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "play_rate": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "ratio"
                 },
                 "pitch_semitones": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "semitones"
                 },
                 "preserve_pitch": {
                   "type": "boolean"
@@ -2289,7 +2521,9 @@
                   "type": "string"
                 },
                 "length": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Source length uses the adjacent length_unit (seconds or quarter notes)."
                 },
                 "length_unit": {
                   "type": "string",
@@ -2299,10 +2533,12 @@
                   ]
                 },
                 "sample_rate": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "hertz"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "is_midi": {
                   "type": "boolean"
@@ -2311,10 +2547,12 @@
                   "type": "object",
                   "properties": {
                     "offset_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "length_seconds": {
-                      "type": "number"
+                      "type": "number",
+                      "x-unit": "seconds"
                     },
                     "reversed": {
                       "type": "boolean"
@@ -2382,13 +2620,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -2400,7 +2640,12 @@
       "required": [
         "take_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetTakeNumStretchMarkers",
+        "reaper.GetTakeStretchMarker",
+        "reaper.GetTakeStretchMarkerSlope"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2413,16 +2658,20 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "take_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "source_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "slope": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "ratio"
               }
             },
             "required": [
@@ -2438,22 +2687,26 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "next_offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "revision": {
           "type": "string",
@@ -2488,22 +2741,26 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "take_seconds": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "source_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "slope": {
           "type": "number",
           "minimum": -1,
-          "maximum": 1
+          "maximum": 1,
+          "x-unit": "ratio"
         },
         "expected_revision": {
           "type": "string",
@@ -2517,7 +2774,16 @@
         "take_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaItemInfo_Value",
+        "reaper.GetMediaItemTakeInfo_Value",
+        "reaper.GetMediaItemTake_Source",
+        "reaper.GetTakeNumStretchMarkers",
+        "reaper.SetTakeStretchMarker",
+        "reaper.SetTakeStretchMarkerSlope",
+        "reaper.TakeIsMIDI"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2528,16 +2794,20 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "take_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "source_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "slope": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "ratio"
             }
           },
           "required": [
@@ -2578,13 +2848,15 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "count": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 1
+          "default": 1,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -2598,7 +2870,11 @@
         "index",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.DeleteTakeStretchMarkers",
+        "reaper.GetTakeNumStretchMarkers"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2606,7 +2882,8 @@
         "deleted": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -2643,13 +2920,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -2661,7 +2940,12 @@
       "required": [
         "take_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_GetCount",
+        "reaper.TakeFX_GetFXGUID",
+        "reaper.TakeFX_GetNamedConfigParm"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2678,7 +2962,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "parent_fx_guid": {
                 "type": "string",
@@ -2699,12 +2984,14 @@
               "parameter_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "child_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "is_container": {
                 "type": "boolean"
@@ -2713,22 +3000,26 @@
                 "type": "string"
               },
               "preset_index": {
-                "type": "integer"
+                "type": "integer",
+                "x-unit": "index"
               },
               "preset_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "input_pins": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "pins"
               },
               "output_pins": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "pins"
               }
             },
             "required": [
@@ -2752,22 +3043,26 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "next_offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "revision": {
           "type": "string",
@@ -2811,7 +3106,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -2825,7 +3121,10 @@
         "ident",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_AddByName"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2840,7 +3139,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "parent_fx_guid": {
               "type": "string",
@@ -2861,12 +3161,14 @@
             "parameter_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "child_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "is_container": {
               "type": "boolean"
@@ -2875,22 +3177,26 @@
               "type": "string"
             },
             "preset_index": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "index"
             },
             "preset_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "input_pins": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "pins"
             },
             "output_pins": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "pins"
             }
           },
           "required": [
@@ -2952,7 +3258,10 @@
         "fx_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_Delete"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3003,7 +3312,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "move": {
           "type": "boolean"
@@ -3021,7 +3331,10 @@
         "destination_take_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_CopyToTake"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3036,7 +3349,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "parent_fx_guid": {
               "type": "string",
@@ -3057,12 +3371,14 @@
             "parameter_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "child_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "is_container": {
               "type": "boolean"
@@ -3071,22 +3387,26 @@
               "type": "string"
             },
             "preset_index": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "index"
             },
             "preset_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "input_pins": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "pins"
             },
             "output_pins": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "pins"
             }
           },
           "required": [
@@ -3145,7 +3465,8 @@
         "preset_index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -3159,7 +3480,14 @@
         "fx_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_GetOffline",
+        "reaper.TakeFX_GetPresetIndex",
+        "reaper.TakeFX_SetEnabled",
+        "reaper.TakeFX_SetOffline",
+        "reaper.TakeFX_SetPresetByIndex"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3174,7 +3502,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "parent_fx_guid": {
               "type": "string",
@@ -3195,12 +3524,14 @@
             "parameter_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "child_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "is_container": {
               "type": "boolean"
@@ -3209,22 +3540,26 @@
               "type": "string"
             },
             "preset_index": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "index"
             },
             "preset_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "input_pins": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "pins"
             },
             "output_pins": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "pins"
             }
           },
           "required": [
@@ -3278,13 +3613,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -3297,7 +3634,12 @@
         "take_guid",
         "fx_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_GetNumParams",
+        "reaper.TakeFX_GetParamNormalized",
+        "reaper.TakeFX_GetParamIdent"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3310,7 +3652,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "ident": {
                 "type": "string"
@@ -3322,16 +3665,20 @@
                 "type": "string"
               },
               "value": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "plugin_native"
               },
               "minimum": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "plugin_native"
               },
               "maximum": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "plugin_native"
               },
               "normalized": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "normalized"
               }
             },
             "required": [
@@ -3350,22 +3697,26 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "next_offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "revision": {
           "type": "string",
@@ -3404,7 +3755,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "ident": {
           "type": "string",
@@ -3414,7 +3766,8 @@
         "normalized": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1
+          "maximum": 1,
+          "x-unit": "normalized"
         },
         "expected_revision": {
           "type": "string",
@@ -3441,6 +3794,9 @@
             "ident"
           ]
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.TakeFX_SetParamNormalized"
       ]
     },
     "outputSchema": {
@@ -3452,7 +3808,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "ident": {
               "type": "string"
@@ -3464,16 +3821,20 @@
               "type": "string"
             },
             "value": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "plugin_native"
             },
             "minimum": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "plugin_native"
             },
             "maximum": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "plugin_native"
             },
             "normalized": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "normalized"
             }
           },
           "required": [
@@ -3535,7 +3896,10 @@
         "fx_guid",
         "key"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_GetNamedConfigParm"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3604,7 +3968,10 @@
         "value",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_SetNamedConfigParm"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3654,7 +4021,8 @@
         "pin": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "bank": {
           "type": "integer",
@@ -3675,7 +4043,10 @@
         "direction",
         "pin"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_GetPinMappings"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3683,12 +4054,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "revision": {
           "type": "string",
@@ -3732,7 +4105,8 @@
         "pin": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "bank": {
           "type": "integer",
@@ -3743,12 +4117,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "expected_revision": {
           "type": "string",
@@ -3766,7 +4142,10 @@
         "high",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_SetPinMappings"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3774,12 +4153,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "revision": {
           "type": "string",
@@ -3819,7 +4200,10 @@
       "required": [
         "take_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetItemStateChunk"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3836,7 +4220,8 @@
         "bytes": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 262144
+          "maximum": 262144,
+          "x-unit": "bytes"
         },
         "revision": {
           "type": "string",
@@ -3884,7 +4269,10 @@
         "data_hex",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetItemStateChunk"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3901,7 +4289,8 @@
         "bytes": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 262144
+          "maximum": 262144,
+          "x-unit": "bytes"
         },
         "revision": {
           "type": "string",
@@ -3936,7 +4325,13 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetPlayStateEx",
+        "reaper.GetCursorPositionEx",
+        "reaper.GetPlayPositionEx",
+        "reaper.GetSetRepeatEx"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3957,10 +4352,12 @@
               "type": "boolean"
             },
             "edit_cursor_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "play_position_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "repeat_enabled": {
               "type": "boolean"
@@ -4012,7 +4409,8 @@
         "position_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "repeat_enabled": {
           "type": "boolean"
@@ -4033,7 +4431,19 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTracks",
+        "reaper.GetMediaTrackInfo_Value",
+        "reaper.GetPlayStateEx",
+        "reaper.GetSetRepeatEx",
+        "reaper.GetTrack",
+        "reaper.Main_OnCommandEx",
+        "reaper.OnPauseButtonEx",
+        "reaper.OnPlayButtonEx",
+        "reaper.OnStopButtonEx",
+        "reaper.SetEditCurPos2"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4054,10 +4464,12 @@
               "type": "boolean"
             },
             "edit_cursor_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "play_position_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "repeat_enabled": {
               "type": "boolean"
@@ -4105,7 +4517,11 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSetProjectInfo",
+        "reaper.GetSetProjectInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4114,40 +4530,53 @@
           "type": "object",
           "properties": {
             "settings_mask": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "bounds_flag": {
               "type": "integer"
             },
             "channels": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "channels"
             },
             "sample_rate": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "hertz"
             },
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "tail_flags": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "tail_ms": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "milliseconds"
             },
             "dither_flags": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "normalize_flags": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "normalize_target": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "linear_gain",
+              "description": "Amplitude ratio. A value of 1 corresponds to 0 dB, and 0.5 to about −6.02 dB."
             },
             "brickwall_limit": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "linear_gain",
+              "description": "Amplitude ratio. A value of 1 corresponds to 0 dB, and 0.5 to about −6.02 dB."
             },
             "directory": {
               "type": "string"
@@ -4219,7 +4648,8 @@
             "settings_mask": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "bitmask"
             },
             "bounds_flag": {
               "type": "integer",
@@ -4229,52 +4659,64 @@
             "channels": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 128
+              "maximum": 128,
+              "x-unit": "channels"
             },
             "sample_rate": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 768000
+              "maximum": 768000,
+              "x-unit": "hertz"
             },
             "start_seconds": {
               "type": "number",
               "minimum": -1000000000,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "end_seconds": {
               "type": "number",
               "minimum": -1000000000,
-              "maximum": 1000000000
+              "maximum": 1000000000,
+              "x-unit": "seconds"
             },
             "tail_flags": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 63
+              "maximum": 63,
+              "x-unit": "bitmask"
             },
             "tail_ms": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 86400000
+              "maximum": 86400000,
+              "x-unit": "milliseconds"
             },
             "dither_flags": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 31
+              "maximum": 31,
+              "x-unit": "bitmask"
             },
             "normalize_flags": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "bitmask"
             },
             "normalize_target": {
               "type": "number",
               "minimum": 0,
-              "maximum": 64
+              "maximum": 64,
+              "x-unit": "linear_gain",
+              "description": "Amplitude ratio. A value of 1 corresponds to 0 dB, and 0.5 to about −6.02 dB."
             },
             "brickwall_limit": {
               "type": "number",
               "minimum": 0,
-              "maximum": 64
+              "maximum": 64,
+              "x-unit": "linear_gain",
+              "description": "Amplitude ratio. A value of 1 corresponds to 0 dB, and 0.5 to about −6.02 dB."
             },
             "directory": {
               "type": "string",
@@ -4312,7 +4754,11 @@
         "settings",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSetProjectInfo",
+        "reaper.GetSetProjectInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4321,40 +4767,53 @@
           "type": "object",
           "properties": {
             "settings_mask": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "bounds_flag": {
               "type": "integer"
             },
             "channels": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "channels"
             },
             "sample_rate": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "hertz"
             },
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "tail_flags": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "tail_ms": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "milliseconds"
             },
             "dither_flags": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "normalize_flags": {
-              "type": "integer"
+              "type": "integer",
+              "x-unit": "bitmask"
             },
             "normalize_target": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "linear_gain",
+              "description": "Amplitude ratio. A value of 1 corresponds to 0 dB, and 0.5 to about −6.02 dB."
             },
             "brickwall_limit": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "linear_gain",
+              "description": "Amplitude ratio. A value of 1 corresponds to 0 dB, and 0.5 to about −6.02 dB."
             },
             "directory": {
               "type": "string"
@@ -4424,7 +4883,8 @@
           "type": "number",
           "minimum": 0.01,
           "maximum": 3600,
-          "description": "Optional job deadline in seconds."
+          "description": "Optional job deadline in seconds.",
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -4436,7 +4896,12 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.Main_SaveProjectEx",
+        "reaper.ExecProcess",
+        "reaper.PCM_Source_CreateFromFileEx"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4481,7 +4946,8 @@
             "progress": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "message": {
               "type": "string",
@@ -4759,13 +5225,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "default": 0
+          "default": 0,
+          "x-unit": "bytes"
         },
         "limit_bytes": {
           "type": "integer",
           "minimum": 1,
           "maximum": 65536,
-          "default": 65536
+          "default": 65536,
+          "x-unit": "bytes"
         },
         "expected_revision": {
           "type": "string",
@@ -4777,7 +5245,10 @@
       "required": [
         "artifact_id"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "io.open"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4788,11 +5259,13 @@
         },
         "offset_bytes": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "bytes"
         },
         "total_bytes": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "bytes"
         },
         "data_hex": {
           "type": "string",
@@ -4850,6 +5323,13 @@
             "track_guid"
           ]
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.CreateTakeAudioAccessor",
+        "reaper.CreateTrackAudioAccessor",
+        "reaper.GetAudioAccessorStartTime",
+        "reaper.GetAudioAccessorEndTime",
+        "reaper.DestroyAudioAccessor"
       ]
     },
     "outputSchema": {
@@ -4863,10 +5343,12 @@
           ]
         },
         "start_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "end_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "revision": {
           "type": "string",
@@ -4905,23 +5387,27 @@
           "type": "integer",
           "minimum": 8000,
           "maximum": 192000,
-          "description": "Samples per second."
+          "description": "Samples per second.",
+          "x-unit": "hertz"
         },
         "channels": {
           "type": "integer",
           "minimum": 1,
           "maximum": 8,
-          "description": "Count of interleaved channels."
+          "description": "Count of interleaved channels.",
+          "x-unit": "channels"
         },
         "start_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "frames": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 512
+          "maximum": 512,
+          "x-unit": "sample_frames"
         },
         "expected_revision": {
           "type": "string",
@@ -4948,6 +5434,12 @@
             "track_guid"
           ]
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.CreateTakeAudioAccessor",
+        "reaper.CreateTrackAudioAccessor",
+        "reaper.GetAudioAccessorSamples",
+        "reaper.DestroyAudioAccessor"
       ]
     },
     "outputSchema": {
@@ -4961,22 +5453,26 @@
           ]
         },
         "start_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "frames": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "sample_frames"
         },
         "sample_rate": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "hertz"
         },
         "channels": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "channels"
         },
         "has_audio": {
           "type": "boolean"
@@ -4984,7 +5480,8 @@
         "samples": {
           "type": "array",
           "items": {
-            "type": "number"
+            "type": "number",
+            "x-unit": "linear_sample_amplitude"
           },
           "maxItems": 4096
         },
@@ -5029,35 +5526,41 @@
           "type": "integer",
           "minimum": 8000,
           "maximum": 192000,
-          "description": "Samples per second."
+          "description": "Samples per second.",
+          "x-unit": "hertz"
         },
         "channels": {
           "type": "integer",
           "minimum": 1,
           "maximum": 8,
-          "description": "Count of interleaved channels."
+          "description": "Count of interleaved channels.",
+          "x-unit": "channels"
         },
         "start_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "end_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "bins": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "bins"
         },
         "deadline_seconds": {
           "type": "number",
           "minimum": 0.01,
           "maximum": 3600,
-          "description": "Optional job deadline in seconds."
+          "description": "Optional job deadline in seconds.",
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -5082,6 +5585,12 @@
             "track_guid"
           ]
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.CreateTakeAudioAccessor",
+        "reaper.CreateTrackAudioAccessor",
+        "reaper.GetAudioAccessorSamples",
+        "reaper.DestroyAudioAccessor"
       ]
     },
     "outputSchema": {
@@ -5127,7 +5636,8 @@
             "progress": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "message": {
               "type": "string",
@@ -5405,7 +5915,16 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountSelectedMediaItems",
+        "reaper.CountSelectedTracks2",
+        "reaper.GetCursorContext2",
+        "reaper.GetMainHwnd",
+        "reaper.GetMousePosition",
+        "reaper.GetToggleCommandStateEx",
+        "reaper.MIDIEditor_GetMode"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -5414,10 +5933,12 @@
           "type": "object",
           "properties": {
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             }
           },
           "required": [
@@ -5430,20 +5951,24 @@
           "type": "integer"
         },
         "mouse_x": {
-          "type": "integer"
+          "type": "integer",
+          "x-unit": "pixels"
         },
         "mouse_y": {
-          "type": "integer"
+          "type": "integer",
+          "x-unit": "pixels"
         },
         "selected_track_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "selected_item_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "mixer_visible": {
           "type": "boolean"
@@ -5501,12 +6026,14 @@
         "start_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "end_seconds": {
           "type": "number",
           "minimum": -1000000000,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -5520,7 +6047,10 @@
         "end_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSet_ArrangeView2"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -5529,10 +6059,12 @@
           "type": "object",
           "properties": {
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             }
           },
           "required": [
@@ -5565,11 +6097,21 @@
       "type": "object",
       "properties": {
         "section": {
-          "type": "string",
-          "enum": [
-            "main",
-            "midi_editor",
-            "midi_event_list"
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "midi_event_list",
+                "media_explorer"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
           ]
         },
         "command": {
@@ -5592,13 +6134,23 @@
           "maxLength": 512,
           "minLength": 1,
           "description": "Opaque revision from a tool read of the target project."
+        },
+        "expected_take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "description": "Require the open MIDI editor to target this take."
         }
       },
       "required": [
         "section",
         "command"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SectionFromUniqueID",
+        "reaper.kbd_getTextFromCmd",
+        "reaper.GetToggleCommandStateEx"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -5607,11 +6159,21 @@
           "type": "object",
           "properties": {
             "section": {
-              "type": "string",
-              "enum": [
-                "main",
-                "midi_editor",
-                "midi_event_list"
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "midi_editor",
+                    "midi_event_list",
+                    "media_explorer"
+                  ]
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
               ]
             },
             "command": {
@@ -5623,10 +6185,34 @@
               "type": "string"
             },
             "toggle_state": {
-              "type": "integer"
+              "type": "integer",
+              "description": "REAPER section-local toggle state. A value of 1 means on, 0 means off, and −1 indicates that toggle feedback is unavailable."
             },
             "available_context": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the bridge found the required dispatch context. Media Explorer must be visible and docked in the target instance."
+            },
+            "section_id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispatch_route": {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "media_explorer",
+                "unsupported"
+              ]
+            },
+            "interaction": {
+              "type": "string",
+              "description": "Expected interaction for known built-in commands. Other actions have unknown interaction requirements.",
+              "enum": [
+                "opens_dialog",
+                "prompts_for_input",
+                "unknown"
+              ]
             }
           },
           "required": [
@@ -5634,7 +6220,10 @@
             "command",
             "name",
             "toggle_state",
-            "available_context"
+            "available_context",
+            "section_id",
+            "dispatch_route",
+            "interaction"
           ],
           "additionalProperties": false
         },
@@ -5662,11 +6251,21 @@
       "type": "object",
       "properties": {
         "section": {
-          "type": "string",
-          "enum": [
-            "main",
-            "midi_editor",
-            "midi_event_list"
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "midi_event_list",
+                "media_explorer"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
           ]
         },
         "command": {
@@ -5689,6 +6288,11 @@
           "maxLength": 512,
           "minLength": 1,
           "description": "Opaque revision from a tool read of the target project."
+        },
+        "expected_take_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "description": "Require the open MIDI editor to target this take."
         }
       },
       "required": [
@@ -5696,7 +6300,12 @@
         "command",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.MIDIEditor_OnCommand",
+        "reaper.Main_OnCommandEx",
+        "reaper.JS_Window_OnCommand"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -5705,11 +6314,21 @@
           "type": "object",
           "properties": {
             "section": {
-              "type": "string",
-              "enum": [
-                "main",
-                "midi_editor",
-                "midi_event_list"
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "midi_editor",
+                    "midi_event_list",
+                    "media_explorer"
+                  ]
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
               ]
             },
             "command": {
@@ -5721,10 +6340,34 @@
               "type": "string"
             },
             "toggle_state": {
-              "type": "integer"
+              "type": "integer",
+              "description": "REAPER section-local toggle state. A value of 1 means on, 0 means off, and −1 indicates that toggle feedback is unavailable."
             },
             "available_context": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the bridge found the required dispatch context. Media Explorer must be visible and docked in the target instance."
+            },
+            "section_id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dispatch_route": {
+              "type": "string",
+              "enum": [
+                "main",
+                "midi_editor",
+                "media_explorer",
+                "unsupported"
+              ]
+            },
+            "interaction": {
+              "type": "string",
+              "description": "Expected interaction for known built-in commands. Other actions have unknown interaction requirements.",
+              "enum": [
+                "opens_dialog",
+                "prompts_for_input",
+                "unknown"
+              ]
             }
           },
           "required": [
@@ -5732,7 +6375,10 @@
             "command",
             "name",
             "toggle_state",
-            "available_context"
+            "available_context",
+            "section_id",
+            "dispatch_route",
+            "interaction"
           ],
           "additionalProperties": false
         },
@@ -5781,7 +6427,18 @@
         "take_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountSelectedMediaItems",
+        "reaper.GetActiveTake",
+        "reaper.GetSelectedMediaItem",
+        "reaper.MIDIEditor_GetMode",
+        "reaper.Main_OnCommandEx",
+        "reaper.SelectAllMediaItems",
+        "reaper.SetMediaItemSelected",
+        "reaper.TakeIsMIDI",
+        "reaper.UpdateArrange"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -5856,13 +6513,20 @@
         "mode",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TakeFX_GetChainVisible",
+        "reaper.TakeFX_GetFloatingWindow",
+        "reaper.TakeFX_GetOpen",
+        "reaper.TakeFX_Show"
+      ]
     },
     "outputSchema": {
       "type": "object",
       "properties": {
         "chain_index": {
-          "type": "integer"
+          "type": "integer",
+          "x-unit": "index"
         },
         "floating": {
           "type": "boolean"

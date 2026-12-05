@@ -249,15 +249,18 @@
             },
             "created_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "started_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "finished_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "error": {
               "type": "string"
@@ -362,15 +365,18 @@
             },
             "created_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "started_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "finished_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "error": {
               "type": "string"
@@ -469,15 +475,18 @@
               },
               "created_unix_ms": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "milliseconds_since_unix_epoch"
               },
               "started_unix_ms": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "milliseconds_since_unix_epoch"
               },
               "finished_unix_ms": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "milliseconds_since_unix_epoch"
               },
               "error": {
                 "type": "string"
@@ -583,15 +592,18 @@
             },
             "created_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "started_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "finished_unix_ms": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "milliseconds_since_unix_epoch"
             },
             "error": {
               "type": "string"

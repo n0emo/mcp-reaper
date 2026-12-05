@@ -47,6 +47,7 @@ end
 store.directory = directory
 store.root = root
 store.instances_directory = instances
+store.bridge_version = "0.1.5"
 
 local function is_id(value)
     return type(value) == "string" and #value == 32 and not value:find("[^0-9a-f]")
@@ -66,20 +67,27 @@ local function job_path(owner, id)
     return path_join(path_join(path_join(instances, owner), "jobs"), id .. ".json")
 end
 
-local function read(path)
+local function read(path, limit)
+    limit = limit or max_record_bytes
     local file = io.open(path, "rb")
     if not file then return end
-    local source = file:read(max_record_bytes + 1)
+    local bytes = limit + 1
+    if limit > max_record_bytes then
+        local size = file:seek("end")
+        if not size or size > limit or not file:seek("set") then file:close(); return end
+        bytes = size + 1
+    end
+    local source = file:read(bytes)
     file:close()
-    if source and #source <= max_record_bytes then
+    if source and #source <= limit then
         local ok, value = pcall(json.decode, source)
         if ok and json.is_object(value) then return value end
     end
 end
 
-local function publish(path, value)
+local function publish(path, value, limit)
     local source = json.encode(value)
-    if #source > max_record_bytes then return false end
+    if #source > (limit or max_record_bytes) then return false end
     local temporary = path .. "." .. session_id .. ".tmp"
     local file = io.open(temporary, "wb")
     if not file then return false end
@@ -104,8 +112,8 @@ local function publish(path, value)
     return false
 end
 
-local function read_current(path)
-    return read(path) or (windows and read(path .. ".previous") or nil)
+local function read_current(path, limit)
+    return read(path, limit) or (windows and read(path .. ".previous", limit) or nil)
 end
 
 local function linux_process(path)
@@ -144,7 +152,7 @@ function store.heartbeat(stopping)
     return publish(manifest_path(instance_id), {
         instance_id = instance_id, session_id = session_id, spool_directory = directory,
         heartbeat_unix_ms = stopping and 0 or os.time() * 1000, reaper_version = reaper.GetAppVersion(),
-        bridge_version = "0.1.4", process_id = pid, process_start = process_start,
+        bridge_version = store.bridge_version, process_id = pid, process_start = process_start,
     })
 end
 

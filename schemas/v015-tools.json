@@ -1,0 +1,439 @@
+[
+  {
+    "name": "apply_edit_request",
+    "description": "Run edits in order and journal their outcome under a caller-chosen request ID. Reuse the same ID and payload after a timeout. A grouped edit accepts supported project edits on one target.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "undo_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001F\\u007F]+$"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "arguments": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "tool",
+              "arguments"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 32,
+          "description": "Each arguments object follows the selected tool schema. The request supplies the target and can supply a project revision. MIDI content edits still require their take revision."
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "instance_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "instance_id"
+          ],
+          "additionalProperties": false,
+          "description": "Pin the original instance when retrying. A new REAPER process has a different instance ID."
+        }
+      },
+      "required": [
+        "request_id",
+        "steps",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "partial",
+            "unknown",
+            "running",
+            "missing"
+          ],
+          "description": "unknown preserves an unconfirmed result after dispatch. Repeating the ID never re-executes it."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "unknown",
+                  "rolled_back"
+                ]
+              },
+              "result": {
+                "type": "object"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tool",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "external_effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Categories of externally observable effects that the dispatched operation may have produced."
+        },
+        "undo_label": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "rollback": {
+          "type": "string",
+          "enum": [
+            "not_needed",
+            "restored",
+            "failed",
+            "unavailable"
+          ]
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "project_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "request_id",
+        "state",
+        "steps",
+        "external_effects"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_edit_request",
+    "description": "Read a journaled edit outcome by request ID on the target instance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "origin_instance_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Read the retained request journal of this original instance through the current live bridge after a host restart. Omit for the current instance."
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "partial",
+            "unknown",
+            "running",
+            "missing"
+          ],
+          "description": "unknown preserves an unconfirmed result after dispatch. Repeating the ID never re-executes it."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "unknown",
+                  "rolled_back"
+                ]
+              },
+              "result": {
+                "type": "object"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tool",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "external_effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Categories of externally observable effects that the dispatched operation may have produced."
+        },
+        "undo_label": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "rollback": {
+          "type": "string",
+          "enum": [
+            "not_needed",
+            "restored",
+            "failed",
+            "unavailable"
+          ]
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "project_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "request_id",
+        "state",
+        "steps",
+        "external_effects"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "start_reaimgui_size_callback",
+    "description": "Launch a managed native ReaScript that exercises a one-shot ReaImGui EEL window-size callback. Read its outcome with get_native_script.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.AddRemoveReaScript",
+        "reaper.ImGui_CreateFunctionFromEEL",
+        "reaper.ImGui_Attach",
+        "reaper.ImGui_SetNextWindowSizeConstraints",
+        "reaper.ImGui_Function_GetValue",
+        "reaper.ImGui_Detach"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "script": {
+              "type": "object",
+              "properties": {
+                "script_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "instance_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "session_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "project_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "starting",
+                    "running",
+                    "stopping",
+                    "completed",
+                    "stopped",
+                    "failed",
+                    "lost",
+                    "unreachable"
+                  ]
+                },
+                "source_name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "section_id": {
+                  "type": "integer",
+                  "const": 0
+                },
+                "command_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "named_command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "created_unix_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "x-unit": "milliseconds_since_unix_epoch"
+                },
+                "started_unix_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "x-unit": "milliseconds_since_unix_epoch"
+                },
+                "finished_unix_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "x-unit": "milliseconds_since_unix_epoch"
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "script_id",
+                "instance_id",
+                "session_id",
+                "project_id",
+                "state",
+                "created_unix_ms"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "script"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "available",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

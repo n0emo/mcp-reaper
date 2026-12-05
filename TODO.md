@@ -22,6 +22,9 @@ states and registered action identities, with deferred callbacks, exit handlers,
 Application preference support is proposed in the [instance-scoped preference plan](docs/preferences-plan.md).
 See [discovery and native script contracts](docs/v014-tools.md). These are general execution routes; each API and
 extension still needs its own qualification evidence.
+Version 0.1.5 adds persistent installation inventories, declarative module manifests, schema units, provider adapters,
+section-aware action dispatch and recoverable edit requests. The release workflow collects inventories and native test
+logs from its Linux jobs. See the [0.1.5 tool contracts](docs/v015-tools.md).
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
 execution context. The milestones below track implemented foundations and remaining work.
 
@@ -56,12 +59,23 @@ programs, so composition uses representative scenarios and states which ones ran
 - [x] Enumerate actions by installed section, including custom actions and registered scripts, with numeric and named
   command identities, displayed names and section context.
 - [x] Search and paginate API, action and extension catalogs, guarding subsequent pages with an opaque catalog revision.
-- [ ] Persist cross-build inventory history, deprecation details and signature discrepancy reports as release artifacts.
-  Add caller-supplied module manifests and examples, richer object/operation/context filters, and qualification profiles
-  for additional extensions and platforms. Installed-file evidence alone does not establish a callable provider.
+- [x] Persist immutable catalog snapshots with build, platform, architecture, Lua and bridge versions. Compare retained
+  revisions by identity and inspect both declarations when signatures or deprecation details change. Package generated
+  inventory artifacts and native test logs through release CI. [Inventory artifact schema](schemas/api-inventory-artifact.json)
+- [x] Import caller-supplied module declarations, examples and deprecation notes. Search by object, operation, context and
+  availability. Profiles distinguish runtime probes, installed files and manifest declarations. [Module manifest schema](schemas/module-manifest.json)
+- [ ] Collect named native qualification profiles for additional extension versions, REAPER builds and operating systems.
+  Record independent readback for each provider workflow that the profile claims to verify.
 
 **Exit test.** Compare an installation with stock REAPER to one with extensions and custom actions. Installing or removing a
 provider produces a catalog diff and changes the reported availability.
+
+On 2026-12-05, the stock macOS ARM64 REAPER 7.86 profile exposed 795 Lua API entries and 81,019 action records across
+its sections. A profile with SWS 2.14.0.7, ReaImGui 0.10.0.5 and js_ReaScriptAPI 1.310 exposed 2,228 API entries
+and 125,432 action records. The suite passed the stock/extension comparison, custom action discovery, manifest and
+signature comparisons, MCP reconnect and bridge-session reload. The original macOS profile stalled before launching
+scripts on a full REAPER restart. A cross-build result requires running the comparison against a second REAPER build.
+The [discovery suite](scripts/test-discovery.py) records baseline revision IDs alongside its fixture runs.
 
 [SWS](https://www.sws-extension.org/) · [js_ReaScriptAPI](https://github.com/juliansader/ReaExtensions) · [ReaImGui package and documentation](https://github.com/ReaTeam/Extensions/blob/master/API/reaper_imgui.ext)
 
@@ -79,8 +93,10 @@ provider produces a catalog diff and changes the reported availability.
 - [x] Define a versioned wire format for nil slots in ordered return values, binary strings, 64-bit integers, arrays, maps
   and non-finite numbers. Use explicit tags or handles wherever plain JSON loses information. Cover cyclic structures and
   functions through references.
-- [ ] Make units part of each schema: seconds, quarter notes, MIDI ticks, samples, channels, normalized parameters, dB and
-  linear gain. Use the actual project tempo map, take offset/playrate and sample rate for conversions.
+- [x] Publish `x-unit` on domain quantities, including project seconds, quarter notes, take PPQ ticks, sample frames,
+  channel counts, one-based MIDI channels, normalized parameters and linear gain. Gain descriptions give the dB
+  equivalent. Dynamic fields identify the controlling native property, unit selector or plug-in. Project time conversion
+  uses the target tempo map and effective sample rate. Take PPQ conversion uses REAPER's take-aware functions.
 
 **Exit test.** Retain a handle across a reorder, then delete its object or restart REAPER. Confirm the old handle fails
 without ever addressing the replacement object. Round-trip a binary string with NULs and a return tuple containing a middle
@@ -97,19 +113,36 @@ cannot be distinguished. Opaque extension resources require an appropriate calle
 - [x] Generate argument and result descriptors from installed help. `describe_api` and `call_api` cover ordinary calls,
   ordered returns and session handles; REAPER arrays have a receiver adapter. Reject bridge lifecycle callbacks through
   this route and use native scripts for a separate action context.
-- [ ] Add and qualify provider-specific ownership, buffer and callback adapters. Native type declarations alone cannot
-  establish lifetime, project ownership, units or safe destruction semantics for every extension object.
-- [ ] Keep task-oriented tools for musical workflows. Each should name its underlying APIs, stable identifiers, quantity
-  units and observable effect. Document examples of composing the same operation through the lower-level interface.
-- [ ] Support main-window, MIDI editor and other section-specific actions with their required focus or editor handles.
-  Distinguish toggle state, modal dialogs, section-local command numbers and actions waiting for user input.
-- [ ] Record request IDs and outcomes for edits. Reject stale target revisions when requested, serialize conflicting edits,
-  and preserve the original outcome on retries. A timeout after dispatch can leave the outcome unknown.
-- [ ] Group related edits into an undo entry where supported. Snapshot data or stage changes when rollback is feasible.
-  Report partial changes and external effects such as file writes or transport control separately.
+- [x] Manage stock audio accessors and SWS fast strings through owned handles. Validate sample array capacity and bound
+  fast-string reads and writes. Provide a managed native ReaImGui size-constraint callback with an invocation check
+  and detach on cleanup. The native suite reports which installed providers exercised these paths.
+- [x] Publish representative underlying APIs in each musical task's `x-reaper-apis`. The domain schemas identify
+  target objects, expected revisions, quantities and results. The [composition example](docs/v015-tools.md#compose-a-domain-edit-through-lua)
+  sets the same track gain through a domain edit, trusted Lua and a generated invocation.
+- [x] Query installed action sections by section-local or named command. Dispatch Main actions, MIDI editor and event-list
+  actions in the matching editor, and docked Media Explorer actions through js_ReaScriptAPI. State reports toggle feedback,
+  dispatch route and context availability. Known file dialogs and the custom-action continuation prompt carry explicit
+  interaction classifications. Other actions report unknown interaction requirements.
+- [x] Journal caller-supplied edit request IDs on a specified instance. The bridge executes supported edits on REAPER's
+  main thread, checks optional revisions and returns the recorded outcome for a matching retry. A replacement host can
+  read the original instance's journal. A dispatch with an unconfirmed outcome remains unknown.
+- [x] Group supported same-project edits under one undo label. A failed group checks the identity of its undo entry
+  before rolling it back. Results expose per-step outcomes, rollback status and possible external effects, including file
+  writes, transport or background work. [Edit request schemas](schemas/v015-tools.json)
+- [ ] Extend provider adapters and retain native ownership, buffer and callback evidence for additional provider
+  versions and platforms. Section-specific dispatch still requires a verified native route for inline MIDI, Crossfade,
+  alternate Main sections and other installed sections. Floating Media Explorer windows require a reliable owner check.
 
 **Exit test.** A client discovers a previously unwrapped function from local help, resolves the required object, calls it,
 and independently verifies its result. Repeat for an installed extension and a non-main action section.
+
+On 2026-12-05, the 0.1.5 native suite passed on stock REAPER 7.86 for macOS ARM64. It read back samples through owned
+audio accessors, checked handle expiry after deletion, dispatched a MIDI editor action against the expected take and
+rejected a different take. A grouped track and MIDI-item edit produced one undo entry. The suite also exercised failed
+group rollback, an MCP timeout with a matching retry and edit-journal recovery after bridge reload.
+On the same host, a separate profile passed the SWS 2.14.0.7 fast-string allocation, mutation, readback, destruction and
+expired-handle checks. ReaImGui 0.10.0.5 invoked the EEL size callback and detached it. With js_ReaScriptAPI 1.310,
+the suite dispatched command 42026 in docked Media Explorer section 32063 and observed its toggle state change.
 
 ## 4. Run trusted Lua programs and long-lived jobs
 
@@ -161,11 +194,19 @@ blocked native call or guarantee cleanup after an OS process crash.
 
 ## 6. Qualify and distribute each release
 
+- [x] Confirm basic native operation on macOS ARM64. On 2026-12-05, REAPER 7.86 and mcp-reaper 0.1.4 passed a live
+  installation smoke check: Cargo installation, all Lua modules, startup-loader invocation, MCP negotiation and discovery,
+  project-tab creation, track/MIDI creation, native note readback, saving and test-tab cleanup. The original project was
+  restored. This check did not run the full native suites or restart REAPER to verify automatic startup.
+- [x] Confirm basic native operation on Windows. A friend's successful manual MCP test was reported on 2026-12-05.
+  The Windows/REAPER versions, CPU architecture and exercised workflows have not been recorded; this does not qualify
+  both Windows x86_64 and ARM64 or the full native suites.
 - [ ] Keep isolated REAPER profiles and fixture projects for Linux x86_64/ARM64, Windows x86_64/ARM64 and macOS ARM64. Run
   binaries and bridge scripts on each target, record host versions, and test the locally bundled Lua version.
 - [ ] Run real-host readback for every editing workflow, plus interruption tests for request cleanup, client disconnect,
   project closure, bridge restart, duplicate instances and corrupt or oversized messages.
-  Linux x86_64/aarch64 native suites are release gates in v0.1.3; Windows/macOS runtime qualification remains open.
+  Linux x86_64/aarch64 native suites are release gates in v0.1.3; retain their passing run evidence per release.
+  Windows/macOS smoke checks are recorded above; full runtime qualification remains open.
 - [ ] Validate MCP negotiation, structured results, cancellation and extension availability with independent clients.
   Evaluate adopting the official Rust SDK as transport and job requirements grow. Add Streamable HTTP only with a defined
   client need and access model.

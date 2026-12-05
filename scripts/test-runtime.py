@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -29,29 +30,57 @@ def until(check, timeout=common.WAIT_SECONDS):
 
 
 @contextmanager
-def start_host(reaper, scratch, spool):
-    scratch.mkdir(mode=0o700)
+def start_host(reaper, scratch, spool, user_plugins=(), *, reuse_profile=False):
+    scratch.mkdir(mode=0o700, exist_ok=reuse_profile)
     profile = common.prepare_profile(scratch)
+    if user_plugins and not reuse_profile:
+        plugins = scratch / "UserPlugins"
+        plugins.mkdir(mode=0o700)
+        for plugin in user_plugins:
+            shutil.copy2(plugin, plugins / plugin.name)
     project = scratch / f"{scratch.name}.rpp"
     project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
+    startup = scratch / "start-bridge.lua"
+    startup_error = scratch / "startup-error"
+    readiness = scratch / "ready"
+    readiness.unlink(missing_ok=True)
+    startup_error.unlink(missing_ok=True)
+    paths = ", ".join(json.dumps(str(path), ensure_ascii=False) for path in (
+        ROOT / "bridge/mcp_reaper_bridge.lua", ROOT / "tests/fixtures/reaper_probe.lua"))
+    startup.write_text(f"""
+        for _, script in ipairs({{{paths}}}) do
+            local ok, problem = xpcall(dofile, debug.traceback, script)
+            if not ok then
+                local report = assert(io.open({json.dumps(str(startup_error), ensure_ascii=False)}, "w"))
+                report:write(problem)
+                report:close()
+                return
+            end
+        end
+    """, encoding="utf-8")
     env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(spool), "MCP_REAPER_PROBE_DIR": str(scratch)}
-    args = [reaper, "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", profile, project,
-            ROOT / "bridge/mcp_reaper_bridge.lua", ROOT / "tests/fixtures/reaper_probe.lua"]
+    startup_log = scratch / "startup.log"
+    startup_log.unlink(missing_ok=True)
+    args = [reaper, "-newinst", "-nosplash", "-ignoreerrors", "-splashlog", startup_log, "-cfgfile", profile, project, startup]
     log = scratch / "reaper.log"
     try:
         with log.open("wb") as output, common.run_process(args, cwd=scratch, env=env,
                                                            stdout=output, stderr=subprocess.STDOUT) as process:
-            guid = common.wait_for_file(scratch / "ready", process)
+            guid = common.wait_for_file(readiness, process)
             yield process, guid
     except Exception:
+        if startup_error.exists():
+            print(startup_error.read_text(encoding="utf-8", errors="replace"))
+        if startup_log.exists():
+            print("\n".join(startup_log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]))
         if log.exists():
             print(log.read_text(encoding="utf-8", errors="replace"))
         raise
 
 
 @contextmanager
-def client(binary, spool):
-    with common.run_process([binary, "--bridge-dir", spool], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def client(binary, spool, arguments=()):
+    with common.run_process([binary, "--bridge-dir", spool, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             encoding="utf-8") as process:
         mcp = common.Mcp(process)
         mcp.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},

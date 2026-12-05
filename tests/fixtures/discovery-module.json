@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "module": {
+    "id": "mcp_example_module",
+    "name": "Example track utilities",
+    "version": "1.2.3"
+  },
+  "apis": [
+    {
+      "namespace": "track_utils",
+      "name": "track_count",
+      "signature": "integer track_utils.track_count(ReaProject project)",
+      "object": "track",
+      "operation": "read",
+      "contexts": ["native-script"],
+      "deprecated": {
+        "message": "Use the native track count instead.",
+        "since": "1.2.0",
+        "replacement": "reaper.CountTracks"
+      },
+      "examples": [
+        {
+          "title": "Count tracks in the script's project",
+          "description": "Import the module in a script before using this example.",
+          "source": "return track_utils.track_count(0)"
+        }
+      ]
+    },
+    {
+      "namespace": "reaper",
+      "name": "McpDocumentedExport",
+      "signature": "integer reaper.McpDocumentedExport()",
+      "object": "application",
+      "operation": "read"
+    }
+  ]
+}

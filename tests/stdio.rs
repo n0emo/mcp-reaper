@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -144,10 +145,11 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
         include_str!("../schemas/workflow-tools.json"),
         include_str!("../schemas/discovery-tools.json"),
         include_str!("../schemas/native-script-tools.json"),
+        include_str!("../schemas/v015-tools.json"),
     ] {
         canonical.extend(serde_json::from_str::<Vec<Value>>(source).unwrap());
     }
-    assert_eq!(without_target(&tools[4..]), canonical);
+    assert_eq!(without_target(&tools[4..]), without_target(&canonical));
     let unique: std::collections::HashSet<_> = names.iter().collect();
     assert_eq!(unique.len(), names.len(), "duplicate public tool names");
     for tool in tools {
@@ -960,6 +962,97 @@ fn automatically_routes_to_the_only_live_instance_and_preserves_schema_targets()
     assert_eq!(replies[1]["result"]["structuredContent"], output);
 }
 
+#[test]
+fn validates_edit_steps_before_dispatch_and_preserves_revision_domains() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    private_directory(&spool);
+    private_directory(&spool.join("instances"));
+    let destination = spool.join("instances/original");
+    private_directory(&destination);
+    let heartbeat = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    fs::write(
+        spool.join("instances/original.json"),
+        json!({
+            "instance_id":"original","session_id":"generation","heartbeat_unix_ms":heartbeat,
+            "reaper_version":"7.86","bridge_version":"0.1.5"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let arguments = json!({"request_id":"compose-1","target":{"instance_id":"original"},"steps":[
+        {"tool":"create_track","arguments":{"properties":{"name":"Grouped"}}},
+        {"tool":"create_midi_item","arguments":{"track_guid":TRACK_GUID,"start_seconds":0,"length_seconds":2}},
+        {"tool":"edit_midi_events","arguments":{"take_guid":TAKE_GUID,"kind":"note","expected_revision":REVISION,"delete":[0]}}
+    ]});
+    let mut normalized = arguments.clone();
+    normalized["steps"][0]["namespace"] = json!("track_json");
+    normalized["steps"][1]["namespace"] = json!("legacy");
+    normalized["steps"][1]["legacy_request"] =
+        json!(format!("create_midi_item\n{TRACK_GUID}\t0\t2\n"));
+    normalized["steps"][2]["namespace"] = json!("midi_json");
+    normalized.as_object_mut().unwrap().remove("target");
+    let output =
+        json!({"request_id":"compose-1","state":"completed","steps":[],"external_effects":[]});
+    let worker = thread::spawn({
+        let spool = destination.clone();
+        let output = output.clone();
+        move || {
+            reply_to_request(
+                &spool,
+                &format!(
+                    "v013_json\n{}\n",
+                    json!({"tool":"apply_edit_request","arguments":normalized,"target":{"instance_id":"original"}})
+                ),
+                &output.to_string(),
+            )
+        }
+    });
+    let replies = run_server(
+        &spool,
+        "3000",
+        &[tool_call(1, "apply_edit_request", &arguments)],
+    );
+    worker.join().unwrap();
+    assert_eq!(replies[0]["result"]["structuredContent"], output);
+
+    let invalid = [
+        json!({"tool":"create_track","arguments":{"properties":{"pan":2}}}),
+        json!({"tool":"create_track","arguments":{"target":{"project_id":"other"}}}),
+        json!({"tool":"get_project_name","arguments":{}}),
+        json!({"tool":"apply_edit_request","arguments":{"request_id":"nested","steps":[]}}),
+        json!({"tool":"missing_tool","arguments":{}}),
+        json!({"tool":"edit_midi_events","arguments":{"take_guid":TAKE_GUID,"kind":"note","delete":[0]}}),
+        json!({"tool":"create_midi_item","arguments":{"track_guid":TRACK_GUID,"start_seconds":0,"length_seconds":-1}}),
+    ];
+    let calls: Vec<_> = invalid
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            tool_call(
+                index + 1,
+                "apply_edit_request",
+                &json!({"request_id":"invalid","target":{"instance_id":"original"},"steps":[step]}),
+            )
+        })
+        .collect();
+    let replies = run_server(&spool, "100", &calls);
+    for reply in replies {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Edit step 1:"),
+            "{reply}"
+        );
+    }
+    assert!(fs::read_dir(&destination).unwrap().next().is_none());
+}
+
 fn private_directory(path: &Path) {
     fs::create_dir(path).unwrap();
     #[cfg(unix)]
@@ -1042,12 +1135,16 @@ struct TemporaryDirectory(PathBuf);
 
 impl TemporaryDirectory {
     fn new() -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("mcp-reaper-test-{}-{nonce}", std::process::id()));
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "mcp-reaper-test-{}-{nonce}-{id}",
+            std::process::id()
+        ));
         fs::create_dir(&path).unwrap();
         Self(path)
     }

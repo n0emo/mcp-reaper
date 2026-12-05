@@ -2,12 +2,12 @@
 """Exercise live REAPER inventory discovery and native calls in an isolated profile."""
 
 import argparse
-from contextlib import contextmanager
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import sys
 import tempfile
 
 
@@ -15,35 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("reaper_runtime_test", ROOT / "scripts/test-runtime.py")
 runtime_test = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime_test)
-common = runtime_test.common
 value = runtime_test.value
-
-
-@contextmanager
-def host(reaper, profile, spool, sws):
-    profile.mkdir()
-    plugin_dir = profile / "UserPlugins"
-    plugin_dir.mkdir()
-    if sws:
-        shutil.copyfile(sws, plugin_dir / sws.name)
-    configuration = common.prepare_profile(profile)
-    project = profile / "discovery.rpp"
-    project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
-    env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(spool), "MCP_REAPER_PROBE_DIR": str(profile)}
-    command = [
-        reaper, "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", configuration, project,
-        ROOT / "bridge/mcp_reaper_bridge.lua", ROOT / "tests/fixtures/reaper_probe.lua",
-    ]
-    log = profile / "reaper.log"
-    try:
-        with log.open("wb") as output, common.run_process(command, cwd=profile, env=env, stdout=output,
-                                                         stderr=subprocess.STDOUT) as process:
-            common.wait_for_file(profile / "ready", process)
-            yield
-    except Exception:
-        if log.exists():
-            print(log.read_text(encoding="utf-8", errors="replace"))
-        raise
 
 
 def assert_unchanged(mcp, expected):
@@ -86,6 +58,12 @@ Lua: </span><code><i>integer</i> reaper.CountTracks(<i>ReaProject</i> proj)</cod
 Lua: </span><code><i>MediaTrack</i> reaper.GetTrack(<i>ReaProject</i> proj, <i>integer</i> trackidx)</code>
 Lua: </span><code><i>integer</i> missing = reaper.McpTestingMissing(<i>integer</i> n)</code>
 Lua: <code>gfx.init(&quot;name&quot;[,width,height])</code>
+<a name="McpTestingObsolete"><hr></a><br>
+<div class="l_func"><span>Lua: </span><code>integer reaper.McpTestingObsolete()</code></div>
+Deprecated. See <a href="#GetTrack">GetTrack</a> instead.<br><br>
+<a name="McpTestingConflicting"><hr></a><br>
+<div class="l_func"><span>Lua: </span><code>integer reaper.McpTestingConflicting()</code></div>
+<div class="l_func"><span>Lua: </span><code>string reaper.McpTestingConflicting()</code></div>
 </html>''',
         encoding="utf-8",
     )
@@ -99,6 +77,24 @@ Lua: <code>gfx.init(&quot;name&quot;[,width,height])</code>
     gfx = describe(mcp, "init", namespace="gfx")
     assert gfx["signature"] == 'gfx.init("name"[,width,height])', gfx
     assert gfx["provenance"]["help_path"] == str(help_path), gfx
+    obsolete = describe(mcp, "McpTestingObsolete")
+    assert obsolete["deprecated"] == {"message": "Deprecated. See GetTrack instead.", "replacement": "reaper.GetTrack"}, obsolete
+    conflict = describe(mcp, "McpTestingConflicting")
+    assert conflict["signature"] is None and conflict["parameters"] is None, conflict
+    assert {item["signature"] for item in conflict["signature_discrepancies"]} == {
+        "integer reaper.McpTestingConflicting()", "string reaper.McpTestingConflicting()",
+    }, conflict
+    diff = mcp.tool("compare_api_inventories", {"from_revision": revision, "to_revision": local["revision"],
+                                               "category": "apis", "limit": 1.0})
+    assert diff["total"] >= 3 and diff["next_offset"] == 1, diff
+    offsets = []
+    while diff["next_offset"] is not None:
+        offsets.extend(diff["entries"])
+        diff = mcp.tool("compare_api_inventories", {"from_revision": revision, "to_revision": local["revision"],
+                                                   "category": "apis", "offset": float(diff["next_offset"]), "limit": 100})
+    by_id = {entry["id"]: entry for entry in offsets + diff["entries"]}
+    assert by_id["reaper.McpTestingObsolete"]["deprecation_changed"], by_id.get("reaper.McpTestingObsolete")
+    assert by_id["reaper.McpTestingConflicting"]["signature_changed"], by_id.get("reaper.McpTestingConflicting")
     assert_unchanged(mcp, local["revision"])
 
     stale_path = scratch / "stale-help.html"
@@ -118,6 +114,8 @@ def exercise_actions(mcp, target, scratch, revision):
     for section in (1, 16, 100, 32060, 32061, 32062, 32063, 32065):
         page = mcp.tool("search_actions", {"section_id": section, "limit": 1})
         assert page["entries"][0]["section_id"] == section, page
+    context = mcp.tool("search_actions", {"context": "midi-editor", "limit": 1})
+    assert context["total"] > 0 and context["entries"][0]["section_id"] == 32060, context
 
     script = scratch / "Inventory MCP Diff Probe.lua"
     script.write_text("return true\n", encoding="utf-8")
@@ -131,6 +129,10 @@ def exercise_actions(mcp, target, scratch, revision):
     assert match["total"] == 1 and match["entries"][0]["command_id"] == int(command["value"]), match
     named = match["entries"][0]["named_command"]
     assert named and named.startswith("_"), match
+    action_diff = mcp.tool("compare_api_inventories", {"from_revision": revision, "to_revision": added["revision"],
+                                                       "category": "actions"})
+    registration, = [entry for entry in action_diff["entries"] if entry["id"] == f"00000:{named}"]
+    assert registration["change"] == "added" and registration["after"]["command_id"] == int(command["value"])
     assert numbers(mcp, target, "NamedCommandLookup", [value("string", named)]) == [command]
     numbers(mcp, target, "AddRemoveReaScript", [
         value("boolean", False), value("integer", "0"), value("string", str(script)), value("boolean", True),
@@ -182,9 +184,68 @@ def exercise_call(mcp, target, revision):
     mcp.tool("call_api", {"name": "McpInventoryTestLossless"}, error=True)
     removed = mcp.tool("refresh_api_inventory", {})
     assert removed["removed"]["apis"] == 1, removed
+    return removed["revision"]
 
 
-def exercise(mcp, profile, scratch, sws, real_help):
+def provider(profile, provider_id):
+    return next(item for item in profile["providers"] if item["id"] == provider_id)
+
+
+def exercise_manifests(mcp, target, scratch, revision):
+    fixture = ROOT / "tests/fixtures/discovery-module.json"
+    path = scratch / "module.json"
+    manifest = json.loads(fixture.read_text(encoding="utf-8"))
+    manifest["apis"].append({"namespace": "reaper", "name": "CountTracks",
+                             "signature": "string reaper.CountTracks(string label)"})
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    imported = mcp.tool("refresh_api_inventory", {"manifest_paths": [str(path)]})
+    assert imported["previous_revision"] == revision and imported["added"]["apis"] == 2, imported
+    assert imported["added"]["extensions"] == 1, imported
+    revision = imported["revision"]
+    fixture_api = describe(mcp, "track_count", namespace="track_utils")
+    assert not fixture_api["available"] and not fixture_api["callable"], fixture_api
+    assert fixture_api["deprecated"] == manifest["apis"][0]["deprecated"], fixture_api
+    assert fixture_api["examples"] == manifest["apis"][0]["examples"], fixture_api
+    assert fixture_api["provenance"]["source"] == "module_manifest", fixture_api
+    assert fixture_api["provenance"]["manifest_digest"].startswith("fnv1a64:"), fixture_api
+    native = describe(mcp, "CountTracks")
+    assert native["signature"] == "integer reaper.CountTracks(ReaProject proj)", native
+    assert {item["source"] for item in native["signature_discrepancies"]} == {"local_help", "module_manifest"}, native
+    assert numbers(mcp, target, "CountTracks", [value("integer", "0")]) == [value("integer", "1")]
+    search = mcp.tool("search_apis", {"object": "track", "operation": "read", "context": "native-script",
+                                     "available": False, "provider": manifest["module"]["id"]})
+    assert search["entries"] == [fixture_api], search
+    mcp.tool("call_api", {"namespace": "track_utils", "name": "track_count"}, error=True)
+    available = mcp.tool("search_apis", {"query": "CountTracks", "object": "track", "operation": "read", "available": True})
+    assert any(entry["name"] == "CountTracks" for entry in available["entries"]), available
+    profile = mcp.tool("get_api_qualification_profile", {"expected_revision": revision})
+    module_id = manifest["module"]["id"]
+    assert provider(profile, module_id)["availability"] == "manifest_only", profile
+    assert provider(profile, module_id)["version"] is None, profile
+    assert profile["manifests"][0]["version"] == "1.2.3" and not profile["manifest_errors"], profile
+
+    runtime_test.execute(mcp, target, "reaper.McpDocumentedExport = function() return 42 end")
+    loaded = mcp.tool("refresh_api_inventory", {})
+    assert loaded["changed"]["apis"] >= 1 and loaded["changed"]["extensions"] == 1, loaded
+    live_profile = mcp.tool("get_api_qualification_profile", {})
+    module_profile = provider(live_profile, module_id)
+    assert module_profile["availability"] == "manifest_only" and module_profile["callable_api_count"] == 1, module_profile
+    assert "manifest_export:reaper.McpDocumentedExport" in module_profile["evidence"], module_profile
+    assert module_profile["qualification"] == "unverified", module_profile
+    assert numbers(mcp, target, "McpDocumentedExport") == [value("integer", "42")]
+    runtime_test.execute(mcp, target, "reaper.McpDocumentedExport = nil")
+    removed = mcp.tool("refresh_api_inventory", {})
+
+    bad = scratch / "bad-module.json"
+    manifest["apis"][0]["signature"] = "number wrong.symbol()"
+    bad.write_text(json.dumps(manifest), encoding="utf-8")
+    mcp.tool("refresh_api_inventory", {"manifest_paths": [str(bad)]}, error=True)
+    mcp.tool("refresh_api_inventory", {"manifest_paths": [str(path), str(path)]}, error=True)
+    assert_unchanged(mcp, removed["revision"])
+    return removed["revision"], path
+
+
+def exercise(mcp, profile, scratch, loaded_plugins, real_help, baselines):
     instance = runtime_test.until(lambda: runtime_test.only_instance(mcp))
     instance_target = {"instance_id": instance["instance_id"]}
     project = runtime_test.projects(mcp, instance_target)[0]
@@ -211,31 +272,93 @@ def exercise(mcp, profile, scratch, sws, real_help):
     assert initial["total"] == 1 and initial["entries"][0]["available"], initial
     assert mcp.tool("search_apis", {"namespace": "gfx"})["total"] >= 30
     assert mcp.tool("search_apis", {"namespace": "reaper.array"})["total"] >= 10
+    qualification = mcp.tool("get_api_qualification_profile", {"expected_revision": initial["revision"]})
+    assert qualification["reaper_build"] == build and qualification["bridge_version"] == instance["bridge_version"], qualification
+    assert qualification["lua_version"].startswith("Lua ") and qualification["platform"], qualification
+    baselines.append(qualification["revision"])
 
-    absent = mcp.tool("search_extensions", {"query": "sws"})["entries"][0]
-    assert absent["available"] == bool(sws) and absent["installed"] == bool(sws), absent
-    if sws:
-        assert absent["version"] and absent["api_count"] > 50 and absent["evidence"], absent
+    sws = mcp.tool("search_extensions", {"query": "sws"})["entries"][0]
+    assert sws["available"] == ("sws" in loaded_plugins) and sws["installed"] == ("sws" in loaded_plugins), sws
+    if "sws" in loaded_plugins:
+        assert sws["version"] and sws["api_count"] > 50 and sws["evidence"], sws
         version, = numbers(mcp, target, "CF_GetSWSVersion")
-        assert version["value"] == absent["version"], (version, absent)
-        assert mcp.tool("search_apis", {"provider": "sws"})["total"] >= absent["api_count"]
+        assert version["value"] == sws["version"], (version, sws)
+        assert mcp.tool("search_apis", {"provider": "sws"})["total"] >= sws["api_count"]
+    if "reaimgui" in loaded_plugins:
+        imgui = provider(qualification, "reaimgui")
+        assert imgui["availability"] == "runtime_export" and imgui["qualification"] == "version_probe_passed", imgui
+        _, _, version = numbers(mcp, target, "ImGui_GetVersion")
+        assert version["value"] == imgui["version"], (version, imgui)
+    if "js_reascriptapi" in loaded_plugins:
+        js = provider(qualification, "js_reascriptapi")
+        assert js["availability"] == "runtime_export" and js["qualification"] == "version_probe_passed", js
+        version, = runtime_test.execute(mcp, target, "return tostring(reaper.JS_ReaScriptAPI_Version())")["values"]
+        assert version["value"] == js["version"], (version, js)
 
     unknown_plugin = profile / "UserPlugins" / "reaper_inventory-test.so"
+    unknown_plugin.parent.mkdir(exist_ok=True)
     unknown_plugin.touch()
     added = mcp.tool("refresh_api_inventory", {})
     assert added["added"]["extensions"] == 1, added
     unknown, = mcp.tool("search_extensions", {"query": unknown_plugin.name})["entries"]
     assert unknown["installed"] and not unknown["available"] and unknown["version"] is None, unknown
     assert unknown["evidence"] == [f"file:{unknown_plugin}"], unknown
+    assert mcp.tool("search_extensions", {"query": unknown_plugin.name, "available": True})["total"] == 0
+    installed_only = provider(mcp.tool("get_api_qualification_profile", {}), unknown["id"])
+    assert installed_only["availability"] == "installed_only" and installed_only["qualification"] == "unverified", installed_only
     unknown_plugin.unlink()
     removed = mcp.tool("refresh_api_inventory", {})
     assert removed["removed"]["extensions"] == 1, removed
 
     revision = exercise_help(mcp, scratch, build, removed["revision"], real_help)
     revision = exercise_actions(mcp, target, scratch, revision)
-    exercise_call(mcp, target, revision)
+    revision = exercise_call(mcp, target, revision)
+    revision, manifest_path = exercise_manifests(mcp, target, scratch, revision)
     browser_attempts = runtime_test.execute(mcp, target, "return McpDiscoveryRestoreActionProbe()")["values"]
     assert browser_attempts == [value("integer", "0")], browser_attempts
+    return instance["instance_id"], revision, manifest_path
+
+
+def exercise_history(mcp, revision):
+    first = mcp.tool("list_api_inventory_history", {"limit": 1})
+    assert first["total"] > 2 and first["next_offset"] == 1, first
+    last = mcp.tool("list_api_inventory_history", {"limit": 1, "offset": first["total"] - 1})
+    item, = last["entries"]
+    assert item["revision"] == revision and last["next_offset"] is None, last
+    report = json.loads(Path(item["artifact_path"]).read_text(encoding="utf-8"))
+    assert report["schema_version"] == 1 and report["inventory"]["revision"] == revision, item
+    assert report["inventory"]["counts"] == {name: len(rows) for name, rows in report["catalogs"].items()}, item
+    assert report["qualification"] == mcp.tool("get_api_qualification_profile", {"expected_revision": revision})
+    assert "track_utils.track_count" in report["catalogs"]["apis"]
+    return report
+
+
+def reload_bridge(mcp, target):
+    instance_id = target["instance_id"]
+    session = runtime_test.instances(mcp)[instance_id]["session_id"]
+    runtime_test.execute(mcp, target, """
+        local bridge = args[1]
+        reaper.defer(function() dofile(bridge) end)
+    """, [value("string", str(ROOT / "bridge/mcp_reaper_bridge.lua"))])
+
+    def new_session():
+        instance = runtime_test.instances(mcp).get(instance_id)
+        return instance and instance["session_id"] != session
+
+    runtime_test.until(new_session)
+
+
+def assert_recovered(mcp, target, recorded, manifest):
+    recovered = mcp.tool("get_api_qualification_profile", {"target": target})
+    assert recovered == recorded["qualification"], recovered
+    assert describe(mcp, "track_count", namespace="track_utils", target=target)["deprecated"]
+    manifest.unlink()
+    missing = mcp.tool("refresh_api_inventory", {"target": target})
+    assert missing["previous_revision"] == recovered["revision"] and missing["removed"]["extensions"] == 1, missing
+    assert mcp.tool("get_api_qualification_profile", {"target": target})["manifest_errors"][0]["path"] == str(manifest)
+    cleared = mcp.tool("refresh_api_inventory", {"target": target, "manifest_paths": []})
+    assert cleared["previous_revision"] == missing["revision"] and cleared["revision"] != missing["revision"], cleared
+    assert not mcp.tool("get_api_qualification_profile", {"target": target})["manifest_errors"]
 
 
 def main():
@@ -245,17 +368,75 @@ def main():
     parser.add_argument("--binary", type=Path, default=target / "release" / executable)
     parser.add_argument("--reaper", default=os.environ.get("REAPER_EXE", "reaper"))
     parser.add_argument("--sws-plugin", type=Path, default=os.environ.get("REAPER_SWS_PLUGIN"))
+    parser.add_argument("--user-plugin", type=Path, action="append", default=[],
+                        help="Copy this optional extension binary into the disposable REAPER profile")
     parser.add_argument("--help-path", type=Path, help="Read an existing REAPER-generated help file")
+    parser.add_argument("--comparison-reaper", default=os.environ.get("MCP_REAPER_COMPARISON_EXE"),
+                        help="Use a second native REAPER build for history comparison")
+    parser.add_argument("--artifact-dir", type=Path, default=os.environ.get("MCP_REAPER_ARTIFACT_DIR"),
+                        help="Copy inventory history and test provenance to this directory")
     args = parser.parse_args()
     reaper, binary = shutil.which(args.reaper), args.binary.resolve()
-    if reaper is None or not binary.is_file() or (args.sws_plugin and not args.sws_plugin.is_file()):
-        parser.exit(2, "Build mcp-reaper and supply valid REAPER and optional SWS executables.\n")
+    comparison = shutil.which(args.comparison_reaper) if args.comparison_reaper else reaper
+    configured_plugins = os.environ.get("MCP_REAPER_TEST_USER_PLUGINS", "")
+    args.user_plugin.extend(Path(path) for path in configured_plugins.split(os.pathsep) if path)
+    if args.sws_plugin:
+        args.user_plugin.append(args.sws_plugin)
+    plugins = list(dict.fromkeys(path.resolve() for path in args.user_plugin))
+    if (reaper is None or comparison is None or not binary.is_file() or any(not plugin.is_file() for plugin in plugins)
+            or len(plugins) != len({plugin.name.lower() for plugin in plugins})):
+        parser.exit(2, "Build mcp-reaper and supply valid REAPER and optional extension binaries with unique file names.\n")
+    recognized = {"sws": "reaper_sws", "reaimgui": "reaper_imgui", "js_reascriptapi": "reaper_js_reascriptapi"}
+    loaded_plugins = {key for key, prefix in recognized.items() if any(p.name.lower().startswith(prefix) for p in plugins)}
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-discovery-") as path:
         scratch = Path(path)
         profile, spool = scratch / "profile", scratch / "bridge"
-        with host(reaper, profile, spool, args.sws_plugin), runtime_test.client(binary, spool) as mcp:
-            exercise(mcp, profile, scratch, args.sws_plugin, args.help_path)
-    print("REAPER inventory integration passed. Discovery, provenance, refresh diffs, and typed calls verified.")
+        baselines = []
+        previous_instances = set()
+        passed = False
+        try:
+            with runtime_test.start_host(reaper, profile, spool, plugins):
+                with runtime_test.client(binary, spool) as mcp:
+                    instance_id, revision, manifest = exercise(mcp, profile, scratch, loaded_plugins, args.help_path, baselines)
+                    previous_instances.add(instance_id)
+                with runtime_test.client(binary, spool) as mcp:
+                    recorded = exercise_history(mcp, revision)
+                    assert_unchanged(mcp, revision)
+                    if sys.platform == "darwin":
+                        target = {"instance_id": instance_id}
+                        reload_bridge(mcp, target)
+                        assert_recovered(mcp, target, recorded, manifest)
+            if sys.platform != "darwin":
+                with (runtime_test.start_host(reaper, profile, spool, plugins, reuse_profile=True),
+                      runtime_test.client(binary, spool) as mcp):
+                    restarted = runtime_test.until(lambda: runtime_test.only_instance(mcp, previous_instances))
+                    previous_instances.add(restarted["instance_id"])
+                    target = {"instance_id": restarted["instance_id"]}
+                    assert_recovered(mcp, target, recorded, manifest)
+            if args.comparison_reaper or plugins:
+                with runtime_test.start_host(comparison, scratch / "stock-comparison", spool), runtime_test.client(binary, spool) as mcp:
+                    next_host = runtime_test.until(lambda: runtime_test.only_instance(mcp, previous_instances))
+                    target = {"instance_id": next_host["instance_id"]}
+                    stock = mcp.tool("get_api_qualification_profile", {"target": target})
+                    baselines.append(stock["revision"])
+                    assert provider(stock, "sws")["availability"] == "absent", stock
+                    diff = mcp.tool("compare_api_inventories", {"target": target, "category": "extensions",
+                                                               "from_revision": baselines[0], "to_revision": stock["revision"]})
+                    by_id = {entry["id"]: entry for entry in diff["entries"]}
+                    for provider_id in loaded_plugins:
+                        observed = by_id[provider_id]
+                        assert observed["before"]["available"] and not observed["after"]["available"], observed
+                    if args.comparison_reaper:
+                        assert stock["reaper_build"] != recorded["inventory"]["reaper_build"], stock
+            passed = True
+        finally:
+            if args.artifact_dir and (spool / "inventory").is_dir():
+                args.artifact_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(spool / "inventory", args.artifact_dir / "inventory", dirs_exist_ok=True)
+                (args.artifact_dir / "test-run.json").write_text(json.dumps({"passed": passed,
+                    "qualification_revisions": baselines, "other_revisions": "May contain synthetic help or provider fixtures."},
+                    indent=2) + "\n", encoding="utf-8")
+    print("REAPER inventory integration passed. Discovery, provenance, refresh diffs, persistence, and typed calls verified.")
 
 
 if __name__ == "__main__":

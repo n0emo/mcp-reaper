@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use jsonschema::Validator;
 use serde_json::{Value, json};
 
-use super::{parse_bridge_object, with_target_schema};
+use super::{Tool, parse_bridge_object, with_target_schema};
 use crate::bridge::{Bridge, EDIT_OUTCOME_UNCERTAIN};
 
 const MIDI_TOOLS_JSON: &str = include_str!("../../schemas/midi-tools.json");
@@ -31,6 +31,9 @@ static TOOLS: LazyLock<Vec<SchemaTool>> = LazyLock::new(|| {
     let native_scripts: Vec<Value> =
         serde_json::from_str(include_str!("../../schemas/native-script-tools.json"))
             .expect("Invalid embedded native script tool records");
+    let release_tools: Vec<Value> =
+        serde_json::from_str(include_str!("../../schemas/v015-tools.json"))
+            .expect("Invalid embedded v0.1.5 tool records");
     schemas
         .into_iter()
         .map(|schema| SchemaTool::new(schema, "midi_json"))
@@ -51,6 +54,7 @@ static TOOLS: LazyLock<Vec<SchemaTool>> = LazyLock::new(|| {
                 .chain(workflows)
                 .chain(discovery)
                 .chain(native_scripts)
+                .chain(release_tools)
                 .map(|schema| SchemaTool::new(schema, "v013_json")),
         )
         .collect()
@@ -92,23 +96,51 @@ impl SchemaTool {
         &self.schema
     }
 
-    pub(super) fn call(&self, arguments: &Value, bridge: &Bridge) -> Result<Value, String> {
+    pub(super) fn namespace(&self) -> &str {
+        self.namespace
+    }
+
+    pub(super) fn validate_arguments(&self, arguments: &Value) -> Result<(), String> {
         self.input.validate(arguments).map_err(|error| {
             format!(
                 "Invalid arguments{}: {}",
                 error_location(&error),
                 error.masked()
             )
-        })?;
+        })
+    }
 
-        if self.name() == "list_instances" {
-            let result = bridge.list_instances()?;
+    pub(super) fn call(&self, arguments: &Value, bridge: &Bridge) -> Result<Value, String> {
+        self.validate_arguments(arguments)?;
+
+        let local_result = match self.name() {
+            "list_instances" => Some(bridge.list_instances()?),
+            "compare_api_inventories" => Some(crate::inventory::compare(
+                bridge,
+                arguments,
+                arguments.get("target"),
+            )?),
+            _ => None,
+        };
+        if let Some(result) = local_result {
             self.output
                 .validate(&result)
-                .map_err(|e| format!("Invalid local instance registry result: {}", e.masked()))?;
+                .map_err(|e| format!("Invalid local tool result: {}", e.masked()))?;
             return Ok(result);
         }
         let mut arguments = arguments.clone();
+        if self.name() == "apply_edit_request" {
+            let steps = arguments["steps"].as_array().unwrap();
+            let prepared = steps
+                .iter()
+                .enumerate()
+                .map(|(index, step)| {
+                    Tool::prepare_edit_step(step)
+                        .map_err(|error| format!("Edit step {}: {error}", index + 1))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            arguments["steps"] = Value::Array(prepared);
+        }
         let target = arguments.as_object_mut().unwrap().remove("target");
         let mut envelope = json!({ "tool": self.name(), "arguments": arguments });
         if let Some(target) = &target {

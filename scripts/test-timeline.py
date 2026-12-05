@@ -84,9 +84,21 @@ def exercise(mcp, scratch, instance_id):
     event = next(marker for marker in call("list_tempo_markers")["markers"] if marker["bpm"] == 90)
     assert event["linear"]
     time = event["time_seconds"] + 2
-    qn = call("convert_project_time", unit="seconds", position=time)["quarter_notes"]
+    conversion = call("convert_project_time", unit="seconds", position=time)
+    qn = conversion["quarter_notes"]
     assert native("return reaper.TimeMap2_timeToQN(0,args.seconds)", {"seconds": time}) == [qn]
-    assert math.isclose(call("convert_project_time", unit="quarter_notes", position=qn)["seconds"], time)
+    assert conversion["sample_rate_hz"] == 48000 and math.isclose(conversion["samples"], time * 48000)
+    from_qn = call("convert_project_time", unit="quarter_notes", position=qn)
+    assert math.isclose(from_qn["seconds"], time) and math.isclose(from_qn["samples"], conversion["samples"])
+    from_samples = call("convert_project_time", unit="samples", position=conversion["samples"] + 0.25)
+    assert math.isclose(from_samples["seconds"], time + 0.25 / 48000)
+    assert from_samples["samples"] == conversion["samples"] + 0.25 and from_samples["sample_rate_hz"] == 48000
+    edit("set_project_properties", use_sample_rate=False)
+    effective_rate, = native("return tonumber(reaper.format_timestr_len(1,'',0,4))")
+    fallback = call("convert_project_time", unit="samples", position=-1.25)
+    assert fallback["sample_rate_hz"] == effective_rate and fallback["samples"] == -1.25
+    assert math.isclose(fallback["seconds"], -1.25 / effective_rate)
+    edit("set_project_properties", use_sample_rate=True)
     rejected("set_tempo_marker", time_seconds=2, bpm=100, numerator=3)
     rejected("delete_tempo_marker", index=1000)
     edit("delete_tempo_marker", index=event["index"])

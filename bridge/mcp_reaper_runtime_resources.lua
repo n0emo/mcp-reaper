@@ -217,7 +217,7 @@ function resources.export(project, value, created)
     return entry.handle
 end
 
-function resources.own(project, value, destructor, validator, scope, job_owned)
+function resources.own(project, value, destructor, validator, scope, job_owned, provider_kind)
     check(type(destructor) == "function", "mcp.own requires a finalizer function.")
     check(validator == nil or type(validator) == "function", "Resource validator must be a function.")
     check(not fx_values[value], "The REAPER project owns this resource.")
@@ -226,6 +226,7 @@ function resources.own(project, value, destructor, validator, scope, job_owned)
     end
     local entry = classify(project, value)
     check(not entry.native and entry.kind ~= "project", "The REAPER project owns this resource.")
+    entry.kind = provider_kind or entry.kind
     entry.destructor, entry.validator, entry.job_owned = destructor, validator, job_owned
     local ok, registered = pcall(add, project, entry, scope)
     if not ok then
@@ -235,6 +236,13 @@ function resources.own(project, value, destructor, validator, scope, job_owned)
     end
     owned_values[value] = registered
     return value, registered
+end
+
+function resources.provider_owned(project, value, kind)
+    local entry = owned_values[value]
+    check(entry and entry.handle.project_id == project.id and entry.kind == kind and still_valid(entry),
+        "Use a live " .. kind .. " handle created by call_api in the target project.")
+    return entry
 end
 
 function resources.borrow(project, value, validator)

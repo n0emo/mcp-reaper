@@ -13,13 +13,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -29,7 +31,12 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetTrack",
+        "reaper.GetTrackGUID",
+        "reaper.GetTrackName"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -48,18 +55,21 @@
               },
               "index": {
                 "type": "integer",
-                "minimum": -1
+                "minimum": -1,
+                "x-unit": "index"
               },
               "is_master": {
                 "type": "boolean"
               },
               "folder_depth": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "nesting_levels"
               },
               "folder_delta": {
                 "type": "integer",
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "nesting_levels"
               },
               "selected": {
                 "type": "boolean"
@@ -82,7 +92,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -125,7 +136,11 @@
       "required": [
         "track_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaTrackInfo_Value",
+        "reaper.GetSetMediaTrackInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -142,18 +157,21 @@
             },
             "index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "is_master": {
               "type": "boolean"
             },
             "folder_depth": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "nesting_levels"
             },
             "folder_delta": {
               "type": "integer",
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "nesting_levels"
             },
             "selected": {
               "type": "boolean"
@@ -177,19 +195,25 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "width": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_left": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_right": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "pan_mode": {
                   "type": "integer"
@@ -198,7 +222,8 @@
                   "type": "boolean"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "folder_compact": {
                   "type": "integer"
@@ -228,22 +253,29 @@
                   "type": "boolean"
                 },
                 "main_send_offset": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_offset"
                 },
                 "main_send_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels",
+                  "description": "Number of channels in the parent send, with 0 selecting the native default."
                 },
                 "fx_enabled": {
                   "type": "boolean"
                 },
                 "height": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "pixels"
                 },
                 "play_offset": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Seconds, or samples when play_offset_flags has the value-2 bit set."
                 },
                 "play_offset_flags": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "bitmask"
                 }
               },
               "required": [],
@@ -291,7 +323,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "properties": {
           "type": "object",
@@ -327,27 +360,32 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1000,
-              "description": "Linear trim gain; 1 is unity."
+              "description": "Linear trim gain; 1 is unity.",
+              "x-unit": "linear_gain"
             },
             "pan": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "width": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "dual_pan_left": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "dual_pan_right": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "pan_mode": {
               "type": "integer",
@@ -366,7 +404,8 @@
               "type": "integer",
               "minimum": 2,
               "maximum": 128,
-              "multipleOf": 2
+              "multipleOf": 2,
+              "x-unit": "channels"
             },
             "folder_compact": {
               "type": "integer",
@@ -409,12 +448,15 @@
             "main_send_offset": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 127
+              "maximum": 127,
+              "x-unit": "channel_offset"
             },
             "main_send_channels": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 128
+              "maximum": 128,
+              "x-unit": "channels",
+              "description": "Number of channels in the parent send, with 0 selecting the native default."
             },
             "fx_enabled": {
               "type": "boolean"
@@ -422,17 +464,21 @@
             "height": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 8192
+              "maximum": 8192,
+              "x-unit": "pixels"
             },
             "play_offset": {
               "type": "number",
               "minimum": -2147483647,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "dependent",
+              "description": "Seconds, or samples when play_offset_flags has the value-2 bit set."
             },
             "play_offset_flags": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 3
+              "maximum": 3,
+              "x-unit": "bitmask"
             }
           },
           "required": [],
@@ -449,7 +495,11 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.InsertTrackInProject",
+        "reaper.InsertTrackAtIndex"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -466,18 +516,21 @@
             },
             "index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "is_master": {
               "type": "boolean"
             },
             "folder_depth": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "nesting_levels"
             },
             "folder_delta": {
               "type": "integer",
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "nesting_levels"
             },
             "selected": {
               "type": "boolean"
@@ -501,19 +554,25 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "width": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_left": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_right": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "pan_mode": {
                   "type": "integer"
@@ -522,7 +581,8 @@
                   "type": "boolean"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "folder_compact": {
                   "type": "integer"
@@ -552,22 +612,29 @@
                   "type": "boolean"
                 },
                 "main_send_offset": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_offset"
                 },
                 "main_send_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels",
+                  "description": "Number of channels in the parent send, with 0 selecting the native default."
                 },
                 "fx_enabled": {
                   "type": "boolean"
                 },
                 "height": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "pixels"
                 },
                 "play_offset": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Seconds, or samples when play_offset_flags has the value-2 bit set."
                 },
                 "play_offset_flags": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "bitmask"
                 }
               },
               "required": [],
@@ -650,27 +717,32 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1000,
-              "description": "Linear trim gain; 1 is unity."
+              "description": "Linear trim gain; 1 is unity.",
+              "x-unit": "linear_gain"
             },
             "pan": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "width": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "dual_pan_left": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "dual_pan_right": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "pan_mode": {
               "type": "integer",
@@ -689,7 +761,8 @@
               "type": "integer",
               "minimum": 2,
               "maximum": 128,
-              "multipleOf": 2
+              "multipleOf": 2,
+              "x-unit": "channels"
             },
             "folder_compact": {
               "type": "integer",
@@ -732,12 +805,15 @@
             "main_send_offset": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 127
+              "maximum": 127,
+              "x-unit": "channel_offset"
             },
             "main_send_channels": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 128
+              "maximum": 128,
+              "x-unit": "channels",
+              "description": "Number of channels in the parent send, with 0 selecting the native default."
             },
             "fx_enabled": {
               "type": "boolean"
@@ -745,17 +821,21 @@
             "height": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 8192
+              "maximum": 8192,
+              "x-unit": "pixels"
             },
             "play_offset": {
               "type": "number",
               "minimum": -2147483647,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "dependent",
+              "description": "Seconds, or samples when play_offset_flags has the value-2 bit set."
             },
             "play_offset_flags": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 3
+              "maximum": 3,
+              "x-unit": "bitmask"
             }
           },
           "required": [],
@@ -774,7 +854,11 @@
         "properties",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetMediaTrackInfo_Value",
+        "reaper.GetSetMediaTrackInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -791,18 +875,21 @@
             },
             "index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "is_master": {
               "type": "boolean"
             },
             "folder_depth": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "nesting_levels"
             },
             "folder_delta": {
               "type": "integer",
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "nesting_levels"
             },
             "selected": {
               "type": "boolean"
@@ -826,19 +913,25 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "width": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_left": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_right": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "pan_mode": {
                   "type": "integer"
@@ -847,7 +940,8 @@
                   "type": "boolean"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "folder_compact": {
                   "type": "integer"
@@ -877,22 +971,29 @@
                   "type": "boolean"
                 },
                 "main_send_offset": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_offset"
                 },
                 "main_send_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels",
+                  "description": "Number of channels in the parent send, with 0 selecting the native default."
                 },
                 "fx_enabled": {
                   "type": "boolean"
                 },
                 "height": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "pixels"
                 },
                 "play_offset": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Seconds, or samples when play_offset_flags has the value-2 bit set."
                 },
                 "play_offset_flags": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "bitmask"
                 }
               },
               "required": [],
@@ -944,7 +1045,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -958,7 +1060,10 @@
         "index",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.ReorderSelectedTracks"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -975,18 +1080,21 @@
             },
             "index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "is_master": {
               "type": "boolean"
             },
             "folder_depth": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "nesting_levels"
             },
             "folder_delta": {
               "type": "integer",
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "nesting_levels"
             },
             "selected": {
               "type": "boolean"
@@ -1010,19 +1118,25 @@
                   "type": "integer"
                 },
                 "volume": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "linear_gain",
+                  "description": "Linear amplitude multiplier. Unity gain is 1 (0 dB)."
                 },
                 "pan": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "width": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_left": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "dual_pan_right": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "bipolar_normalized"
                 },
                 "pan_mode": {
                   "type": "integer"
@@ -1031,7 +1145,8 @@
                   "type": "boolean"
                 },
                 "channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels"
                 },
                 "folder_compact": {
                   "type": "integer"
@@ -1061,22 +1176,29 @@
                   "type": "boolean"
                 },
                 "main_send_offset": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_offset"
                 },
                 "main_send_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channels",
+                  "description": "Number of channels in the parent send, with 0 selecting the native default."
                 },
                 "fx_enabled": {
                   "type": "boolean"
                 },
                 "height": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "pixels"
                 },
                 "play_offset": {
-                  "type": "number"
+                  "type": "number",
+                  "x-unit": "dependent",
+                  "description": "Seconds, or samples when play_offset_flags has the value-2 bit set."
                 },
                 "play_offset_flags": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "bitmask"
                 }
               },
               "required": [],
@@ -1136,7 +1258,10 @@
         "track_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.DeleteTrack"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1183,7 +1308,8 @@
               "folder_delta": {
                 "type": "integer",
                 "minimum": -2147483647,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "nesting_levels"
               }
             },
             "required": [
@@ -1206,7 +1332,10 @@
         "tracks",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetMediaTrackInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1265,7 +1394,11 @@
         "key",
         "kind"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaTrackInfo_Value",
+        "reaper.GetSetMediaTrackInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1273,7 +1406,8 @@
         "value": {
           "oneOf": [
             {
-              "type": "number"
+              "type": "number",
+              "x-unit": "native_property"
             },
             {
               "type": "string",
@@ -1328,7 +1462,8 @@
         "value": {
           "oneOf": [
             {
-              "type": "number"
+              "type": "number",
+              "x-unit": "native_property"
             },
             {
               "type": "string",
@@ -1371,7 +1506,8 @@
       "else": {
         "properties": {
           "value": {
-            "type": "number"
+            "type": "number",
+            "x-unit": "native_property"
           }
         }
       },
@@ -1392,7 +1528,8 @@
               "value": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1000
+                "maximum": 1000,
+                "x-unit": "linear_gain"
               }
             }
           }
@@ -1413,7 +1550,8 @@
               "value": {
                 "type": "number",
                 "minimum": -1,
-                "maximum": 1000
+                "maximum": 1000,
+                "x-unit": "linear_gain"
               }
             }
           }
@@ -1434,7 +1572,8 @@
               "value": {
                 "type": "integer",
                 "minimum": -1,
-                "maximum": 6143
+                "maximum": 6143,
+                "x-unit": "native_property"
               }
             }
           }
@@ -1455,7 +1594,8 @@
               "value": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 8
+                "maximum": 8,
+                "x-unit": "native_property"
               }
             }
           }
@@ -1476,7 +1616,8 @@
               "value": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 8192
+                "maximum": 8192,
+                "x-unit": "pixels"
               }
             }
           }
@@ -1497,11 +1638,16 @@
               "value": {
                 "type": "number",
                 "minimum": -2147483647,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "dependent"
               }
             }
           }
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.SetMediaTrackInfo_Value",
+        "reaper.GetSetMediaTrackInfo_String"
       ]
     },
     "outputSchema": {
@@ -1510,7 +1656,8 @@
         "value": {
           "oneOf": [
             {
-              "type": "number"
+              "type": "number",
+              "x-unit": "native_property"
             },
             {
               "type": "string",
@@ -1559,7 +1706,10 @@
       "required": [
         "track_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetTrackStateChunk"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1571,7 +1721,8 @@
         "byte_count": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 262144
+          "maximum": 262144,
+          "x-unit": "bytes"
         },
         "data_hex": {
           "type": "string",
@@ -1629,7 +1780,10 @@
         "data_hex",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetTrackStateChunk"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1641,7 +1795,8 @@
         "byte_count": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 262144
+          "maximum": 262144,
+          "x-unit": "bytes"
         },
         "revision": {
           "type": "string",
@@ -1684,7 +1839,11 @@
       "required": [
         "track_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSetTrackGroupMembership",
+        "reaper.GetSetTrackGroupMembershipHigh"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1727,12 +1886,14 @@
               "low": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 4294967295
+                "maximum": 4294967295,
+                "x-unit": "bitmask"
               },
               "high": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 4294967295
+                "maximum": 4294967295,
+                "x-unit": "bitmask"
               }
             },
             "required": [
@@ -1808,12 +1969,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "expected_revision": {
           "type": "string",
@@ -1829,7 +1992,11 @@
         "high",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSetTrackGroupMembership",
+        "reaper.GetSetTrackGroupMembershipHigh"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1870,12 +2037,14 @@
             "low": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 4294967295
+              "maximum": 4294967295,
+              "x-unit": "bitmask"
             },
             "high": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 4294967295
+              "maximum": 4294967295,
+              "x-unit": "bitmask"
             }
           },
           "required": [
@@ -1927,13 +2096,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -1946,7 +2117,11 @@
         "track_guid",
         "category"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetTrackNumSends",
+        "reaper.GetTrackSendInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1959,7 +2134,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "category": {
                 "type": "string",
@@ -1983,12 +2159,14 @@
                   "volume": {
                     "type": "number",
                     "minimum": 0,
-                    "description": "Linear send gain; 1 is unity."
+                    "description": "Linear send gain; 1 is unity.",
+                    "x-unit": "linear_gain"
                   },
                   "pan": {
                     "type": "number",
                     "minimum": -1,
-                    "maximum": 1
+                    "maximum": 1,
+                    "x-unit": "bipolar_normalized"
                   },
                   "mute": {
                     "type": "boolean"
@@ -2003,23 +2181,29 @@
                     "type": "integer"
                   },
                   "source_channels": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "channel_routing_encoding"
                   },
                   "destination_channels": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "channel_routing_encoding"
                   },
                   "midi_flags": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "bitmask"
                   },
                   "pan_law": {
                     "type": "number",
-                    "minimum": -1
+                    "minimum": -1,
+                    "x-unit": "linear_gain",
+                    "description": "A negative value selects the project pan law. A gain of 1 corresponds to 0 dB."
                   },
                   "automation_mode": {
                     "type": "integer"
                   },
                   "slot_hint": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "index"
                   }
                 },
                 "required": [],
@@ -2039,7 +2223,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -2089,12 +2274,14 @@
             "volume": {
               "type": "number",
               "minimum": 0,
-              "description": "Linear send gain; 1 is unity."
+              "description": "Linear send gain; 1 is unity.",
+              "x-unit": "linear_gain"
             },
             "pan": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "mute": {
               "type": "boolean"
@@ -2119,23 +2306,28 @@
               "type": "integer",
               "minimum": -1,
               "maximum": 2147483647,
-              "description": "I_SRCCHAN encoded channel offset/count, or -1 for no audio."
+              "description": "I_SRCCHAN encoded channel offset/count, or -1 for no audio.",
+              "x-unit": "channel_routing_encoding"
             },
             "destination_channels": {
               "type": "integer",
               "minimum": 0,
               "maximum": 2147483647,
-              "description": "I_DSTCHAN encoded channel offset and mono flag."
+              "description": "I_DSTCHAN encoded channel offset and mono flag.",
+              "x-unit": "channel_routing_encoding"
             },
             "midi_flags": {
               "type": "integer",
               "minimum": 0,
               "maximum": 4294967295,
-              "description": "I_MIDIFLAGS MIDI channel and bus mapping."
+              "description": "I_MIDIFLAGS MIDI channel and bus mapping.",
+              "x-unit": "bitmask"
             },
             "pan_law": {
               "type": "number",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "linear_gain",
+              "description": "A negative value selects the project pan law. A gain of 1 corresponds to 0 dB."
             },
             "automation_mode": {
               "type": "integer",
@@ -2145,7 +2337,8 @@
             "slot_hint": {
               "type": "integer",
               "minimum": -1,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             }
           },
           "required": [],
@@ -2183,7 +2376,11 @@
             "destination_track_guid"
           ]
         }
-      }
+      },
+      "x-reaper-apis": [
+        "reaper.CreateTrackSend",
+        "reaper.SetTrackSendInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2194,7 +2391,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "category": {
               "type": "string",
@@ -2218,12 +2416,14 @@
                 "volume": {
                   "type": "number",
                   "minimum": 0,
-                  "description": "Linear send gain; 1 is unity."
+                  "description": "Linear send gain; 1 is unity.",
+                  "x-unit": "linear_gain"
                 },
                 "pan": {
                   "type": "number",
                   "minimum": -1,
-                  "maximum": 1
+                  "maximum": 1,
+                  "x-unit": "bipolar_normalized"
                 },
                 "mute": {
                   "type": "boolean"
@@ -2238,23 +2438,29 @@
                   "type": "integer"
                 },
                 "source_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_routing_encoding"
                 },
                 "destination_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_routing_encoding"
                 },
                 "midi_flags": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "bitmask"
                 },
                 "pan_law": {
                   "type": "number",
-                  "minimum": -1
+                  "minimum": -1,
+                  "x-unit": "linear_gain",
+                  "description": "A negative value selects the project pan law. A gain of 1 corresponds to 0 dB."
                 },
                 "automation_mode": {
                   "type": "integer"
                 },
                 "slot_hint": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "index"
                 }
               },
               "required": [],
@@ -2309,7 +2515,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "properties": {
           "type": "object",
@@ -2317,12 +2524,14 @@
             "volume": {
               "type": "number",
               "minimum": 0,
-              "description": "Linear send gain; 1 is unity."
+              "description": "Linear send gain; 1 is unity.",
+              "x-unit": "linear_gain"
             },
             "pan": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "bipolar_normalized"
             },
             "mute": {
               "type": "boolean"
@@ -2347,23 +2556,28 @@
               "type": "integer",
               "minimum": -1,
               "maximum": 2147483647,
-              "description": "I_SRCCHAN encoded channel offset/count, or -1 for no audio."
+              "description": "I_SRCCHAN encoded channel offset/count, or -1 for no audio.",
+              "x-unit": "channel_routing_encoding"
             },
             "destination_channels": {
               "type": "integer",
               "minimum": 0,
               "maximum": 2147483647,
-              "description": "I_DSTCHAN encoded channel offset and mono flag."
+              "description": "I_DSTCHAN encoded channel offset and mono flag.",
+              "x-unit": "channel_routing_encoding"
             },
             "midi_flags": {
               "type": "integer",
               "minimum": 0,
               "maximum": 4294967295,
-              "description": "I_MIDIFLAGS MIDI channel and bus mapping."
+              "description": "I_MIDIFLAGS MIDI channel and bus mapping.",
+              "x-unit": "bitmask"
             },
             "pan_law": {
               "type": "number",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "linear_gain",
+              "description": "A negative value selects the project pan law. A gain of 1 corresponds to 0 dB."
             },
             "automation_mode": {
               "type": "integer",
@@ -2373,7 +2587,8 @@
             "slot_hint": {
               "type": "integer",
               "minimum": -1,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             }
           },
           "required": [],
@@ -2394,7 +2609,10 @@
         "properties",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetTrackSendInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2405,7 +2623,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "category": {
               "type": "string",
@@ -2429,12 +2648,14 @@
                 "volume": {
                   "type": "number",
                   "minimum": 0,
-                  "description": "Linear send gain; 1 is unity."
+                  "description": "Linear send gain; 1 is unity.",
+                  "x-unit": "linear_gain"
                 },
                 "pan": {
                   "type": "number",
                   "minimum": -1,
-                  "maximum": 1
+                  "maximum": 1,
+                  "x-unit": "bipolar_normalized"
                 },
                 "mute": {
                   "type": "boolean"
@@ -2449,23 +2670,29 @@
                   "type": "integer"
                 },
                 "source_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_routing_encoding"
                 },
                 "destination_channels": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "channel_routing_encoding"
                 },
                 "midi_flags": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "bitmask"
                 },
                 "pan_law": {
                   "type": "number",
-                  "minimum": -1
+                  "minimum": -1,
+                  "x-unit": "linear_gain",
+                  "description": "A negative value selects the project pan law. A gain of 1 corresponds to 0 dB."
                 },
                 "automation_mode": {
                   "type": "integer"
                 },
                 "slot_hint": {
-                  "type": "integer"
+                  "type": "integer",
+                  "x-unit": "index"
                 }
               },
               "required": [],
@@ -2520,7 +2747,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -2535,7 +2763,10 @@
         "index",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.RemoveTrackSend"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2574,13 +2805,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -2590,7 +2823,10 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.EnumInstalledFX"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2619,7 +2855,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -2667,13 +2904,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -2686,7 +2925,13 @@
         "track_guid",
         "chain"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_GetCount",
+        "reaper.TrackFX_GetRecCount",
+        "reaper.TrackFX_GetFXGUID",
+        "reaper.TrackFX_GetNamedConfigParm"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2703,7 +2948,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "name": {
                 "type": "string"
@@ -2728,24 +2974,28 @@
               "parameter_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "child_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "preset": {
                 "type": "string"
               },
               "preset_index": {
                 "type": "integer",
-                "minimum": -1
+                "minimum": -1,
+                "x-unit": "index"
               },
               "preset_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               }
             },
             "required": [
@@ -2769,7 +3019,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -2810,13 +3061,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -2829,7 +3082,12 @@
         "track_guid",
         "fx_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_GetNumParams",
+        "reaper.TrackFX_GetParamNormalized",
+        "reaper.TrackFX_GetParamIdent"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2842,7 +3100,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "ident": {
                 "type": "string"
@@ -2853,7 +3112,8 @@
               "normalized": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "normalized"
               },
               "formatted": {
                 "type": "string"
@@ -2874,7 +3134,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -2921,7 +3182,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "ident": {
           "type": "string",
@@ -2942,7 +3204,10 @@
         "ident",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_AddByName"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -2957,7 +3222,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "name": {
               "type": "string"
@@ -2982,24 +3248,28 @@
             "parameter_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "child_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "preset": {
               "type": "string"
             },
             "preset_index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "preset_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             }
           },
           "required": [
@@ -3063,7 +3333,10 @@
         "fx_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_Delete"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3119,7 +3392,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "mode": {
           "type": "string",
@@ -3143,7 +3417,10 @@
         "mode",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_CopyToTrack"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3158,7 +3435,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "name": {
               "type": "string"
@@ -3183,24 +3461,28 @@
             "parameter_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "child_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "preset": {
               "type": "string"
             },
             "preset_index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "preset_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             }
           },
           "required": [
@@ -3267,7 +3549,8 @@
         "preset_index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -3309,7 +3592,16 @@
           "preset",
           "preset_index"
         ]
-      }
+      },
+      "x-reaper-apis": [
+        "reaper.TrackFX_GetOffline",
+        "reaper.TrackFX_GetPreset",
+        "reaper.TrackFX_GetPresetIndex",
+        "reaper.TrackFX_SetEnabled",
+        "reaper.TrackFX_SetOffline",
+        "reaper.TrackFX_SetPreset",
+        "reaper.TrackFX_SetPresetByIndex"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3324,7 +3616,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "name": {
               "type": "string"
@@ -3349,24 +3642,28 @@
             "parameter_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "child_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "preset": {
               "type": "string"
             },
             "preset_index": {
               "type": "integer",
-              "minimum": -1
+              "minimum": -1,
+              "x-unit": "index"
             },
             "preset_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             }
           },
           "required": [
@@ -3426,7 +3723,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "ident": {
                 "type": "string",
@@ -3436,7 +3734,8 @@
               "normalized": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "normalized"
               }
             },
             "required": [
@@ -3461,7 +3760,10 @@
         "parameters",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_SetParamNormalized"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3474,7 +3776,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "ident": {
                 "type": "string"
@@ -3485,7 +3788,8 @@
               "normalized": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "normalized"
               },
               "formatted": {
                 "type": "string"
@@ -3551,7 +3855,10 @@
         "track_guid",
         "chain"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetTrackStateChunk"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3616,7 +3923,10 @@
         "chain_text",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetTrackStateChunk"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3624,7 +3934,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -3678,7 +3989,10 @@
         "fx_guid",
         "key"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_GetNamedConfigParm"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3747,7 +4061,10 @@
         "value",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_SetNamedConfigParm"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3801,7 +4118,8 @@
         "pin": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "bank": {
           "type": "integer",
@@ -3822,7 +4140,10 @@
         "direction",
         "pin"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_GetPinMappings"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3830,12 +4151,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "revision": {
           "type": "string",
@@ -3882,7 +4205,8 @@
         "pin": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "bank": {
           "type": "integer",
@@ -3893,12 +4217,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "expected_revision": {
           "type": "string",
@@ -3916,7 +4242,10 @@
         "high",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TrackFX_SetPinMappings"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3924,12 +4253,14 @@
         "low": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "high": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 4294967295
+          "maximum": 4294967295,
+          "x-unit": "bitmask"
         },
         "revision": {
           "type": "string",
@@ -3966,13 +4297,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -3984,7 +4317,12 @@
       "required": [
         "track_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTrackEnvelopes",
+        "reaper.GetTrackEnvelope",
+        "reaper.GetEnvelopeName"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4004,7 +4342,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "scaling_mode": {
                 "type": "integer",
@@ -4013,12 +4352,14 @@
               "point_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "automation_item_count": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "count"
               },
               "active": {
                 "type": "boolean"
@@ -4053,7 +4394,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -4136,6 +4478,9 @@
             "show_lane"
           ]
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.GetSetEnvelopeInfo_String"
       ]
     },
     "outputSchema": {
@@ -4154,7 +4499,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "scaling_mode": {
               "type": "integer",
@@ -4163,12 +4509,14 @@
             "point_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "automation_item_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "active": {
               "type": "boolean"
@@ -4234,7 +4582,8 @@
         "parameter_index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -4249,7 +4598,12 @@
         "parameter_index",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTrackEnvelopes",
+        "reaper.GetFXEnvelope",
+        "reaper.TrackFX_GetNumParams"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4267,7 +4621,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "scaling_mode": {
               "type": "integer",
@@ -4276,12 +4631,14 @@
             "point_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "automation_item_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "count"
             },
             "active": {
               "type": "boolean"
@@ -4349,19 +4706,22 @@
           "minimum": -1,
           "maximum": 2147483647,
           "default": -1,
-          "description": "-1 addresses underlying envelope points. Nonnegative values select a visible automation item instance by current index."
+          "description": "-1 addresses underlying envelope points. Nonnegative values select a visible automation item instance by current index.",
+          "x-unit": "index"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -4374,7 +4734,11 @@
         "track_guid",
         "envelope_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetEnvelopePointEx",
+        "reaper.CountEnvelopePointsEx"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4387,14 +4751,17 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "time_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "value": {
                 "type": "number",
-                "description": "Native envelope point value in the envelope scaling mode."
+                "description": "Native envelope point value in the envelope scaling mode.",
+                "x-unit": "native_envelope_value"
               },
               "shape": {
                 "type": "integer",
@@ -4405,7 +4772,8 @@
               "tension": {
                 "type": "number",
                 "minimum": -1,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "bipolar_normalized"
               },
               "selected": {
                 "type": "boolean"
@@ -4427,7 +4795,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -4469,7 +4838,8 @@
           "minimum": -1,
           "maximum": 2147483647,
           "default": -1,
-          "description": "-1 addresses underlying envelope points. Nonnegative values select a visible automation item instance by current index."
+          "description": "-1 addresses underlying envelope points. Nonnegative values select a visible automation item instance by current index.",
+          "x-unit": "index"
         },
         "insert": {
           "type": "array",
@@ -4477,11 +4847,13 @@
             "type": "object",
             "properties": {
               "time_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "value": {
                 "type": "number",
-                "description": "Native envelope point value in the envelope scaling mode."
+                "description": "Native envelope point value in the envelope scaling mode.",
+                "x-unit": "native_envelope_value"
               },
               "shape": {
                 "type": "integer",
@@ -4492,7 +4864,8 @@
               "tension": {
                 "type": "number",
                 "minimum": -1,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "bipolar_normalized"
               },
               "selected": {
                 "type": "boolean"
@@ -4518,14 +4891,17 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "time_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "value": {
                 "type": "number",
-                "description": "Native envelope point value in the envelope scaling mode."
+                "description": "Native envelope point value in the envelope scaling mode.",
+                "x-unit": "native_envelope_value"
               },
               "shape": {
                 "type": "integer",
@@ -4536,7 +4912,8 @@
               "tension": {
                 "type": "number",
                 "minimum": -1,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "bipolar_normalized"
               },
               "selected": {
                 "type": "boolean"
@@ -4560,7 +4937,8 @@
           "items": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 2147483647
+            "maximum": 2147483647,
+            "x-unit": "index"
           },
           "maxItems": 1024,
           "minItems": 0,
@@ -4610,6 +4988,12 @@
             }
           }
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.InsertEnvelopePointEx",
+        "reaper.SetEnvelopePointEx",
+        "reaper.DeleteEnvelopePointEx",
+        "reaper.Envelope_SortPointsEx"
       ]
     },
     "outputSchema": {
@@ -4618,17 +5002,20 @@
         "inserted": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "updated": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "deleted": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -4670,13 +5057,15 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 2147483647,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -4689,7 +5078,11 @@
         "track_guid",
         "envelope_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountAutomationItems",
+        "reaper.GetSetAutomationItemInfo"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4702,7 +5095,8 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "pool_id": {
                 "type": "integer",
@@ -4710,28 +5104,34 @@
                 "maximum": 2147483647
               },
               "position_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "length_seconds": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "exclusiveMinimum": 0,
+                "x-unit": "seconds"
               },
               "start_offset_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "playrate": {
                 "type": "number",
-                "exclusiveMinimum": 0
+                "exclusiveMinimum": 0,
+                "x-unit": "ratio"
               },
               "baseline": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "normalized"
               },
               "amplitude": {
                 "type": "number",
                 "minimum": -1,
-                "maximum": 1
+                "maximum": 1,
+                "x-unit": "ratio"
               },
               "loop_source": {
                 "type": "boolean"
@@ -4744,7 +5144,8 @@
               },
               "pool_length_qn": {
                 "type": "number",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "quarter_notes"
               },
               "pool_name": {
                 "type": "string"
@@ -4773,7 +5174,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -4811,11 +5213,13 @@
           "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
         },
         "position_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "length_seconds": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "x-unit": "seconds"
         },
         "pool_id": {
           "type": "integer",
@@ -4837,7 +5241,10 @@
         "length_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.InsertAutomationItem"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -4848,7 +5255,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "pool_id": {
               "type": "integer",
@@ -4856,28 +5264,34 @@
               "maximum": 2147483647
             },
             "position_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "length_seconds": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "seconds"
             },
             "start_offset_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "playrate": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "ratio"
             },
             "baseline": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "amplitude": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "ratio"
             },
             "loop_source": {
               "type": "boolean"
@@ -4890,7 +5304,8 @@
             },
             "pool_length_qn": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "quarter_notes"
             },
             "pool_name": {
               "type": "string"
@@ -4950,34 +5365,41 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "properties": {
           "type": "object",
           "properties": {
             "position_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "length_seconds": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "seconds"
             },
             "start_offset_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "playrate": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "ratio"
             },
             "baseline": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "amplitude": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "ratio"
             },
             "loop_source": {
               "type": "boolean"
@@ -4990,7 +5412,8 @@
             },
             "pool_length_qn": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "quarter_notes"
             },
             "pool_name": {
               "type": "string",
@@ -5016,7 +5439,11 @@
         "properties",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSetAutomationItemInfo",
+        "reaper.GetSetAutomationItemInfo_String"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -5027,7 +5454,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "pool_id": {
               "type": "integer",
@@ -5035,28 +5463,34 @@
               "maximum": 2147483647
             },
             "position_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "length_seconds": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "seconds"
             },
             "start_offset_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "playrate": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "x-unit": "ratio"
             },
             "baseline": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "normalized"
             },
             "amplitude": {
               "type": "number",
               "minimum": -1,
-              "maximum": 1
+              "maximum": 1,
+              "x-unit": "ratio"
             },
             "loop_source": {
               "type": "boolean"
@@ -5069,7 +5503,8 @@
             },
             "pool_length_qn": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "quarter_notes"
             },
             "pool_name": {
               "type": "string"

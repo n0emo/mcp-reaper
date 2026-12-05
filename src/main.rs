@@ -1,4 +1,5 @@
 mod bridge;
+mod inventory;
 mod mcp;
 mod tools;
 

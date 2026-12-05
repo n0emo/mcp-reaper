@@ -259,13 +259,36 @@ function tools.set_project_properties(project, args)
     end)
 end
 
-function tools.convert_project_time(project, args)
-    check(common.finite(args.position), "Expected a finite position.")
-    if args.unit == "seconds" then
-        return {seconds = args.position, quarter_notes = reaper.TimeMap2_timeToQN(project, args.position)}
+local function project_sample_rate(project)
+    local rate
+    if reaper.GetSetProjectInfo(project, "PROJECT_SRATE_USE", 0, false) ~= 0 then
+        rate = reaper.GetSetProjectInfo(project, "PROJECT_SRATE", 0, false)
+    elseif reaper.format_timestr_len and reaper.EnumProjects(-1) == project then
+        -- Sample formatting uses the active tab and returns its effective rate for a one-second span.
+        rate = tonumber(reaper.format_timestr_len(1, "", 0, 4))
     end
-    check(args.unit == "quarter_notes", "Expected seconds or quarter_notes.")
-    return {quarter_notes = args.position, seconds = reaper.TimeMap2_QNToTime(project, args.position)}
+    if common.finite(rate) and rate > 0 then return rate end
+end
+
+function tools.convert_project_time(project, args)
+    local position, unit = args.position, args.unit
+    check(common.finite(position), "Expected a finite position.")
+    local rate = project_sample_rate(project)
+    local time, quarter_notes
+    if unit == "quarter_notes" then
+        quarter_notes = position
+        time = reaper.TimeMap2_QNToTime(project, position)
+    elseif unit == "samples" then
+        check(rate, "The effective sample rate is unavailable for the requested REAPER project.")
+        time = position / rate
+    else
+        check(unit == "seconds", "Expected seconds, quarter_notes or samples.")
+        time = position
+    end
+    local result = {seconds = time, quarter_notes = quarter_notes or reaper.TimeMap2_timeToQN(project, time)}
+    local samples = unit == "samples" and position or rate and time * rate
+    if common.finite(samples) then result.samples, result.sample_rate_hz = samples, rate end
+    return result
 end
 
 local function project_path(path)

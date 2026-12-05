@@ -18,7 +18,7 @@ MCP client  <-- stdio -->  Rust executable
 
 ## Install
 
-Use REAPER 7.86 or newer for the v0.1.4 tool surface. The native suites qualify REAPER 7.86;
+Use REAPER 7.86 or newer for the v0.1.5 tool surface. The native suites qualify REAPER 7.86;
 older installations may lack APIs used by the new tools.
 
 Download the package for your operating system and CPU from
@@ -153,6 +153,12 @@ Native scripts use their own state, so bridge resource handles cannot cross into
 
 Read [the discovery and native script reference](docs/v014-tools.md) for local help discovery,
 provider detection, callback contexts, cancellation and recovery boundaries.
+
+Version 0.1.5 retains inventory snapshots across bridge sessions, compares signatures and deprecation evidence,
+and accepts declarative module manifests with object, operation and context filters. Schemas expose quantity units
+and representative underlying ReaScript APIs. Journaled edit requests recover outcomes after client timeouts;
+supported project edits can share one undo group. Context-aware actions and explicit extension adapters report
+their installed-provider requirements. Read [the v0.1.5 guide](docs/v015-tools.md) for contracts and examples.
 
 ### Project name
 
@@ -296,6 +302,7 @@ just test-runtime
 just test-timeline
 just test-workflows
 just test-native
+just test-v015
 ```
 
 The `justfile` lists common tasks and separates related recipes with blank lines.
@@ -313,7 +320,9 @@ the executable; c3c supplies the target system libraries. SDKs are build inputs
 and are not included in application packages.
 
 Release publication also requires isolated real-REAPER 7.86 integration suites on Linux x86_64 and aarch64.
-Windows and macOS packages remain cross-build qualified until their native runtime suites are recorded.
+Native macOS ARM64 REAPER 7.86 checks cover the recorded inventory, timeline, editing, action and provider scenarios;
+see [qualification evidence](TODO.md). Windows packages have cross-build checks and a reported manual smoke test.
+Full platform qualification, plug-in UI coverage and hardware workflows remain profile-specific.
 
 The current server implements a deliberately small MCP stdio surface with
 `serde_json`. Future features and protocol work are tracked in [TODO.md](TODO.md).

@@ -16,17 +16,25 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTrackMediaItems",
+        "reaper.CountTakes",
+        "reaper.GetTake",
+        "reaper.TakeIsMIDI"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -55,11 +63,13 @@
                 "type": "boolean"
               },
               "start_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "length_seconds": {
                 "type": "number",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "seconds"
               },
               "loop_source": {
                 "type": "boolean"
@@ -81,7 +91,8 @@
         },
         "total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         }
       },
       "required": [
@@ -111,7 +122,12 @@
       "required": [
         "take_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetMediaItemTakeInfo_Value",
+        "reaper.MIDI_GetAllEvts",
+        "reaper.MIDI_CountEvts"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -135,25 +151,30 @@
           "type": "boolean"
         },
         "start_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "length_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "loop_source": {
           "type": "boolean"
         },
         "source_start_offset_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "playrate": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "ratio"
         },
         "source_end_ppq": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 9007199254740991
+          "maximum": 9007199254740991,
+          "x-unit": "midi_ticks"
         },
         "revision": {
           "type": "string",
@@ -162,15 +183,18 @@
         },
         "note_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "channel_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "midi_events"
         },
         "text_sysex_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         }
       },
       "required": [
@@ -221,7 +245,9 @@
         "positions": {
           "type": "array",
           "items": {
-            "type": "number"
+            "type": "number",
+            "x-unit": "dependent",
+            "description": "Each position uses the unit selected by the unit field."
           },
           "minItems": 1,
           "maxItems": 1024
@@ -232,7 +258,14 @@
         "unit",
         "positions"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.MIDI_GetPPQPosFromProjQN",
+        "reaper.MIDI_GetPPQPosFromProjTime",
+        "reaper.MIDI_GetProjQNFromPPQPos",
+        "reaper.MIDI_GetProjTimeFromPPQPos",
+        "reaper.TimeMap2_timeToQN"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -247,16 +280,20 @@
             "type": "object",
             "properties": {
               "ppq": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "midi_ticks"
               },
               "project_qn": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "quarter_notes"
               },
               "project_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "item_qn": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "quarter_notes"
               }
             },
             "required": [
@@ -310,20 +347,27 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "default": 0
+          "default": 0,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 256,
-          "default": 128
+          "default": 128,
+          "x-unit": "count"
         }
       },
       "required": [
         "take_guid",
         "kind"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.MIDI_GetNote",
+        "reaper.MIDI_GetCC",
+        "reaper.MIDI_GetTextSysexEvt"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -347,7 +391,8 @@
         },
         "total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "events": {
           "type": "array",
@@ -375,28 +420,34 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "x-unit": "index"
                   },
                   "start_ppq": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "midi_ticks"
                   },
                   "end_ppq": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "midi_ticks"
                   },
                   "channel": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16
+                    "maximum": 16,
+                    "x-unit": "midi_channel_1_based"
                   },
                   "pitch": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_note_number"
                   },
                   "velocity": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_velocity"
                   },
                   "selected": {
                     "type": "boolean"
@@ -432,10 +483,12 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "x-unit": "index"
                   },
                   "ppq": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "midi_ticks"
                   },
                   "status": {
                     "type": "integer",
@@ -446,22 +499,26 @@
                       208,
                       224
                     ],
-                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend."
+                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend.",
+                    "x-unit": "midi_status"
                   },
                   "channel": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16
+                    "maximum": 16,
+                    "x-unit": "midi_channel_1_based"
                   },
                   "data1": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_data_byte"
                   },
                   "data2": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_data_byte"
                   },
                   "shape": {
                     "type": "integer",
@@ -472,7 +529,8 @@
                   "tension": {
                     "type": "number",
                     "minimum": -1,
-                    "maximum": 1
+                    "maximum": 1,
+                    "x-unit": "bipolar_normalized"
                   },
                   "selected": {
                     "type": "boolean"
@@ -510,10 +568,12 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "x-unit": "index"
                   },
                   "ppq": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-unit": "midi_ticks"
                   },
                   "type": {
                     "type": "integer",
@@ -606,7 +666,8 @@
           "type": "array",
           "items": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "x-unit": "index"
           },
           "maxItems": 1024,
           "uniqueItems": true
@@ -632,27 +693,32 @@
                   "start_ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "end_ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "channel": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16
+                    "maximum": 16,
+                    "x-unit": "midi_channel_1_based"
                   },
                   "pitch": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_note_number"
                   },
                   "velocity": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_velocity"
                   },
                   "selected": {
                     "type": "boolean"
@@ -680,32 +746,38 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "x-unit": "index"
                   },
                   "start_ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "end_ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "channel": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16
+                    "maximum": 16,
+                    "x-unit": "midi_channel_1_based"
                   },
                   "pitch": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_note_number"
                   },
                   "velocity": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_velocity"
                   },
                   "selected": {
                     "type": "boolean"
@@ -742,7 +814,8 @@
                   "ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "status": {
                     "type": "integer",
@@ -753,22 +826,26 @@
                       208,
                       224
                     ],
-                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend."
+                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend.",
+                    "x-unit": "midi_status"
                   },
                   "channel": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16
+                    "maximum": 16,
+                    "x-unit": "midi_channel_1_based"
                   },
                   "data1": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_data_byte"
                   },
                   "data2": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_data_byte"
                   },
                   "shape": {
                     "type": "integer",
@@ -779,7 +856,8 @@
                   "tension": {
                     "type": "number",
                     "minimum": -1,
-                    "maximum": 1
+                    "maximum": 1,
+                    "x-unit": "bipolar_normalized"
                   },
                   "selected": {
                     "type": "boolean"
@@ -809,7 +887,8 @@
                           "enum": [
                             192,
                             208
-                          ]
+                          ],
+                          "x-unit": "midi_status"
                         }
                       }
                     },
@@ -865,12 +944,14 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "x-unit": "index"
                   },
                   "ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "status": {
                     "type": "integer",
@@ -881,22 +962,26 @@
                       208,
                       224
                     ],
-                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend."
+                    "description": "Decimal MIDI status high nibble without the channel: 160 poly pressure, 176 CC, 192 program, 208 channel pressure, 224 pitch bend.",
+                    "x-unit": "midi_status"
                   },
                   "channel": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 16
+                    "maximum": 16,
+                    "x-unit": "midi_channel_1_based"
                   },
                   "data1": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_data_byte"
                   },
                   "data2": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 127
+                    "maximum": 127,
+                    "x-unit": "midi_data_byte"
                   },
                   "shape": {
                     "type": "integer",
@@ -907,7 +992,8 @@
                   "tension": {
                     "type": "number",
                     "minimum": -1,
-                    "maximum": 1
+                    "maximum": 1,
+                    "x-unit": "bipolar_normalized"
                   },
                   "selected": {
                     "type": "boolean"
@@ -938,7 +1024,8 @@
                           "enum": [
                             192,
                             208
-                          ]
+                          ],
+                          "x-unit": "midi_status"
                         }
                       }
                     },
@@ -1002,7 +1089,8 @@
                   "ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "type": {
                     "type": "integer",
@@ -1055,12 +1143,14 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "x-unit": "index"
                   },
                   "ppq": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "x-unit": "midi_ticks"
                   },
                   "type": {
                     "type": "integer",
@@ -1141,6 +1231,18 @@
             }
           }
         }
+      ],
+      "x-reaper-apis": [
+        "reaper.MIDI_InsertNote",
+        "reaper.MIDI_SetNote",
+        "reaper.MIDI_DeleteNote",
+        "reaper.MIDI_InsertCC",
+        "reaper.MIDI_SetCC",
+        "reaper.MIDI_DeleteCC",
+        "reaper.MIDI_InsertTextSysexEvt",
+        "reaper.MIDI_SetTextSysexEvt",
+        "reaper.MIDI_DeleteTextSysexEvt",
+        "reaper.MIDI_Sort"
       ]
     },
     "outputSchema": {
@@ -1157,15 +1259,18 @@
         },
         "inserted_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "updated_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "deleted_count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         }
       },
       "required": [
@@ -1198,7 +1303,10 @@
       "required": [
         "take_guid"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.MIDI_GetAllEvts"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1215,7 +1323,8 @@
         "byte_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 262144
+          "maximum": 262144,
+          "x-unit": "bytes"
         },
         "data_hex": {
           "type": "string",
@@ -1265,7 +1374,10 @@
         "expected_revision",
         "data_hex"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.MIDI_SetAllEvts"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1282,7 +1394,8 @@
         "byte_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 262144
+          "maximum": 262144,
+          "x-unit": "bytes"
         }
       },
       "required": [

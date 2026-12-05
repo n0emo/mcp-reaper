@@ -1,9 +1,10 @@
-local json, check, runtime, common = ...
+local json, check, runtime, common, submodule, store = ...
 local handlers = {}
-local current, preferred_help_path
+local current
 local build = reaper.GetAppVersion()
 local max_help_bytes = 16 * 1024 * 1024
 local max_action_index = 100000
+local max_page_bytes = 3 * 1024 * 1024
 
 local function trim(value)
     return value:match("^%s*(.-)%s*$")
@@ -81,19 +82,41 @@ local function elements(span, is_result)
     return output
 end
 
-local function descriptor(line, standard)
-    local signature = decode_html(line)
+local function descriptor(signature, standard)
+    signature = trim(signature)
     if #signature > 2048 then return nil end
     local prefix, qualified, arguments = signature:match("^(.-)([%w_.{}]+)(%b())$")
     if not qualified then return nil end
     qualified = qualified:gsub("[{}]", "")
-    if not qualified:match("^reaper%.") and not qualified:match("^gfx%.") then return nil end
     local returns = trim(prefix):gsub("%s*=$", "")
     returns = returns ~= "" and returns or nil
     arguments = arguments:sub(2, -2)
     return qualified, {signature = signature, arguments = arguments, returns = returns or json.null,
         parameters = elements(arguments, false) or json.null,
         results = returns and (elements(returns, true) or json.null) or (standard and json.array() or json.null)}
+end
+
+local history = submodule("mcp_reaper_discovery_history.lua", json, check, store)
+local manifests = submodule("mcp_reaper_discovery_manifests.lua", json, check, fnv1a64, function(signature)
+    return descriptor(signature, true)
+end)
+
+local function help_deprecation(block)
+    local fragment = block:gsub([=[<div class=["'][cepl]_func["']>.-</div>]=], "")
+    for line in (fragment .. "<br>"):gmatch("(.-)<[bB][rR]%s*/?>") do
+        local decoded = decode_html(line)
+        local lower = decoded:lower()
+        local marker = lower:match("^deprecated%f[%A]()") or lower:match("[%.%)]%s+deprecated%f[%A]()")
+            or lower:match("%f[%a]is%s+deprecated%f[%A]()")
+        if marker then
+            local replacement
+            for anchor in line:gmatch([=[href=["']#([%w_]+)["']]=]) do
+                if replacement and replacement ~= anchor then replacement = nil; break end
+                replacement = anchor
+            end
+            return {message = text(decoded:sub(1, 512)), replacement = replacement and "reaper." .. replacement or nil}
+        end
+    end
 end
 
 local function load_help(path)
@@ -106,23 +129,40 @@ local function load_help(path)
     if not generated_build or trim(generated_build) ~= build then
         return nil, "ReaScript help does not identify the running REAPER build."
     end
-    local entries, duplicates = {}, {}
-    for line in bytes:gmatch("Lua:%s*</span>%s*<code>(.-)</code>") do
-        local qualified, entry = descriptor(line, true)
-        if qualified then
-            if entries[qualified] and entries[qualified].signature ~= entry.signature then duplicates[qualified] = true end
-            entries[qualified] = entry
+    local entries = {}
+    local function collect(pattern, standard)
+        for line in bytes:gmatch(pattern) do
+            local qualified, entry = descriptor(decode_html(line), standard)
+            if qualified and (qualified:match("^reaper%.") or qualified:match("^gfx%.")) then
+                local item = entries[qualified]
+                if not item then
+                    item = {declaration = entry, signatures = json.array()}
+                    entries[qualified] = item
+                end
+                local seen = false
+                for _, candidate in ipairs(item.signatures) do seen = seen or candidate.signature == entry.signature end
+                if not seen then
+                    if #item.signatures > 0 then item.declaration = nil end
+                    if #item.signatures < 8 then
+                        item.signatures[#item.signatures + 1] = {source = "local_help", signature = entry.signature}
+                    end
+                end
+            end
         end
     end
-    for line in bytes:gmatch("Lua:%s*<code>(.-)</code>") do
-        local qualified, entry = descriptor(line)
-        if qualified then
-            if entries[qualified] and entries[qualified].signature ~= entry.signature then duplicates[qualified] = true end
-            entries[qualified] = entry
-        end
-    end
-    for qualified in pairs(duplicates) do entries[qualified] = nil end
+    collect("Lua:%s*</span>%s*<code>(.-)</code>", true)
+    collect("Lua:%s*<code>(.-)</code>", false)
     if not entries["reaper.GetAppVersion"] then return nil, "No supported Lua signature catalog was found in ReaScript help." end
+    local last_name, last_end
+    local function deprecation(name, start, finish)
+        local entry = entries["reaper." .. name] or entries[name]
+        if entry then entry.deprecated = help_deprecation(bytes:sub(start, finish)) end
+    end
+    for start, name, finish in bytes:gmatch([[()<a name=["']([%w_.]+)["']><hr[^>]*></a>()]]) do
+        if last_name then deprecation(last_name, last_end, start - 1) end
+        last_name, last_end = name, finish
+    end
+    if last_name then deprecation(last_name, last_end) end
     return {entries = entries, provenance = {source = "local_help", reaper_build = build,
         help_build = trim(generated_build), digest = fnv1a64(bytes), help_path = text(path)}}
 end
@@ -153,12 +193,12 @@ local extensions = {
         plugin = "^reaper_js_reascriptapi", probes = {"JS_ReaScriptAPI_Version", "JS_Window_Find"}, version = "JS_ReaScriptAPI_Version"},
     {id = "reaimgui", name = "ReaImGui", prefixes = {"ImGui_"},
         plugin = "^reaper_imgui", probes = {"ImGui_GetVersion", "ImGui_CreateContext"},
-        version = "ImGui_GetVersion", version_index = 3},
+        version = "ImGui_GetVersion", version_return = 3},
     {id = "reapack", name = "ReaPack", prefixes = {"ReaPack_"},
         plugin = "^reaper_reapack", probes = {"ReaPack_GetVersion", "ReaPack_GetOwner"}, version = "ReaPack_GetVersion"},
 }
 
-local function collect_extensions()
+local function collect_extensions(manifest)
     local rows = {}
     for _, spec in ipairs(extensions) do
         local evidence = json.array()
@@ -168,7 +208,7 @@ local function collect_extensions()
         local version = json.null
         if type(reaper[spec.version]) == "function" then
             local result = table.pack(pcall(reaper[spec.version]))
-            local value = result[spec.version_index or 2]
+            local value = result[(spec.version_return or 1) + 1]
             if result[1] and ((type(value) == "string" and value ~= "") or type(value) == "number") then
                 version = text(tostring(value))
             end
@@ -204,6 +244,15 @@ local function collect_extensions()
             row.evidence[#row.evidence + 1] = "file:" .. text(directory .. "/" .. name)
         end
     end
+    for _, module in ipairs(manifest.modules) do
+        local row = rows[module.id]
+        if not row then
+            row = {id = module.id, name = module.name, available = false, installed = false, api_count = 0,
+                version = json.null, evidence = json.array()}
+            rows[module.id] = row
+        end
+        row.evidence[#row.evidence + 1] = "manifest:" .. module.path
+    end
     return rows
 end
 
@@ -237,24 +286,87 @@ local function array_method(sample, name)
 end
 
 local lifecycle = {atexit = true, defer = true, runloop = true, set_action_options = true}
-local function collect_apis(help, ext)
+local objects = {
+    {"track-fx", {"TrackFX"}}, {"take-fx", {"TakeFX"}}, {"midi-editor", {"MIDIEditor"}}, {"midi", {"MIDI"}},
+    {"take", {"MediaItemTake", "Take", "ActiveTake"}}, {"item", {"MediaItem", "SelectedMediaItem"}},
+    {"track", {"MediaTrack", "SelectedTrack", "MasterTrack", "Track"}}, {"audio-accessor", {"AudioAccessor"}},
+    {"envelope", {"TrackEnvelope", "Envelope", "AutomationItem"}}, {"project", {"Project", "Proj", "Tempo", "TimeMap"}},
+    {"application", {"AppVersion", "OS", "ResourcePath", "ExePath"}}, {"action", {"NamedCommand", "Main_OnCommand", "Section"}},
+}
+local operations = {
+    {"read-write", {"GetSet"}}, {"read", {"Get", "Count", "Is", "Has"}}, {"list", {"Enum"}},
+    {"create", {"Create", "Add", "Insert", "new_"}}, {"write", {"Set", "Update", "Move"}},
+    {"delete", {"Delete", "Remove", "Destroy"}},
+}
+
+local function prefixed(name, groups)
+    for _, group in ipairs(groups) do
+        for _, prefix in ipairs(group[2]) do
+            if name:sub(1, #prefix) == prefix then return group[1], name:sub(#prefix + 1) end
+        end
+    end
+    return nil, name
+end
+
+local function classification(namespace, name, callable, available, module)
+    local operation, rest = prefixed(name, operations)
+    local object = namespace == "gfx" and "graphics" or namespace == "reaper.array" and "array" or prefixed(rest, objects)
+    local contexts = json.array()
+    if available then
+        if callable then contexts[#contexts + 1] = "bridge" end
+        contexts[#contexts + 1] = "native-script"
+        if namespace == "gfx" then contexts[#contexts + 1] = "graphics" end
+        if object == "midi-editor" then contexts[#contexts + 1] = "midi-editor" end
+    end
+    if module then
+        return module.object or object or json.null, module.operation or operation or json.null, module.contexts or contexts
+    end
+    return object or json.null, operation or json.null, contexts
+end
+
+local supported_namespaces = {reaper = true, gfx = true, ["reaper.array"] = true}
+local function collect_apis(help, ext, manifest)
     local rows = {}
     local runtime_provenance = {source = "runtime", reaper_build = build, help_build = json.null,
         digest = json.null, help_path = json.null}
     local function add(namespace, name, available)
         local qualified = namespace .. "." .. name
-        local provider = namespace == "reaper" and classify(name, ext) or "reaper"
-        local discovered = help and help.entries[qualified]
+        local provider = namespace == "reaper" and classify(name, ext) or supported_namespaces[namespace] and "reaper" or "unknown"
+        local adapter = runtime.api_adapter(namespace, name)
+        local installed = help and help.entries[qualified]
+        local supplied = manifest.entries[qualified]
+        local metadata = supplied and supplied.metadata
+        if adapter and provider == "unknown" then provider = adapter.provider end
+        if supplied and provider == "unknown" then provider = supplied.module.id end
         local row = {namespace = namespace, name = name, provider = provider, available = available,
-            callable = available and (namespace ~= "reaper" or not lifecycle[name]), call_limitation = json.null,
+            callable = available and supported_namespaces[namespace] == true and (namespace ~= "reaper" or not lifecycle[name]),
+            call_limitation = json.null,
             signature = json.null, arguments = json.null, returns = json.null, parameters = json.null,
-            results = json.null, provenance = runtime_provenance}
-        if discovered then
-            for key, value in pairs(discovered) do row[key] = value end
-            row.provenance = help.provenance
+            results = json.null, provenance = installed and help.provenance or runtime_provenance,
+            signature_discrepancies = json.array(), examples = metadata and metadata.examples or json.array(),
+            deprecated = installed and installed.deprecated or metadata and metadata.deprecated or json.null,
+            adapter = adapter or json.null}
+        row.object, row.operation, row.contexts = classification(namespace, name, row.callable, available, metadata)
+        local declaration = installed and installed.declaration or not installed and supplied and supplied.declaration
+        if declaration then for key, value in pairs(declaration) do row[key] = value end end
+        if supplied then
+            local provenance = {}
+            for key, value in pairs(row.provenance) do provenance[key] = value end
+            if not installed then provenance.source = "module_manifest" end
+            provenance.manifest_path = supplied.module.path
+            provenance.manifest_digest = supplied.module.digest
+            row.provenance = provenance
+        end
+        local custom = supplied and supplied.declaration
+        if installed and (#installed.signatures > 1 or custom and installed.signatures[1].signature ~= custom.signature) then
+            for _, candidate in ipairs(installed.signatures) do row.signature_discrepancies[#row.signature_discrepancies + 1] = candidate end
+            if custom then
+                row.signature_discrepancies[#row.signature_discrepancies + 1] = {source = "module_manifest", signature = custom.signature}
+            end
         end
         if not available then
-            row.call_limitation = "The help entry has no matching runtime export."
+            row.call_limitation = supported_namespaces[namespace] and "The catalog entry has no matching runtime export."
+                or "Module manifests document symbols for trusted scripts in their own Lua context."
         elseif not row.callable then
             row.call_limitation = "Use managed Lua jobs or native scripts for ReaScript lifecycle operations."
         elseif namespace == "reaper.array" then
@@ -279,11 +391,25 @@ local function collect_apis(help, ext)
         for qualified in pairs(help.entries) do
             if not rows[qualified] then
                 local namespace, name = qualified:match("^(.+)%.([%w_]+)$")
-                if namespace and (namespace == "reaper" or namespace == "gfx" or namespace == "reaper.array") then
-                    local available = namespace == "reaper.array" and array_method(sample, name)
-                    add(namespace, name, available)
+                if supported_namespaces[namespace] then
+                    add(namespace, name, namespace == "reaper.array" and array_method(sample, name))
                 end
             end
+        end
+    end
+    local documented = {}
+    for qualified in pairs(manifest.entries) do documented[#documented + 1] = qualified end
+    table.sort(documented)
+    for _, qualified in ipairs(documented) do
+        local entry = manifest.entries[qualified]
+        if not rows[qualified] then
+            local namespace, name = entry.metadata.namespace, entry.metadata.name
+            add(namespace, name, namespace == "reaper.array" and array_method(sample, name))
+        end
+        local api = rows[qualified]
+        local provider = ext[api.provider]
+        if api.available and api.provider == entry.module.id and provider and not provider.available then
+            provider.evidence[#provider.evidence + 1] = "manifest_export:" .. qualified
         end
     end
     return rows
@@ -293,6 +419,10 @@ local section_names = {
     [0] = "Main", [100] = "Main (alt recording)", [32060] = "MIDI Editor",
     [32061] = "MIDI Event List Editor", [32062] = "MIDI Inline Editor",
     [32063] = "Media Explorer", [32065] = "Crossfade Editor",
+}
+local section_contexts = {
+    [100] = "main-alt-recording", [32060] = "midi-editor", [32061] = "midi-event-list",
+    [32062] = "midi-inline-editor", [32063] = "media-explorer", [32065] = "crossfade-editor",
 }
 
 local function collect_actions()
@@ -310,7 +440,8 @@ local function collect_actions()
                 local named = reaper.ReverseNamedCommandLookup(command)
                 if named and named ~= "" and named:sub(1, 1) ~= "_" then named = "_" .. named end
                 rows[("%05d:%010d"):format(section_id, command)] = {section_id = section_id, section_name = section_name,
-                    command_id = command, name = text(name or ""), named_command = named and named ~= "" and text(named) or json.null}
+                    command_id = command, name = text(name or ""), named_command = named and named ~= "" and text(named) or json.null,
+                    context = section_contexts[section_id] or (section_id <= 16 and "main" or "section-" .. section_id)}
             end
         end
     end
@@ -318,66 +449,131 @@ local function collect_actions()
 end
 
 local categories = {"apis", "actions", "extensions"}
-local function snapshot(help)
-    local ext = collect_extensions()
-    local rows = {apis = collect_apis(help, ext), actions = collect_actions(), extensions = ext}
-    local result = {rows = rows, ordered = {}}
+local platform = text(reaper.GetOS())
+local function architecture()
+    local identity = (platform .. "/" .. build):lower()
+    if identity:find("arm64", 1, true) or identity:find("aarch64", 1, true) then return "arm64" end
+    if identity:find("armv7", 1, true) then return "armv7" end
+    if platform == "Win64" or platform == "OSX64" or identity:find("x86_64", 1, true)
+        or identity:match("/x64$") then return "x86_64" end
+    if platform == "Win32" or platform == "OSX32" or identity:find("i686", 1, true) then return "x86" end
+    return "unknown"
+end
+
+local profile_key = fnv1a64(reaper.GetResourcePath() .. "\0" .. (reaper.get_ini_file and reaper.get_ini_file() or ""))
+local identity = {reaper_build = build, platform = platform, architecture = architecture(),
+    lua_version = _VERSION, bridge_version = store.bridge_version}
+
+local function snapshot(help, manifest)
+    local ext = collect_extensions(manifest)
+    local rows = {apis = collect_apis(help, ext, manifest), actions = collect_actions(), extensions = ext}
+    local result = {rows = rows, ordered = {}, counts = {}}
     for _, category in ipairs(categories) do
         local keys = {}
         for key in pairs(rows[category]) do keys[#keys + 1] = key end
         table.sort(keys)
         result.ordered[category] = keys
+        result.counts[category] = #keys
     end
     return result
 end
 
-local function same(left, right)
-    if left == right then return true end
-    if type(left) ~= "table" or type(right) ~= "table" or left == json.null or right == json.null then return false end
-    if json.is_array(left) ~= json.is_array(right) then return false end
-    for key, value in pairs(left) do if not same(value, right[key]) then return false end end
-    for key in pairs(right) do if left[key] == nil then return false end end
-    return true
+local function qualification(data, manifest)
+    local reaper_profile = {id = "reaper", name = "REAPER", availability = "runtime_export", version = build,
+        evidence = json.array({"reaper.GetAppVersion", "reaper.GetOS"}), api_count = 0, callable_api_count = 0,
+        qualification = "version_probe_passed"}
+    local providers = json.array({reaper_profile})
+    local callable, runtime_exports = {}, {}
+    for _, api in pairs(data.rows.apis) do
+        if api.callable then callable[api.provider] = (callable[api.provider] or 0) + 1 end
+        if api.available then runtime_exports[api.provider] = (runtime_exports[api.provider] or 0) + 1 end
+    end
+    reaper_profile.api_count, reaper_profile.callable_api_count = runtime_exports.reaper or 0, callable.reaper or 0
+    local declared = {}
+    for _, module in ipairs(manifest.modules) do declared[module.id] = true end
+    for _, id in ipairs(data.ordered.extensions) do
+        local row = data.rows.extensions[id]
+        local availability = row.available and "runtime_export" or row.installed and "installed_only"
+            or declared[id] and "manifest_only" or "absent"
+        providers[#providers + 1] = {id = id, name = row.name, availability = availability, version = row.version,
+            evidence = row.evidence, api_count = row.api_count, callable_api_count = callable[id] or 0,
+            qualification = row.version ~= json.null and "version_probe_passed" or "unverified"}
+    end
+    if runtime_exports.unknown then
+        providers[#providers + 1] = {id = "unknown", name = "Unattributed Lua exports", availability = "runtime_export",
+            version = json.null, evidence = json.array(), api_count = runtime_exports.unknown,
+            callable_api_count = callable.unknown or 0, qualification = "unverified"}
+    end
+    local profile = {revision = data.revision, counts = data.counts, providers = providers,
+        manifests = manifest.modules, manifest_errors = manifest.errors}
+    for key, value in pairs(identity) do profile[key] = value end
+    return profile
 end
 
-local function refresh(help)
-    local previous, next = current, snapshot(help)
-    local added, removed, changed, dirty = {}, {}, {}, current == nil
+local function previous_inventory()
+    if current then return current end
+    local index, artifact = history.latest(profile_key)
+    if index then
+        return {revision = index.inventory.revision, inventory = index.inventory, generation = index.generation,
+            rows = artifact.catalogs, profile = artifact.qualification, config = index.config}
+    end
+end
+
+local function refresh(args)
+    local previous = previous_inventory()
+    local config = {profile_key = profile_key, help_path = args.help_path or previous and previous.config.help_path or json.null,
+        manifest_paths = args.manifest_paths or previous and previous.config.manifest_paths or json.array()}
+    local manifest = manifests.read(config.manifest_paths, args.manifest_paths ~= nil)
+    local help, problem
+    if config.help_path ~= json.null then help, problem = load_help(config.help_path) end
+    if args.help_path then check(help, problem) end
+    help = help or local_help()
+    local next = snapshot(help, manifest)
+    local added, removed, changed = {}, {}, {}
+    local dirty = previous == nil or not history.same(config, previous.config)
+    if previous then
+        for key, value in pairs(identity) do dirty = dirty or previous.inventory[key] ~= value end
+        local profile = previous.profile or {}
+        dirty = dirty or not history.same(manifest.modules, profile.manifests) or not history.same(manifest.errors, profile.manifest_errors)
+    end
     for _, category in ipairs(categories) do
         local before = previous and previous.rows[category] or {}
         local after = next.rows[category]
         local a, r, c = 0, 0, 0
         for key, record in pairs(after) do
-            if not before[key] then a = a + 1 elseif not same(before[key], record) then c = c + 1 end
+            if not before[key] then a = a + 1 elseif not history.same(before[key], record) then c = c + 1 end
         end
         for key in pairs(before) do if not after[key] then r = r + 1 end end
         added[category], removed[category], changed[category] = a, r, c
         dirty = dirty or a + r + c > 0
     end
     next.revision = dirty and reaper.genGuid() or previous.revision
+    next.config, next.profile = config, qualification(next, manifest)
+    if dirty then
+        next.generation = previous and previous.generation + 1 or 1
+        next.inventory = {revision = next.revision, previous_revision = previous and previous.revision or json.null,
+            captured_unix_ms = os.time() * 1000, counts = next.counts}
+        for key, value in pairs(identity) do next.inventory[key] = value end
+        history.write(next.inventory, next.rows, next.profile, help and help.provenance, config, next.generation)
+    else
+        next.inventory, next.generation = previous.inventory, previous.generation
+    end
     current = next
     return {revision = next.revision, previous_revision = previous and previous.revision or json.null,
         added = added, removed = removed, changed = changed}
 end
 
 local function catalog(expected)
-    if not current then refresh(local_help()) end
+    if not current then refresh({}) end
     check(expected == nil or expected == current.revision, "The REAPER inventory revision changed. Read the current inventory again.")
     return current
 end
 
-function handlers.refresh_api_inventory(args)
-    local help
-    if args.help_path then
-        local problem
-        help, problem = load_help(args.help_path)
-        check(help, problem)
-    else
-        help = (preferred_help_path and load_help(preferred_help_path)) or local_help()
-    end
-    local result = refresh(help)
-    if args.help_path then preferred_help_path = args.help_path end
-    return result
+handlers.refresh_api_inventory = refresh
+handlers.list_api_inventory_history = history.list
+
+function handlers.get_api_qualification_profile(args)
+    return catalog(args.expected_revision).profile
 end
 
 local function contains(query, ...)
@@ -390,13 +586,16 @@ end
 
 local function page(args, category, matches)
     local data = catalog(args.expected_revision)
-    local entries, total = json.array(), 0
+    local entries, total, bytes = json.array(), 0, 0
     local offset, limit = args.offset or 0, args.limit or 50
     local query = (args.query or ""):lower()
     for _, key in ipairs(data.ordered[category]) do
         local row = data.rows[category][key]
         if matches(row, query) then
-            if total >= offset and #entries < limit then entries[#entries + 1] = row end
+            if total >= offset and #entries < limit and bytes <= max_page_bytes then
+                bytes = bytes + #json.encode(row) + 1
+                if bytes <= max_page_bytes then entries[#entries + 1] = row end
+            end
             total = total + 1
         end
     end
@@ -407,21 +606,28 @@ end
 
 function handlers.search_apis(args)
     return page(args, "apis", function(row, query)
+        local context_matches = not args.context
+        for _, context in ipairs(row.contexts) do context_matches = context_matches or context == args.context end
         return (not args.namespace or row.namespace == args.namespace) and (not args.provider or row.provider == args.provider)
-            and contains(query, row.namespace .. "." .. row.name, row.provider, row.signature)
+            and (not args.object or row.object == args.object) and (not args.operation or row.operation == args.operation)
+            and (args.available == nil or row.available == args.available) and context_matches
+            and contains(query, row.namespace .. "." .. row.name, row.provider, row.signature, row.object, row.operation)
     end)
 end
 
 function handlers.search_actions(args)
     return page(args, "actions", function(row, query)
-        return (not args.section_id or row.section_id == args.section_id)
+        return (not args.section_id or row.section_id == args.section_id) and (not args.context or row.context == args.context)
             and contains(query, row.name, row.section_name, tostring(row.command_id), row.named_command)
     end)
 end
 
 function handlers.search_extensions(args)
     return page(args, "extensions", function(row, query)
-        return contains(query, row.id, row.name, row.version, table.unpack(row.evidence))
+        if args.available ~= nil and row.available ~= args.available then return false end
+        if contains(query, row.id, row.name, row.version) then return true end
+        for _, item in ipairs(row.evidence) do if contains(query, item) then return true end end
+        return false
     end)
 end
 
@@ -440,7 +646,7 @@ end
 
 local primitive_types = {boolean = true, string = true, number = true, ["function"] = true, table = true}
 local function check_parameters(api, inputs, first)
-    if not json.is_array(api.parameters) then return end
+    if api.provenance.source ~= "local_help" or not json.is_array(api.parameters) then return end
     for index, parameter in ipairs(api.parameters) do
         local position = first + index - 1
         local kind, value = parameter.type, inputs[position]
@@ -478,7 +684,7 @@ function handlers.call_api(args, target)
             first = 2
         end
         check_parameters(api, inputs, first)
-    end)
+    end, api.namespace, api.name)
 end
 
 return handlers

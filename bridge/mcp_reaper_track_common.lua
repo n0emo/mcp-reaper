@@ -3,6 +3,7 @@ local common = {}
 local session = reaper.genGuid()
 local project_revisions = {}
 local sequence = 0
+local group
 
 function common.finite(value)
     return type(value) == "number" and value == value and math.abs(value) < math.huge
@@ -86,6 +87,19 @@ function common.utf8_string(value)
 end
 
 function common.edit(project, description, operation, rollback, verify_undo)
+    if group then
+        check(project == group.project, "An edit group cannot change project tabs.")
+        if not group.open then
+            reaper.Undo_OnStateChangeEx2(project, "Prior project changes", -1, -1)
+            group.prior_state = reaper.GetProjectStateChangeCount(project)
+            reaper.Undo_BeginBlock2(project)
+            reaper.PreventUIRefresh(1)
+            group.open = true
+        end
+        local result = operation()
+        common.invalidate_revision()
+        return result
+    end
     -- Checkpoint any project changes made outside an undo block before this edit.
     reaper.Undo_OnStateChangeEx2(project, "Prior project changes", -1, -1)
     reaper.Undo_BeginBlock2(project)
@@ -118,6 +132,39 @@ function common.edit(project, description, operation, rollback, verify_undo)
     if not ok then error(result, 0) end
     common.invalidate_revision()
     return result
+end
+
+function common.group_edit(project, description, operation)
+    check(group == nil, "A project edit group is already running.")
+    local current = {project = project}
+    group = current
+    local ok, completed = pcall(operation)
+    group = nil
+    if not current.open then return "not_needed", not ok and completed or nil, false end
+    reaper.PreventUIRefresh(-1)
+
+    local success = ok and completed == true
+    local rollback_label = "MCP: Roll back edit request " .. reaper.genGuid()
+    local finalized, rollback = pcall(function()
+        reaper.Undo_EndBlock2(project, success and description or rollback_label, -1)
+        if success then return "not_needed" end
+        if reaper.Undo_CanUndo2(project) == rollback_label then
+            return reaper.Undo_DoUndo2(project) > 0 and "restored" or "failed"
+        end
+        return reaper.GetProjectStateChangeCount(project) == current.prior_state and "not_needed" or "failed"
+    end)
+    reaper.TrackList_AdjustWindows(false)
+    reaper.UpdateArrange()
+    common.invalidate_revision()
+    local has_undo = success and finalized and reaper.Undo_CanUndo2(project) == description
+    if success and finalized and not has_undo and reaper.GetProjectStateChangeCount(project) ~= current.prior_state then
+        return "unavailable", "REAPER applied the group without confirming its undo entry.", false
+    end
+    return finalized and rollback or "failed", not ok and completed or (not finalized and rollback or nil), has_undo
+end
+
+function common.in_edit_group()
+    return group ~= nil
 end
 
 return common

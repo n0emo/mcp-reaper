@@ -1,4 +1,4 @@
-local json, check, guid_pattern, item_guid = ...
+local json, check, guid_pattern, item_guid, common = ...
 local tools = {}
 local max_operations = 1024
 local max_raw_bytes = 256 * 1024
@@ -512,6 +512,14 @@ local function insert_event(take, kind, row, index)
 end
 
 local function edit_source(project, take, description, original, typed, operation)
+    if common.in_edit_group() then
+        local ok, result = pcall(common.edit, project, description, operation)
+        if not ok then
+            if typed then reaper.MIDI_Sort(take) end
+            error(result, 0)
+        end
+        return result
+    end
     reaper.Undo_OnStateChangeEx2(project, "Prior project changes", -1, -1)
     reaper.Undo_BeginBlock2(project)
     local ok, result = pcall(operation)

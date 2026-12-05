@@ -53,6 +53,11 @@ impl Bridge {
         Ok(json!({"instances": instances, "selected_instance_id": selected}))
     }
 
+    pub fn inventory_directory(&self, target: Option<&Value>) -> Result<PathBuf, String> {
+        self.destination(target)?;
+        Ok(self.root()?.join("inventory"))
+    }
+
     fn root(&self) -> Result<&Path, String> {
         self.directory.as_deref().ok_or_else(|| {
             format!("Set {BRIDGE_DIR_ENV} or {HOME_ENV} to locate the REAPER bridge.")

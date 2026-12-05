@@ -7,7 +7,8 @@
       "properties": {
         "time_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -16,7 +17,16 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountMediaItems",
+        "reaper.CountTracks",
+        "reaper.GetProjectLength",
+        "reaper.GetProjectName",
+        "reaper.GetSetProjectNotes",
+        "reaper.TimeMap2_timeToQN",
+        "reaper.TimeMap_GetTimeSigAtTime"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -32,37 +42,45 @@
           "maxLength": 65536
         },
         "length_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "time_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "quarter_notes": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "quarter_notes"
         },
         "bpm": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "beats_per_minute"
         },
         "numerator": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "beats_per_measure"
         },
         "denominator": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "beat_note_denominator"
         },
         "track_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "item_count": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -113,7 +131,10 @@
         "notes",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSetProjectNotes"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -155,7 +176,10 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSet_LoopTimeRange2"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -164,10 +188,12 @@
           "type": "object",
           "properties": {
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             }
           },
           "required": [
@@ -180,10 +206,12 @@
           "type": "object",
           "properties": {
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             }
           },
           "required": [
@@ -227,11 +255,13 @@
         },
         "start_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "end_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "expected_revision": {
           "type": "string",
@@ -245,7 +275,10 @@
         "end_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetSet_LoopTimeRange2"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -254,10 +287,12 @@
           "type": "object",
           "properties": {
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             }
           },
           "required": [
@@ -270,10 +305,12 @@
           "type": "object",
           "properties": {
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             }
           },
           "required": [
@@ -311,12 +348,14 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -325,7 +364,11 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetNumRegionsOrMarkers",
+        "reaper.GetRegionOrMarker"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -333,12 +376,14 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "markers": {
           "type": "array",
@@ -367,10 +412,12 @@
                 "maxLength": 65536
               },
               "start_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "end_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "color_native": {
                 "type": "integer",
@@ -427,11 +474,13 @@
         },
         "start_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "end_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "name": {
           "type": "string",
@@ -454,7 +503,10 @@
         "start_seconds",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.AddRegionOrMarker"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -484,10 +536,12 @@
               "maxLength": 65536
             },
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "color_native": {
               "type": "integer",
@@ -537,11 +591,13 @@
         },
         "start_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "end_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "name": {
           "type": "string",
@@ -563,7 +619,13 @@
         "marker_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetRegionOrMarker",
+        "reaper.GetRegionOrMarkerInfo_Value",
+        "reaper.SetProjectMarkerByIndex2",
+        "reaper.SetRegionOrMarkerInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -593,10 +655,12 @@
               "maxLength": 65536
             },
             "start_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "end_seconds": {
-              "type": "number"
+              "type": "number",
+              "x-unit": "seconds"
             },
             "color_native": {
               "type": "integer",
@@ -654,7 +718,12 @@
         "marker_guid",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.DeleteProjectMarkerByIndex",
+        "reaper.GetRegionOrMarker",
+        "reaper.GetRegionOrMarkerInfo_Value"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -691,12 +760,14 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 256
+          "maximum": 256,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -705,7 +776,11 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTempoTimeSigMarkers",
+        "reaper.GetTempoTimeSigMarker"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -713,12 +788,14 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "markers": {
           "type": "array",
@@ -728,29 +805,36 @@
               "index": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "index"
               },
               "time_seconds": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "seconds"
               },
               "measure": {
-                "type": "integer"
+                "type": "integer",
+                "x-unit": "measures"
               },
               "beat": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "beats"
               },
               "bpm": {
-                "type": "number"
+                "type": "number",
+                "x-unit": "beats_per_minute"
               },
               "numerator": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "beats_per_measure"
               },
               "denominator": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 2147483647,
+                "x-unit": "beat_note_denominator"
               },
               "linear": {
                 "type": "boolean"
@@ -800,21 +884,25 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "time_seconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "seconds"
         },
         "bpm": {
           "type": "number",
           "minimum": 1,
-          "maximum": 960
+          "maximum": 960,
+          "x-unit": "beats_per_minute"
         },
         "numerator": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 255
+          "maximum": 255,
+          "x-unit": "beats_per_measure"
         },
         "denominator": {
           "enum": [
@@ -842,7 +930,11 @@
         "bpm",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTempoTimeSigMarkers",
+        "reaper.SetTempoTimeSigMarker"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -850,7 +942,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -880,7 +973,8 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "expected_revision": {
           "type": "string",
@@ -892,7 +986,11 @@
         "index",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CountTempoTimeSigMarkers",
+        "reaper.DeleteTempoTimeSigMarker"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -900,7 +998,8 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "count"
         },
         "revision": {
           "type": "string",
@@ -947,7 +1046,10 @@
         "section",
         "key"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetProjExtState"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1013,7 +1115,10 @@
         "value",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.SetProjExtState"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1061,7 +1166,11 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.Main_OnCommand",
+        "reaper.EnumProjects"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1077,7 +1186,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -1142,7 +1252,11 @@
         "path",
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.Main_openProject",
+        "reaper.EnumProjects"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1158,7 +1272,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -1225,7 +1340,11 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.Main_SaveProject",
+        "reaper.Main_SaveProjectEx"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1241,7 +1360,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -1300,7 +1420,11 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.Main_OnCommand",
+        "reaper.EnumProjects"
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -1321,7 +1445,8 @@
             "index": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483647
+              "maximum": 2147483647,
+              "x-unit": "index"
             },
             "active": {
               "type": "boolean"
@@ -1379,19 +1504,28 @@
         }
       },
       "required": [],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.GetProjectTimeOffset",
+        "reaper.GetSetProjectInfo",
+        "reaper.Master_GetPlayRate",
+        "reaper.Master_GetTempo"
+      ]
     },
     "outputSchema": {
       "type": "object",
       "properties": {
         "bpm": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "beats_per_minute"
         },
         "playrate": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "ratio"
         },
         "sample_rate_hz": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "hertz"
         },
         "use_sample_rate": {
           "type": "boolean"
@@ -1407,7 +1541,8 @@
           "maxLength": 65536
         },
         "time_offset_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "revision": {
           "type": "string",
@@ -1443,17 +1578,20 @@
         "bpm": {
           "type": "number",
           "minimum": 1,
-          "maximum": 960
+          "maximum": 960,
+          "x-unit": "beats_per_minute"
         },
         "playrate": {
           "type": "number",
           "minimum": 0.1,
-          "maximum": 4
+          "maximum": 4,
+          "x-unit": "ratio"
         },
         "sample_rate_hz": {
           "type": "integer",
           "minimum": 1000,
-          "maximum": 768000
+          "maximum": 768000,
+          "x-unit": "hertz"
         },
         "use_sample_rate": {
           "type": "boolean"
@@ -1477,19 +1615,28 @@
       "required": [
         "expected_revision"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.CSurf_OnPlayRateChange",
+        "reaper.GetSetProjectInfo",
+        "reaper.GetSetProjectInfo_String",
+        "reaper.SetCurrentBPM"
+      ]
     },
     "outputSchema": {
       "type": "object",
       "properties": {
         "bpm": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "beats_per_minute"
         },
         "playrate": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "ratio"
         },
         "sample_rate_hz": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "hertz"
         },
         "use_sample_rate": {
           "type": "boolean"
@@ -1505,7 +1652,8 @@
           "maxLength": 65536
         },
         "time_offset_seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "revision": {
           "type": "string",
@@ -1542,11 +1690,14 @@
           "type": "string",
           "enum": [
             "seconds",
-            "quarter_notes"
+            "quarter_notes",
+            "samples"
           ]
         },
         "position": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "dependent",
+          "description": "Position in the unit selected by the unit field."
         },
         "expected_revision": {
           "type": "string",
@@ -1558,21 +1709,39 @@
         "unit",
         "position"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-reaper-apis": [
+        "reaper.TimeMap2_QNToTime",
+        "reaper.TimeMap2_timeToQN",
+        "reaper.format_timestr_len"
+      ]
     },
     "outputSchema": {
       "type": "object",
       "properties": {
         "seconds": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "seconds"
         },
         "quarter_notes": {
-          "type": "number"
+          "type": "number",
+          "x-unit": "quarter_notes"
         },
         "revision": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "samples": {
+          "type": "number",
+          "description": "Sample-frame position from project zero at the effective project rate. Fractional frames are retained.",
+          "x-unit": "sample_frames"
+        },
+        "sample_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Effective sample rate used for the conversion.",
+          "x-unit": "hertz"
         }
       },
       "required": [

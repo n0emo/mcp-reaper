@@ -2,6 +2,8 @@
 
 Use the same `target.instance_id` throughout discovery and execution. For project work, carry the intended `target.project_id` as well. Each running installation can have different functions, action IDs, extensions and versions. [Project selection and typed values](v013-tools.md)
 
+Version 0.1.5 adds discovery filters, module manifests, retained inventory snapshots, and qualification profiles. [Inventory history and qualification](v015-discovery.md)
+
 ## Search an installation
 
 | Tool | Use |

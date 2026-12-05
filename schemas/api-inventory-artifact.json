@@ -1,0 +1,859 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "REAPER installation inventory artifact v1",
+  "description": "An immutable catalog and its observed installation profile. Each catalog is keyed by the identity used in the captured snapshot.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "inventory": {
+      "$ref": "#/$defs/inventory"
+    },
+    "catalogs": {
+      "type": "object",
+      "properties": {
+        "apis": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/api"
+          }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/action"
+          }
+        },
+        "extensions": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/extension"
+          }
+        }
+      },
+      "required": [
+        "apis",
+        "actions",
+        "extensions"
+      ],
+      "additionalProperties": false
+    },
+    "qualification": {
+      "$ref": "#/$defs/qualification"
+    },
+    "help": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "const": "local_help"
+            },
+            "reaper_build": {
+              "type": "string"
+            },
+            "help_build": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "digest": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "help_path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "source",
+            "reaper_build",
+            "help_build",
+            "digest",
+            "help_path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "inventory",
+    "catalogs",
+    "qualification",
+    "help"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "inventory": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "previous_revision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "captured_unix_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "milliseconds_since_unix_epoch"
+        },
+        "reaper_build": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "architecture": {
+          "type": "string",
+          "enum": [
+            "arm64",
+            "armv7",
+            "x86_64",
+            "x86",
+            "unknown"
+          ]
+        },
+        "lua_version": {
+          "type": "string"
+        },
+        "bridge_version": {
+          "type": "string"
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "apis": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            },
+            "actions": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            },
+            "extensions": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            }
+          },
+          "required": [
+            "apis",
+            "actions",
+            "extensions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "revision",
+        "previous_revision",
+        "captured_unix_ms",
+        "reaper_build",
+        "platform",
+        "architecture",
+        "lua_version",
+        "bridge_version",
+        "counts"
+      ],
+      "additionalProperties": false
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "runtime",
+                "local_help",
+                "module_manifest"
+              ]
+            },
+            "reaper_build": {
+              "type": "string"
+            },
+            "help_build": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "digest": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "help_path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "manifest_path": {
+              "type": "string"
+            },
+            "manifest_digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "reaper_build",
+            "help_build",
+            "digest",
+            "help_path"
+          ],
+          "additionalProperties": false
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "callable": {
+          "type": "boolean"
+        },
+        "call_limitation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "arguments": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "returns": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  },
+                  "variadic": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "name",
+                  "optional",
+                  "variadic"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "results": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  },
+                  "variadic": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "name",
+                  "optional",
+                  "variadic"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "object": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contexts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "^[^\\u0000]*$"
+                },
+                "since": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[^\\u0000]*$"
+                },
+                "replacement": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "^[^\\u0000]*$"
+                }
+              },
+              "required": [
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[^\\u0000]*$"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^[^\\u0000]*$"
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "^[^\\u0000]*$"
+              }
+            },
+            "required": [
+              "title",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "signature_discrepancies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "signature"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "adapter": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "ownership",
+                    "buffer",
+                    "callback"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "provider",
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "namespace",
+        "name",
+        "provider",
+        "signature",
+        "provenance",
+        "available",
+        "callable",
+        "call_limitation",
+        "arguments",
+        "returns",
+        "parameters",
+        "results",
+        "object",
+        "operation",
+        "contexts",
+        "deprecated",
+        "examples",
+        "signature_discrepancies",
+        "adapter"
+      ],
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "section_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "section_name": {
+          "type": "string"
+        },
+        "command_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "named_command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "section_id",
+        "section_name",
+        "command_id",
+        "name",
+        "named_command",
+        "context"
+      ],
+      "additionalProperties": false
+    },
+    "extension": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "api_count": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "count"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "installed",
+        "available",
+        "version",
+        "evidence",
+        "api_count"
+      ],
+      "additionalProperties": false
+    },
+    "qualification": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "reaper_build": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "architecture": {
+          "type": "string",
+          "enum": [
+            "arm64",
+            "armv7",
+            "x86_64",
+            "x86",
+            "unknown"
+          ]
+        },
+        "lua_version": {
+          "type": "string"
+        },
+        "bridge_version": {
+          "type": "string"
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "apis": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            },
+            "actions": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            },
+            "extensions": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            }
+          },
+          "required": [
+            "apis",
+            "actions",
+            "extensions"
+          ],
+          "additionalProperties": false
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "availability": {
+                "type": "string",
+                "enum": [
+                  "runtime_export",
+                  "installed_only",
+                  "manifest_only",
+                  "absent"
+                ]
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "api_count": {
+                "type": "integer",
+                "minimum": 0,
+                "x-unit": "count"
+              },
+              "callable_api_count": {
+                "type": "integer",
+                "minimum": 0,
+                "x-unit": "count"
+              },
+              "qualification": {
+                "type": "string",
+                "enum": [
+                  "version_probe_passed",
+                  "unverified"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "availability",
+              "version",
+              "evidence",
+              "api_count",
+              "callable_api_count",
+              "qualification"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "manifests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "version",
+              "path",
+              "digest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "manifest_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "reaper_build",
+        "platform",
+        "architecture",
+        "lua_version",
+        "bridge_version",
+        "counts",
+        "providers",
+        "manifests",
+        "manifest_errors"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

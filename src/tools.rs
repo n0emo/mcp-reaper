@@ -73,6 +73,51 @@ impl Tool {
             ToolKind::Schema(tool) => tool.call(arguments, bridge),
         }
     }
+
+    pub(super) fn prepare_edit_step(step: &Value) -> Result<Value, String> {
+        let name = step["tool"].as_str().ok_or("Expected an edit tool name")?;
+        if matches!(
+            name,
+            "apply_edit_request" | "get_edit_request" | "list_instances"
+        ) {
+            return Err("Edit requests cannot contain request-management tools".into());
+        }
+        let tool = Self::find(name).ok_or_else(|| format!("Unknown edit tool {name}"))?;
+        let arguments = step["arguments"]
+            .as_object()
+            .ok_or("Expected edit step arguments object")?;
+        if arguments.contains_key("target") {
+            return Err("Edit steps inherit the request target".into());
+        }
+        let mut prepared = step.clone();
+        match tool.0 {
+            ToolKind::Legacy(tool) => {
+                if !tool.mutating() {
+                    return Err("Edit steps must use mutating tools".into());
+                }
+                prepared["namespace"] = json!("legacy");
+                prepared["legacy_request"] = json!(tool.build_request(arguments)?);
+            }
+            ToolKind::Schema(tool) => {
+                if tool.schema()["annotations"]["readOnlyHint"] == true {
+                    return Err("Edit steps must use mutating tools".into());
+                }
+                let mut validation_arguments = Value::Object(arguments.clone());
+                let required = tool.schema()["inputSchema"]["required"].as_array();
+                let project_revision = !matches!(name, "edit_midi_events" | "replace_midi_raw");
+                if project_revision
+                    && !arguments.contains_key("expected_revision")
+                    && required
+                        .is_some_and(|fields| fields.iter().any(|v| v == "expected_revision"))
+                {
+                    validation_arguments["expected_revision"] = json!("provided-by-edit-request");
+                }
+                tool.validate_arguments(&validation_arguments)?;
+                prepared["namespace"] = json!(tool.namespace());
+            }
+        }
+        Ok(prepared)
+    }
 }
 
 impl LegacyTool {
@@ -91,47 +136,63 @@ impl LegacyTool {
 
     fn schema(self) -> Value {
         let guid = json!({"type": "string", "pattern": GUID_PATTERN});
-        let nonnegative = json!({"type": "number", "minimum": 0});
-        let positive = json!({"type": "number", "exclusiveMinimum": 0});
-        let (description, input, output) = match self {
+        let seconds = json!({"type": "number", "minimum": 0, "x-unit": "seconds"});
+        let duration = json!({"type": "number", "exclusiveMinimum": 0, "x-unit": "seconds"});
+        let (description, apis, input, output) = match self {
             Self::ProjectName => (
                 "Get the name of the current REAPER project as reported by REAPER.",
+                json!(["reaper.GetProjectName"]),
                 json!({}),
                 json!({"name": {"type": "string"}}),
             ),
             Self::InspectTracks => (
                 "List regular tracks in the active REAPER project in project order.",
+                json!([
+                    "reaper.GetTrack",
+                    "reaper.GetTrackGUID",
+                    "reaper.GetTrackName"
+                ]),
                 json!({}),
                 json!({"tracks": {"type": "array", "items": object_schema(json!({
                     "track_guid": guid, "name": {"type": "string"},
-                    "index": {"type": "integer", "minimum": 1}
+                    "index": {"type": "integer", "minimum": 1, "x-unit": "one_based_index"}
                 }))}}),
             ),
             Self::CreateMidiItem => (
                 "Add an empty MIDI item to a track in the active REAPER project. Position and length are in seconds.",
-                json!({"track_guid": guid, "start_seconds": nonnegative, "length_seconds": positive}),
-                json!({"item_guid": guid, "track_guid": guid, "start_seconds": nonnegative, "length_seconds": positive}),
+                json!(["reaper.CreateNewMIDIItemInProj"]),
+                json!({"track_guid": guid, "start_seconds": seconds, "length_seconds": duration}),
+                json!({"item_guid": guid, "track_guid": guid, "start_seconds": seconds, "length_seconds": duration}),
             ),
             Self::CreateMidiNotes => (
                 "Add notes to an item's active MIDI take. Times are quarter notes relative to the item start. All notes must fit inside the item.",
+                json!([
+                    "reaper.TimeMap2_timeToQN",
+                    "reaper.MIDI_GetPPQPosFromProjQN",
+                    "reaper.MIDI_InsertNote",
+                    "reaper.MIDI_Sort"
+                ]),
                 json!({"item_guid": guid, "notes": {
                     "type": "array", "minItems": 1, "maxItems": MAX_NOTES,
                     "items": object_schema(json!({
-                        "pitch": {"type": "integer", "minimum": 0, "maximum": 127},
-                        "velocity": {"type": "integer", "minimum": 1, "maximum": 127},
-                        "channel": {"type": "integer", "minimum": 1, "maximum": 16},
-                        "start_beat": nonnegative, "duration_beats": positive
+                        "pitch": {"type": "integer", "minimum": 0, "maximum": 127, "x-unit": "midi_note_number"},
+                        "velocity": {"type": "integer", "minimum": 1, "maximum": 127, "x-unit": "midi_velocity"},
+                        "channel": {"type": "integer", "minimum": 1, "maximum": 16, "x-unit": "midi_channel_1_based"},
+                        "start_beat": {"type": "number", "minimum": 0, "x-unit": "quarter_notes"},
+                        "duration_beats": {"type": "number", "exclusiveMinimum": 0, "x-unit": "quarter_notes"}
                     }))
                 }}),
                 json!({"item_guid": guid, "inserted_count": {
-                    "type": "integer", "minimum": 1, "maximum": MAX_NOTES
+                    "type": "integer", "minimum": 1, "maximum": MAX_NOTES, "x-unit": "count"
                 }}),
             ),
         };
+        let mut input = object_schema(input);
+        input["x-reaper-apis"] = apis;
         with_target_schema(json!({
             "name": self.name(),
             "description": description,
-            "inputSchema": object_schema(input),
+            "inputSchema": input,
             "outputSchema": object_schema(output),
             "annotations": {
                 "readOnlyHint": !self.mutating(),
@@ -142,12 +203,7 @@ impl LegacyTool {
         }))
     }
 
-    fn call(
-        self,
-        arguments: &Map<String, Value>,
-        bridge: &Bridge,
-        target: Option<&Value>,
-    ) -> Result<Value, String> {
+    fn build_request(self, arguments: &Map<String, Value>) -> Result<String, String> {
         let mut request = format!("{}\n", self.name());
         match self {
             Self::ProjectName | Self::InspectTracks => {
@@ -185,6 +241,16 @@ impl LegacyTool {
             }
         }
 
+        Ok(request)
+    }
+
+    fn call(
+        self,
+        arguments: &Map<String, Value>,
+        bridge: &Bridge,
+        target: Option<&Value>,
+    ) -> Result<Value, String> {
+        let request = self.build_request(arguments)?;
         let response = if let Some(target) = target {
             let envelope = json!({"tool": "legacy_dispatch", "arguments": {"request": request}, "target": target});
             bridge.request_target(
@@ -211,7 +277,11 @@ fn target_schema() -> Value {
 }
 
 fn with_target_schema(mut schema: Value) -> Value {
-    schema["inputSchema"]["properties"]["target"] = target_schema();
+    schema["inputSchema"]["properties"]
+        .as_object_mut()
+        .expect("Tool schema properties must be an object")
+        .entry("target")
+        .or_insert_with(target_schema);
     schema
 }
 

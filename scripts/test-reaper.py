@@ -39,7 +39,9 @@ def prepare_profile(scratch):
                 shutil.copyfile(cache, scratch / cache.name)
     ini = scratch / "reaper.ini"
     settings = "[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n"
-    if sys.platform.startswith("linux"):
+    if sys.platform == "darwin":
+        settings += "audiocfgopen=0\ncoreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\n"
+    elif sys.platform.startswith("linux"):
         # Linux has its own driver selection key; audiomode is ignored there.
         settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
                      "linux_audio_nch_in=2\nlinux_audio_nch_out=2\n")
@@ -49,6 +51,8 @@ def prepare_profile(scratch):
 
 @contextmanager
 def run_process(command, **options):
+    if sys.platform == "darwin" and Path(command[0]).name.lower() == "reaper" and "-ApplePersistence" not in command:
+        command = [*command, "-ApplePersistence", "NO"]
     if os.name == "posix":
         options.setdefault("start_new_session", True)
     with subprocess.Popen(command, **options) as process:

@@ -67,3 +67,7 @@ test-discovery: build
 # Exercise independent native ReaScript identities, callbacks and cleanup.
 test-native-scripts: build
     python3 scripts/test-native-scripts.py
+
+# Exercise durable inventory, edit requests, actions and extension adapters.
+test-v015: build
+    python3 scripts/test-v015.py

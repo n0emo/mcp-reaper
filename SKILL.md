@@ -12,6 +12,7 @@ require explicit selection. Calls without a project target use the active tab wh
 For a connection or bridge error, see the [setup instructions](README.md#install).
 
 Read [the runtime and project reference](docs/v013-tools.md) for target, handle, typed-value and job contracts.
+Read [the v0.1.5 guide](docs/v015-tools.md) for inventory history, schema units, provider adapters and journaled edits.
 Resource handles survive client reconnects within their owning live bridge session. They are scoped to their
 instance, session and project; do not reuse a handle after its resource is deleted, project closes, or bridge restarts.
 Release owned resources when finished. Do not treat a native pointer address or a list index as an identity.
@@ -161,6 +162,13 @@ call or modal UI. Lost jobs after bridge/host restart cannot resume arbitrary Lu
 before restarting them. Forget completed job records only after their result is no longer needed.
 
 ## Recover from an uncertain edit
+
+For new edits that need a recoverable identity, use `apply_edit_request` with a unique caller-generated `request_id`
+and the originating `target.instance_id`. Keep the complete payload and project target. Retry with that same payload
+or query `get_edit_request`; a conflicting payload is rejected and an `unknown` outcome is never replayed automatically.
+After a full host restart, use a live bridge sharing the spool and the old `origin_instance_id` to read the receipt.
+Supported project edits can share one undo group. Check each step, `rollback` and `external_effects`; files, UI,
+transport, plug-ins and background work have separate effects. [Exact edit contracts](docs/v015-execution.md)
 
 If a write times out, the edit may already exist. Check the item or REAPER's Undo History before retrying to avoid
 creating a duplicate. Use the new take and event inspection tools to check the actual state. The original insertion

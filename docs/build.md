@@ -62,8 +62,8 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.1.4 -m "Installed API discovery, generated calls and managed native ReaScripts."
-git push origin v0.1.4
+git tag -a v0.1.5 -F docs/releases/v0.1.5.md
+git push origin v0.1.5
 ```
 
 Tags matching `v*` run the five package builds and native Linux x86_64/aarch64 REAPER suites. When every check succeeds, the
@@ -74,7 +74,7 @@ builds publish Actions artifacts.
 
 ## Native integration tests
 
-`just test-native` runs the legacy, MIDI, tracks, runtime, timeline, media/workflow, discovery and native script suites.
+`just test-native` runs the legacy, MIDI, tracks, runtime, timeline, media/workflow, discovery, native script and v0.1.5 suites.
 Each suite is also available separately through its `just test-*` recipe. They launch disposable REAPER
 instances with private profiles and a dummy audio device. They reuse read-only
 plug-in scan caches from the default REAPER resource directory to avoid rescanning
@@ -86,5 +86,12 @@ CI downloads the official REAPER 7.86 Linux evaluation archives with pinned SHA-
 The runtime suite covers two simultaneous instances, explicit background-tab calls, typed value round trips,
 resource deletion, cancellation, client reconnect, bridge replacement and abrupt host exit.
 The workflow suite uses generated audio signals and independently checks samples, statistics and rendered PCM.
-Native logs are retained as Actions artifacts. Windows/macOS binaries are cross-build qualified; their runtime,
-plug-in UI and hardware/device workflows still require native qualification.
+Native logs, discovery snapshots and successful tool-call records are retained as Actions artifacts.
+The release job bundles both Linux profiles into `mcp-reaper-native-evidence.tar.gz` with a SHA-256 checksum.
+Set `MCP_REAPER_EVIDENCE_DIR` and `MCP_REAPER_ARTIFACT_DIR` to retain the same evidence locally.
+Pinned REAPER 7.85 comparison hosts exercise genuine cross-build inventory differences. Separate pinned SWS and
+ReaImGui profiles test their adapters on both Linux architectures; js_ReaScriptAPI is tested on Linux x86_64,
+where its official binary is available. Supplying a provider library makes its native test branch mandatory.
+Selected macOS ARM64 REAPER 7.86 suites and provider scenarios have native evidence in [TODO.md](../TODO.md).
+Windows retains cross-build and reported manual smoke evidence. Full runtime, plug-in UI and hardware/device
+qualification remains specific to each recorded installation.

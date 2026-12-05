@@ -12,12 +12,14 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 100
+          "maximum": 100,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -33,6 +35,24 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "object": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "available": {
+          "type": "boolean"
         }
       },
       "required": [],
@@ -48,11 +68,13 @@
         },
         "total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "index"
         },
         "entries": {
           "type": "array",
@@ -85,7 +107,8 @@
                     "type": "string",
                     "enum": [
                       "runtime",
-                      "local_help"
+                      "local_help",
+                      "module_manifest"
                     ]
                   },
                   "reaper_build": {
@@ -120,6 +143,12 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "manifest_path": {
+                    "type": "string"
+                  },
+                  "manifest_digest": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -262,6 +291,148 @@
                     "type": "null"
                   }
                 ]
+              },
+              "object": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "operation": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "contexts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "deprecated": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "message": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\u0000]*$"
+                      },
+                      "since": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[^\\u0000]*$"
+                      },
+                      "replacement": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "^[^\\u0000]*$"
+                      }
+                    },
+                    "required": [
+                      "message"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[^\\u0000]*$"
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\u0000]*$"
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "pattern": "^[^\\u0000]*$"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "source"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "signature_discrepancies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "signature"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "adapter": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "ownership",
+                          "buffer",
+                          "callback"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "provider",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -276,7 +447,14 @@
               "arguments",
               "returns",
               "parameters",
-              "results"
+              "results",
+              "object",
+              "operation",
+              "contexts",
+              "deprecated",
+              "examples",
+              "signature_discrepancies",
+              "adapter"
             ],
             "additionalProperties": false
           }
@@ -285,7 +463,8 @@
           "anyOf": [
             {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "index"
             },
             {
               "type": "null"
@@ -322,12 +501,14 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 100
+          "maximum": 100,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
@@ -337,6 +518,11 @@
         "section_id": {
           "type": "integer",
           "minimum": 0
+        },
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
         }
       },
       "required": [],
@@ -352,11 +538,13 @@
         },
         "total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "index"
         },
         "entries": {
           "type": "array",
@@ -386,6 +574,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "context": {
+                "type": "string"
               }
             },
             "required": [
@@ -393,7 +584,8 @@
               "section_name",
               "command_id",
               "name",
-              "named_command"
+              "named_command",
+              "context"
             ],
             "additionalProperties": false
           }
@@ -402,7 +594,8 @@
           "anyOf": [
             {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "index"
             },
             {
               "type": "null"
@@ -439,17 +632,22 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "x-unit": "index"
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 100
+          "maximum": 100,
+          "x-unit": "count"
         },
         "expected_revision": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "available": {
+          "type": "boolean"
         }
       },
       "required": [],
@@ -465,11 +663,13 @@
         },
         "total": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "count"
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "x-unit": "index"
         },
         "entries": {
           "type": "array",
@@ -506,7 +706,8 @@
               },
               "api_count": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "x-unit": "count"
               }
             },
             "required": [
@@ -525,7 +726,8 @@
           "anyOf": [
             {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "index"
             },
             {
               "type": "null"
@@ -613,7 +815,8 @@
                   "type": "string",
                   "enum": [
                     "runtime",
-                    "local_help"
+                    "local_help",
+                    "module_manifest"
                   ]
                 },
                 "reaper_build": {
@@ -648,6 +851,12 @@
                       "type": "null"
                     }
                   ]
+                },
+                "manifest_path": {
+                  "type": "string"
+                },
+                "manifest_digest": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -790,6 +999,148 @@
                   "type": "null"
                 }
               ]
+            },
+            "object": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "operation": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "contexts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "deprecated": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\u0000]*$"
+                    },
+                    "since": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[^\\u0000]*$"
+                    },
+                    "replacement": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "pattern": "^[^\\u0000]*$"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "examples": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^[^\\u0000]*$"
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "^[^\\u0000]*$"
+                  }
+                },
+                "required": [
+                  "title",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "signature_discrepancies": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "signature"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "adapter": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "ownership",
+                        "buffer",
+                        "callback"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "provider",
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -804,7 +1155,14 @@
             "arguments",
             "returns",
             "parameters",
-            "results"
+            "results",
+            "object",
+            "operation",
+            "contexts",
+            "deprecated",
+            "examples",
+            "signature_discrepancies",
+            "adapter"
           ],
           "additionalProperties": false
         }
@@ -1357,6 +1715,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "manifest_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "description": "Absolute JSON module manifest paths. An empty list clears prior manifests. Omit to retain them."
         }
       },
       "required": [],
@@ -1387,15 +1757,18 @@
           "properties": {
             "apis": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             },
             "actions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             },
             "extensions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             }
           },
           "required": [
@@ -1410,15 +1783,18 @@
           "properties": {
             "apis": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             },
             "actions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             },
             "extensions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             }
           },
           "required": [
@@ -1433,15 +1809,18 @@
           "properties": {
             "apis": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             },
             "actions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             },
             "extensions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "x-unit": "count"
             }
           },
           "required": [
@@ -1465,6 +1844,536 @@
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_api_inventory_history",
+    "description": "Page through persisted installation snapshots and locate their JSON artifacts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-unit": "index"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "x-unit": "count"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "count"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "index"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "index"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "revision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "previous_revision": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "captured_unix_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "x-unit": "milliseconds_since_unix_epoch"
+              },
+              "artifact_path": {
+                "type": "string"
+              },
+              "reaper_build": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "architecture": {
+                "type": "string",
+                "enum": [
+                  "arm64",
+                  "armv7",
+                  "x86_64",
+                  "x86",
+                  "unknown"
+                ]
+              },
+              "lua_version": {
+                "type": "string"
+              },
+              "bridge_version": {
+                "type": "string"
+              },
+              "counts": {
+                "type": "object",
+                "properties": {
+                  "apis": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-unit": "count"
+                  },
+                  "actions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-unit": "count"
+                  },
+                  "extensions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-unit": "count"
+                  }
+                },
+                "required": [
+                  "apis",
+                  "actions",
+                  "extensions"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "revision",
+              "previous_revision",
+              "captured_unix_ms",
+              "artifact_path",
+              "reaper_build",
+              "platform",
+              "architecture",
+              "lua_version",
+              "bridge_version",
+              "counts"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "total",
+        "offset",
+        "next_offset",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "compare_api_inventories",
+    "description": "Compare two retained snapshots by identity. Inspect before and after records for signature and deprecation changes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "to_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "apis",
+            "actions",
+            "extensions"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-unit": "index"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "x-unit": "count"
+        }
+      },
+      "required": [
+        "from_revision",
+        "to_revision",
+        "category"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "from_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "to_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "apis",
+            "actions",
+            "extensions"
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "count"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "x-unit": "index"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "index"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "change": {
+                "type": "string",
+                "enum": [
+                  "added",
+                  "removed",
+                  "changed"
+                ]
+              },
+              "before": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "after": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "signature_changed": {
+                "type": "boolean"
+              },
+              "deprecation_changed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "change",
+              "before",
+              "after",
+              "signature_changed",
+              "deprecation_changed"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "from_revision",
+        "to_revision",
+        "category",
+        "total",
+        "offset",
+        "next_offset",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_api_qualification_profile",
+    "description": "Read the current build and provider evidence, including version probe status and callable export counts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "reaper_build": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "architecture": {
+          "type": "string",
+          "enum": [
+            "arm64",
+            "armv7",
+            "x86_64",
+            "x86",
+            "unknown"
+          ]
+        },
+        "lua_version": {
+          "type": "string"
+        },
+        "bridge_version": {
+          "type": "string"
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "apis": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            },
+            "actions": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            },
+            "extensions": {
+              "type": "integer",
+              "minimum": 0,
+              "x-unit": "count"
+            }
+          },
+          "required": [
+            "apis",
+            "actions",
+            "extensions"
+          ],
+          "additionalProperties": false
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "availability": {
+                "type": "string",
+                "enum": [
+                  "runtime_export",
+                  "installed_only",
+                  "manifest_only",
+                  "absent"
+                ]
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "api_count": {
+                "type": "integer",
+                "minimum": 0,
+                "x-unit": "count"
+              },
+              "callable_api_count": {
+                "type": "integer",
+                "minimum": 0,
+                "x-unit": "count"
+              },
+              "qualification": {
+                "type": "string",
+                "enum": [
+                  "version_probe_passed",
+                  "unverified"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "availability",
+              "version",
+              "evidence",
+              "api_count",
+              "callable_api_count",
+              "qualification"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "manifests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "digest": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "version",
+              "path",
+              "digest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "manifest_errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "reaper_build",
+        "platform",
+        "architecture",
+        "lua_version",
+        "bridge_version",
+        "counts",
+        "providers",
+        "manifests",
+        "manifest_errors"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": true
     }
   }

@@ -74,7 +74,8 @@
           "type": "integer",
           "minimum": 1000,
           "maximum": 50000000,
-          "description": "Optional approximate Lua VM instruction budget for this synchronous invocation. Native calls and other coroutines are outside the count."
+          "description": "Optional approximate Lua VM instruction budget for this synchronous invocation. Native calls and other coroutines are outside the count.",
+          "x-unit": "instructions"
         }
       },
       "required": [
