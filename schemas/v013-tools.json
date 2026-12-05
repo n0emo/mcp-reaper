@@ -1,0 +1,1592 @@
+[
+  {
+    "name": "get_project_details",
+    "description": "Read project notes, length, track/item counts and tempo, meter and quarter-note position at the requested time in seconds (default zero).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "time_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "length_seconds": {
+          "type": "number"
+        },
+        "time_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "quarter_notes": {
+          "type": "number"
+        },
+        "bpm": {
+          "type": "number"
+        },
+        "numerator": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "track_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "item_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "name",
+        "notes",
+        "length_seconds",
+        "time_seconds",
+        "quarter_notes",
+        "bpm",
+        "numerator",
+        "denominator",
+        "track_count",
+        "item_count",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_project_notes",
+    "description": "Replace the project notes with UTF-8 text, including an empty string to clear the notes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "notes",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "notes",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_timeline_ranges",
+    "description": "Read time-selection and loop boundaries in project seconds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "type": "object",
+          "properties": {
+            "start_seconds": {
+              "type": "number"
+            },
+            "end_seconds": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start_seconds",
+            "end_seconds"
+          ],
+          "additionalProperties": false
+        },
+        "loop": {
+          "type": "object",
+          "properties": {
+            "start_seconds": {
+              "type": "number"
+            },
+            "end_seconds": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start_seconds",
+            "end_seconds"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "selection",
+        "loop",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_timeline_range",
+    "description": "Set the time selection or loop in project seconds. Use zero for both endpoints to clear it. REAPER may link the two ranges according to user preferences.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "range": {
+          "type": "string",
+          "enum": [
+            "selection",
+            "loop"
+          ]
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "range",
+        "start_seconds",
+        "end_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "selection": {
+          "type": "object",
+          "properties": {
+            "start_seconds": {
+              "type": "number"
+            },
+            "end_seconds": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start_seconds",
+            "end_seconds"
+          ],
+          "additionalProperties": false
+        },
+        "loop": {
+          "type": "object",
+          "properties": {
+            "start_seconds": {
+              "type": "number"
+            },
+            "end_seconds": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start_seconds",
+            "end_seconds"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "selection",
+        "loop",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_project_markers",
+    "description": "Page through markers and regions in project order. marker_guid identifies an entry across reordering and displayed-number changes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "marker_guid": {
+                "type": "string",
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "marker",
+                  "region"
+                ]
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "name": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 65536
+              },
+              "start_seconds": {
+                "type": "number"
+              },
+              "end_seconds": {
+                "type": "number"
+              },
+              "color_native": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 33554431
+              }
+            },
+            "required": [
+              "marker_guid",
+              "kind",
+              "number",
+              "name",
+              "start_seconds",
+              "end_seconds",
+              "color_native"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "total",
+        "offset",
+        "markers",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_project_marker",
+    "description": "Add a marker or region. Regions require an end after the start. color_native is 0 for default or a native REAPER custom color including bit 24.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "marker",
+            "region"
+          ]
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "color_native": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 33554431
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "kind",
+        "start_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "marker": {
+          "type": "object",
+          "properties": {
+            "marker_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "marker",
+                "region"
+              ]
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "start_seconds": {
+              "type": "number"
+            },
+            "end_seconds": {
+              "type": "number"
+            },
+            "color_native": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 33554431
+            }
+          },
+          "required": [
+            "marker_guid",
+            "kind",
+            "number",
+            "name",
+            "start_seconds",
+            "end_seconds",
+            "color_native"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "marker",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_project_marker",
+    "description": "Edit a marker or region by GUID. Omitted fields keep their values. Region boundaries are in project seconds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "marker_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "color_native": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 33554431
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "marker_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "marker": {
+          "type": "object",
+          "properties": {
+            "marker_guid": {
+              "type": "string",
+              "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "marker",
+                "region"
+              ]
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "start_seconds": {
+              "type": "number"
+            },
+            "end_seconds": {
+              "type": "number"
+            },
+            "color_native": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 33554431
+            }
+          },
+          "required": [
+            "marker_guid",
+            "kind",
+            "number",
+            "name",
+            "start_seconds",
+            "end_seconds",
+            "color_native"
+          ],
+          "additionalProperties": false
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "marker",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_project_marker",
+    "description": "Delete the project marker or region with this GUID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "marker_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "marker_guid",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "marker_guid": {
+          "type": "string",
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "marker_guid",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_tempo_markers",
+    "description": "Read tempo and meter changes in project order. Index is zero-based and valid at the returned revision. A zero meter pair inherits the previous meter.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "time_seconds": {
+                "type": "number"
+              },
+              "measure": {
+                "type": "integer"
+              },
+              "beat": {
+                "type": "number"
+              },
+              "bpm": {
+                "type": "number"
+              },
+              "numerator": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "denominator": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "linear": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "index",
+              "time_seconds",
+              "measure",
+              "beat",
+              "bpm",
+              "numerator",
+              "denominator",
+              "linear"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 256
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "total",
+        "offset",
+        "markers",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_tempo_marker",
+    "description": "Insert a tempo marker or replace a marker by zero-based index. Supply both meter fields to specify a time signature. Omit both to inherit. REAPER applies its meter/beat alignment rules.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "time_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bpm": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 960
+        },
+        "numerator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "denominator": {
+          "enum": [
+            1,
+            2,
+            4,
+            8,
+            16,
+            32,
+            64,
+            128
+          ]
+        },
+        "linear": {
+          "type": "boolean"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "time_seconds",
+        "bpm",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_tempo_marker",
+    "description": "Delete a tempo/time-signature marker by its zero-based index at the expected revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "index",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "total",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_project_ext_state",
+    "description": "Read one project extension-state key. A missing key returns exists=false and an empty value.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "section",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "exists",
+        "value",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_project_ext_state",
+    "description": "Write one UTF-8 project extension-state value. An empty value deletes only the named key. These values persist when the project is saved.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "value": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "section",
+        "key",
+        "value",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "exists",
+        "value",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_project",
+    "description": "Create an empty project tab, ignoring the default template. Return its open-tab identity.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "path": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "project_id",
+            "index",
+            "active",
+            "name",
+            "path",
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "open_project",
+    "description": "Open an existing absolute .rpp path in a new tab and leave the prior project open.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "path": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "project_id",
+            "index",
+            "active",
+            "name",
+            "path",
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "save_project",
+    "description": "Save the target project. Unsaved tabs require an absolute .rpp path. To replace another existing file at a new path, supply overwrite=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "path": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "project_id",
+            "index",
+            "active",
+            "name",
+            "path",
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "close_project",
+    "description": "Close a saved, clean project tab. Return its closed identity and the tab selected by REAPER immediately after closing. Save untitled or dirty tabs first.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "closed_project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "project": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "path": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "project_id",
+            "index",
+            "active",
+            "name",
+            "path",
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "closed_project_id",
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_project_properties",
+    "description": "Read the current tempo, master play rate, project sample-rate setting, timeline display offset and project metadata.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "bpm": {
+          "type": "number"
+        },
+        "playrate": {
+          "type": "number"
+        },
+        "sample_rate_hz": {
+          "type": "number"
+        },
+        "use_sample_rate": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "author": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "time_offset_seconds": {
+          "type": "number"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "bpm",
+        "playrate",
+        "sample_rate_hz",
+        "use_sample_rate",
+        "title",
+        "author",
+        "time_offset_seconds",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_project_properties",
+    "description": "Update current tempo, master play rate, configured sample rate, title or author. use_sample_rate enables or disables the project sample-rate override.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bpm": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 960
+        },
+        "playrate": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 4
+        },
+        "sample_rate_hz": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 768000
+        },
+        "use_sample_rate": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "author": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "expected_revision"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "bpm": {
+          "type": "number"
+        },
+        "playrate": {
+          "type": "number"
+        },
+        "sample_rate_hz": {
+          "type": "number"
+        },
+        "use_sample_rate": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "author": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65536
+        },
+        "time_offset_seconds": {
+          "type": "number"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "bpm",
+        "playrate",
+        "sample_rate_hz",
+        "use_sample_rate",
+        "title",
+        "author",
+        "time_offset_seconds",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "convert_project_time",
+    "description": "Convert a position between project seconds and absolute quarter notes using the target project tempo map. Negative positions are accepted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "enum": [
+            "seconds",
+            "quarter_notes"
+          ]
+        },
+        "position": {
+          "type": "number"
+        },
+        "expected_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "unit",
+        "position"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": "number"
+        },
+        "quarter_notes": {
+          "type": "number"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "seconds",
+        "quarter_notes",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]
