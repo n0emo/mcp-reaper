@@ -43,3 +43,19 @@ test-midi: build
 # Exercise tracks, routing, FX chains and automation in an isolated REAPER instance.
 test-tracks: build
     python3 scripts/test-tracks.py
+
+# Exercise instance selection, typed values, resources and recoverable jobs.
+test-runtime: build
+    python3 scripts/test-runtime.py
+
+# Exercise projects, markers, tempo maps and timeline editing.
+test-timeline: build
+    python3 scripts/test-timeline.py
+
+# Exercise media, take FX, transport, render, audio analysis and UI tools.
+test-workflows: build
+    python3 scripts/test-workflows.py
+
+# Run every isolated real-host integration suite.
+test-native: build
+    bash scripts/test-native.sh

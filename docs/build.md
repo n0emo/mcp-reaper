@@ -62,11 +62,11 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.1.2 -m "Track, FX, automation and direct Lua tools."
-git push origin v0.1.2
+git tag -a v0.1.3 -m "Project targets, resources, jobs, media and audio workflows."
+git push origin v0.1.3
 ```
 
-Tags matching `v*` run the five package builds. When every build succeeds, the
+Tags matching `v*` run the five package builds and native Linux x86_64/aarch64 REAPER suites. When every check succeeds, the
 release job checks all five SHA-256 files and creates a GitHub Release containing
 the archives and their checksums. The annotated tag supplies the release notes.
 Only this job has permission to write release assets; branch and pull-request
@@ -74,9 +74,17 @@ builds publish Actions artifacts.
 
 ## Native integration tests
 
-`just test-reaper`, `just test-midi` and `just test-tracks` launch disposable REAPER
+`just test-native` runs the legacy, MIDI, tracks, runtime, timeline and media/workflow suites.
+Each suite is also available separately through its `just test-*` recipe. They launch disposable REAPER
 instances with private profiles and a dummy audio device. They reuse read-only
 plug-in scan caches from the default REAPER resource directory to avoid rescanning
 third-party plug-ins on each run. Set `REAPER_RESOURCE_DIR` when using a portable
 or nondefault installation. The tests terminate their own process groups on Unix,
 including any plug-in scan subprocesses.
+
+CI downloads the official REAPER 7.86 Linux evaluation archives with pinned SHA-256 digests and runs under Xvfb.
+The runtime suite covers two simultaneous instances, explicit background-tab calls, typed value round trips,
+resource deletion, cancellation, client reconnect, bridge replacement and abrupt host exit.
+The workflow suite uses generated audio signals and independently checks samples, statistics and rendered PCM.
+Native logs are retained as Actions artifacts. Windows/macOS binaries are cross-build qualified; their runtime,
+plug-in UI and hardware/device workflows still require native qualification.

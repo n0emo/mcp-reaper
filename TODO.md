@@ -10,8 +10,14 @@ automation items. The [track schemas](schemas/track-tools.json) and [track refer
 contracts and coverage boundaries. `execute_lua` also runs trusted local ReaScript source synchronously with structured
 arguments, results and error outcomes; see [Lua execution](docs/lua-execution.md). These routes do not establish verified
 complete coverage of the installed Lua API.
+Version 0.1.3 adds explicit instance/project targets, session-scoped resource handles, a versioned lossless Lua value
+format and journaled cooperative jobs. Dedicated tools cover project/tab lifecycle, timeline editing, items and audio
+takes, take FX, transport, render settings, background rendering, bounded sample analysis and native UI actions.
+See [runtime and project contracts](docs/v013-tools.md), [media workflows](docs/workflow-tools.md) and their native suites.
+These additions cover the documented workflows; they do not establish exhaustive coverage of every installed API,
+extension, UI context or plug-in. Targeted APIs and operating systems still need their own qualification evidence.
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
-execution context. The milestones below are future work.
+execution context. The milestones below track implemented foundations and remaining work.
 
 ## What counts as complete?
 
@@ -54,16 +60,16 @@ provider produces a catalog diff and changes the reported availability.
 
 ## 2. Establish durable identities and lossless values
 
-- [ ] Give each running bridge a session ID. Let clients select a REAPER instance and project tab explicitly. Return project
+- [x] Give each running bridge a session ID. Let clients select a REAPER instance and project tab explicitly. Return project
   identity and revision with reads, and offer an expected-revision check before edits.
-- [ ] Resolve track, item, take and FX GUIDs within their owning project. Numeric list positions change after reordering.
+- [x] Resolve track, item, take and FX GUIDs within their owning project. Numeric list positions change after reordering.
   Keep project identity independent of its path so unsaved and duplicated tabs can be distinguished.
-- [ ] Keep Lua userdata, native pointers, functions, coroutines and opaque extension objects inside their owning REAPER
+- [x] Keep Lua userdata, native pointers, functions, coroutines and opaque extension objects inside their owning REAPER
   process. Return typed handles scoped to session, project and owner. Validate on use with `ValidatePtr2` where applicable or
   a provider-specific check.
-- [ ] Track owned and borrowed handles. Run each required destructor once, expire invalid handles on deletion, tab closure
+- [x] Track owned and borrowed handles. Run each required destructor once, expire invalid handles on deletion, tab closure
   and restart, and release job-owned resources on cancellation. Exercise undo/redo and object recreation.
-- [ ] Define a versioned wire format for nil slots in ordered return values, binary strings, 64-bit integers, arrays, maps
+- [x] Define a versioned wire format for nil slots in ordered return values, binary strings, 64-bit integers, arrays, maps
   and non-finite numbers. Use explicit tags or handles wherever plain JSON loses information. Cover cyclic structures and
   functions through references.
 - [ ] Make units part of each schema: seconds, quarter notes, MIDI ticks, samples, channels, normalized parameters, dB and
@@ -72,6 +78,10 @@ provider produces a catalog diff and changes the reported availability.
 **Exit test.** Retain a handle across a reorder, then delete its object or restart REAPER. Confirm the old handle fails
 without ever addressing the replacement object. Round-trip a binary string with NULs and a return tuple containing a middle
 nil.
+
+Handles survive client reconnects to the same live bridge generation. A bridge restart expires them. Native identity
+checks use observed lifetime, pointer and GUID evidence; unobserved delete/recreate operations that reuse all evidence
+cannot be distinguished. Opaque extension resources require an appropriate caller-supplied validator and destructor.
 
 [REAPER object validation](https://www.reaper.fm/sdk/reascript/reascripthelp.html#ValidatePtr2) · [Lua values and types](https://www.lua.org/manual/5.4/manual.html#2.1)
 
@@ -99,9 +109,9 @@ and independently verifies its result. Repeat for an installed extension and a n
 - [ ] Accept source plus typed arguments and return values or a job handle. Support functions, loops, installed Lua modules,
   callbacks and persistent state. Provide a host-native script launch route for programs needing their own action identity,
   `get_action_context`, `defer`, `atexit` or `gfx` window.
-- [ ] Run long-lived work cooperatively on the REAPER thread using deferred callbacks. Give each job a status, bounded logs,
+- [x] Run long-lived work cooperatively on the REAPER thread using deferred callbacks. Give each job a status, bounded logs,
   progress, result, cancellation request and finalizer. Track any callbacks, UI windows and handles created for it.
-- [ ] Distinguish client disconnect, elapsed deadline, confirmed cancellation and completed work. An MCP timeout cannot
+- [x] Distinguish client disconnect, elapsed deadline, confirmed cancellation and completed work. An MCP timeout cannot
   forcibly interrupt a blocked native call or modal dialog. Support recovery on reconnect and report lost jobs after a host
   restart.
 - [ ] Use a disposable REAPER instance for tests requiring isolation or an OS-level termination deadline. Measure
@@ -109,6 +119,10 @@ and independently verifies its result. Repeat for an installed extension and a n
 
 **Exit test.** Compare a local script with a bridge-launched copy that imports a module, opens a window, handles deferred
 input and returns a result. Cancel it, verify resource cleanup, and repeat after a client disconnect.
+
+The remaining unchecked program-launch milestone includes a dedicated action identity and managed interception of
+arbitrary native `defer`, `atexit`, `gfx` or extension callbacks. Managed jobs use `mcp.yield`, `mcp.sleep`, `mcp.finally`
+and `mcp.own`. They recover status and results from journals; arbitrary Lua stacks do not resume after host restart.
 
 [Deferred scripts, graphics and action context](https://www.reaper.fm/sdk/reascript/reascript.php#advanced) · [Lua coroutines](https://www.lua.org/manual/5.4/manual.html#2.6)
 
@@ -139,6 +153,7 @@ input and returns a result. Cancel it, verify resource cleanup, and repeat after
   binaries and bridge scripts on each target, record host versions, and test the locally bundled Lua version.
 - [ ] Run real-host readback for every editing workflow, plus interruption tests for request cleanup, client disconnect,
   project closure, bridge restart, duplicate instances and corrupt or oversized messages.
+  Linux x86_64/aarch64 native suites are release gates in v0.1.3; Windows/macOS runtime qualification remains open.
 - [ ] Validate MCP negotiation, structured results, cancellation and extension availability with independent clients.
   Evaluate adopting the official Rust SDK as transport and job requirements grow. Add Streamable HTTP only with a defined
   client need and access model.

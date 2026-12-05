@@ -246,26 +246,35 @@ local function create_midi_notes(data)
 end
 
 local bridge_source = debug.getinfo(1, "S").source
+local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+local root_directory = directory
 local midi
 local track_tools, track_json, track_common, execution_tools
-
-local function handle_midi(data)
-    if not midi then
-        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
-        local json = dofile(source_directory .. "mcp_reaper_json.lua")
-        local load_midi = assert(loadfile(source_directory .. "mcp_reaper_midi.lua"))
-        midi = load_midi(json, check, guid_pattern, item_guid)
-    end
-    return midi(data)
-end
+local runtime, workflow_tools, timeline_tools
 
 local function ensure_track_runtime()
     if not track_common then
-        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
         track_json = dofile(source_directory .. "mcp_reaper_json.lua")
         track_common = assert(loadfile(source_directory .. "mcp_reaper_track_common.lua"))(
             track_json, check, guid_pattern)
     end
+    if not runtime then
+        runtime = assert(loadfile(source_directory .. "mcp_reaper_runtime.lua"))(
+            track_json, check, track_common, root_directory, source_directory)
+        directory = runtime.directory
+    end
+end
+
+local function handle_midi(data)
+    ensure_track_runtime()
+    if not midi then
+        local load_midi = assert(loadfile(source_directory .. "mcp_reaper_midi.lua"))
+        midi = load_midi(track_json, check, guid_pattern, item_guid)
+    end
+    local request = track_json.decode(data)
+    local target = request.target
+    request.target = nil
+    return runtime.with_target(target, function() return midi(track_json.encode(request)) end)
 end
 
 local function track_envelope(data, handlers)
@@ -273,11 +282,13 @@ local function track_envelope(data, handlers)
     check(track_json.is_object(request) and type(request.tool) == "string"
         and track_json.is_object(request.arguments), "Invalid bridge envelope.")
     for key in pairs(request) do
-        check(key == "tool" or key == "arguments", "Invalid bridge envelope field.")
+        check(key == "tool" or key == "arguments" or key == "target", "Invalid bridge envelope field.")
     end
     local handler = handlers[request.tool]
     check(type(handler) == "function", "Unknown bridge tool.")
-    return track_json.encode(handler(track_common.active_project(), request.arguments))
+    return runtime.with_target(request.target, function(project)
+        return track_json.encode(handler(project, request.arguments))
+    end)
 end
 
 local function handle_tracks(data)
@@ -309,15 +320,52 @@ local function handle_execution(data)
     return track_envelope(data, execution_tools)
 end
 
-local function handle(body)
+local handle
+
+local function handle_v013(data)
+    ensure_track_runtime()
+    local request = track_json.decode(data)
+    check(track_json.is_object(request) and type(request.tool) == "string"
+        and track_json.is_object(request.arguments), "Invalid bridge envelope.")
+    for key in pairs(request) do
+        check(key == "tool" or key == "arguments" or key == "target", "Invalid bridge envelope field.")
+    end
+    if request.tool == "legacy_dispatch" then
+        local body = request.arguments.request
+        check(type(body) == "string" and (body:match("^get_project_name\n")
+            or body:match("^inspect_tracks\n") or body:match("^create_midi_item\n")
+            or body:match("^create_midi_notes\n")), "Invalid legacy request.")
+        return runtime.with_target(request.target, function() return handle(body) end)
+    end
+    if runtime.handlers[request.tool] then
+        return track_json.encode(runtime.dispatch(request.tool, request.arguments, request.target))
+    end
+    if not timeline_tools then
+        timeline_tools = assert(loadfile(source_directory .. "mcp_reaper_timeline.lua"))(
+            track_json, check, track_common, runtime)
+    end
+    if not timeline_tools[request.tool] and not workflow_tools then
+        workflow_tools = assert(loadfile(source_directory .. "mcp_reaper_workflows.lua"))(
+            track_json, check, track_common, runtime)
+    end
+    local handler = timeline_tools[request.tool] or (workflow_tools and workflow_tools[request.tool])
+    check(type(handler) == "function", "Unknown bridge tool.")
+    return runtime.with_target(request.target, function(project)
+        return track_json.encode(handler(project, request.arguments))
+    end)
+end
+
+handle = function(body)
     check(body and #body <= max_request_bytes and body:sub(-1) == "\n", "Invalid bridge request.")
-    local command, data = body:match("^([a-z_]+)\n(.*)$")
+    local command, data = body:match("^([a-z0-9_]+)\n(.*)$")
     if command == "midi_json" then
         return handle_midi(data)
     elseif command == "track_json" then
         return handle_tracks(data)
     elseif command == "execution_json" then
         return handle_execution(data)
+    elseif command == "v013_json" then
+        return handle_v013(data)
     end
     check(#body <= max_legacy_request_bytes, "Invalid bridge request.")
     if command == "get_project_name" and data == "" then
@@ -351,6 +399,8 @@ local function respond(filename)
     request:close()
 
     local ok, result = pcall(handle, body)
+    -- Observe deletion boundaries even after a partially applied/rejected request.
+    pcall(runtime.observe_project_changes)
     local response = (ok and "ok\n" or "error\n") .. tostring(result)
 
     local temporary = base .. ".reply"
@@ -372,7 +422,8 @@ local function respond(filename)
 end
 
 local function poll()
-    if not owns_spool() then return end
+    if not owns_spool() then runtime.shutdown(); return end
+    runtime.tick()
     local now = reaper.time_precise()
     if now >= next_poll then
         next_poll = now + poll_interval
@@ -393,4 +444,8 @@ local function poll()
     reaper.defer(poll)
 end
 
+ensure_track_runtime()
+reaper.atexit(function()
+    runtime.shutdown()
+end)
 poll()

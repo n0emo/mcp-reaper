@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use jsonschema::Validator;
 use serde_json::{Value, json};
 
-use super::parse_bridge_object;
+use super::{parse_bridge_object, with_target_schema};
 use crate::bridge::{Bridge, EDIT_OUTCOME_UNCERTAIN};
 
 const MIDI_TOOLS_JSON: &str = include_str!("../../schemas/midi-tools.json");
@@ -17,6 +17,14 @@ static TOOLS: LazyLock<Vec<SchemaTool>> = LazyLock::new(|| {
     let execution: Vec<Value> =
         serde_json::from_str(include_str!("../../schemas/execution-tools.json"))
             .expect("Invalid embedded execution tool records");
+    let runtime: Vec<Value> =
+        serde_json::from_str(include_str!("../../schemas/runtime-tools.json"))
+            .expect("Invalid embedded runtime tool records");
+    let timeline: Vec<Value> = serde_json::from_str(include_str!("../../schemas/v013-tools.json"))
+        .expect("Invalid embedded project tool records");
+    let workflows: Vec<Value> =
+        serde_json::from_str(include_str!("../../schemas/workflow-tools.json"))
+            .expect("Invalid embedded workflow tool records");
     schemas
         .into_iter()
         .map(|schema| SchemaTool::new(schema, "midi_json"))
@@ -29,6 +37,13 @@ static TOOLS: LazyLock<Vec<SchemaTool>> = LazyLock::new(|| {
             execution
                 .into_iter()
                 .map(|schema| SchemaTool::new(schema, "execution_json")),
+        )
+        .chain(
+            runtime
+                .into_iter()
+                .chain(timeline)
+                .chain(workflows)
+                .map(|schema| SchemaTool::new(schema, "v013_json")),
         )
         .collect()
 });
@@ -46,6 +61,7 @@ pub(super) fn tools() -> &'static [SchemaTool] {
 
 impl SchemaTool {
     pub(super) fn new(schema: Value, namespace: &'static str) -> Self {
+        let schema = with_target_schema(schema);
         let compile = |key| {
             jsonschema::draft202012::new(&schema[key])
                 .unwrap_or_else(|error| panic!("Invalid embedded {key}: {error}"))
@@ -77,7 +93,19 @@ impl SchemaTool {
             )
         })?;
 
-        let envelope = json!({ "tool": self.name(), "arguments": arguments });
+        if self.name() == "list_instances" {
+            let result = bridge.list_instances()?;
+            self.output
+                .validate(&result)
+                .map_err(|e| format!("Invalid local instance registry result: {}", e.masked()))?;
+            return Ok(result);
+        }
+        let mut arguments = arguments.clone();
+        let target = arguments.as_object_mut().unwrap().remove("target");
+        let mut envelope = json!({ "tool": self.name(), "arguments": arguments });
+        if let Some(target) = &target {
+            envelope["target"] = target.clone();
+        }
         let request = format!("{}\n{envelope}\n", self.namespace);
         if request.len() > MAX_REQUEST_BYTES {
             return Err("Request exceeds the REAPER bridge size limit.".into());
@@ -86,7 +114,7 @@ impl SchemaTool {
         let read_only = self.schema["annotations"]["readOnlyHint"]
             .as_bool()
             .expect("Embedded tool must declare readOnlyHint");
-        let response = bridge.request(&request, !read_only)?;
+        let response = bridge.request_target(&request, !read_only, target.as_ref())?;
         let parsed = parse_bridge_object(&response).and_then(|value| {
             self.output.validate(&value).map_err(|error| {
                 format!(

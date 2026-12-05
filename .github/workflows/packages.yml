@@ -81,9 +81,61 @@ jobs:
           path: dist/mcp-reaper-${{ matrix.target }}.*
           if-no-files-found: error
 
+  native:
+    name: REAPER integration (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            sha256: c2f9d8616bd1dc6175993b82451e1c6e352c6761e7ae6d72400a3f3dfb03bedb
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            sha256: 5b33b51db5dac1f74172b449eb765b9778df4dbdcb164d930a947d8cb3476656
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install native test dependencies
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgtk-3-0t64 libasound2t64 lua5.4
+
+      - name: Install pinned REAPER 7.86 evaluation
+        env:
+          REAPER_ARCH: ${{ matrix.arch }}
+          REAPER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://www.reaper.fm/files/7.x/reaper786_linux_$REAPER_ARCH.tar.xz" -o reaper.tar.xz
+          echo "$REAPER_SHA256  reaper.tar.xz" | sha256sum --check
+          tar -xf reaper.tar.xz
+          echo "$RUNNER_TEMP/reaper_linux_$REAPER_ARCH/REAPER" >> "$GITHUB_PATH"
+
+      - name: Build and verify Rust and Lua
+        run: |
+          cargo test --locked
+          cargo build --locked --release
+          for script in bridge/*.lua tests/fixtures/*.lua; do luac -p "$script"; done
+
+      - name: Run isolated real-host suites
+        run: |
+          set -o pipefail
+          xvfb-run -a bash scripts/test-native.sh 2>&1 | tee native-tests.log
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-test-evidence-${{ matrix.arch }}
+          path: native-tests.log
+          if-no-files-found: ignore
+
   release:
     name: Publish release
-    needs: package
+    needs: [package, native]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:

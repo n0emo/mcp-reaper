@@ -2,3 +2,4 @@
 /dist/
 /.toolchains/
 *.tmp
+__pycache__/

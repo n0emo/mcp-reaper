@@ -810,4 +810,4 @@ for name, handler in pairs(tools) do
     end
 end
 
-return tools
+return tools, installed_effect

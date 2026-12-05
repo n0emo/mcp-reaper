@@ -1,10 +1,10 @@
 # mcp-reaper
 
-A small Rust MCP server connected to REAPER through a Lua bridge.
+A Rust MCP server connected to REAPER through a Lua bridge.
 
-Inspect and manage tracks, routing, FX chains and automation, or run Lua directly.
-Create MIDI items,
-and read or edit notes, channel events, text, SysEx, and packed source data.
+Select REAPER instances and project tabs explicitly. Edit projects, timeline, tracks, media items,
+audio takes, FX and MIDI. Run trusted Lua synchronously or as managed background jobs.
+Render audio, analyze samples, and control transport and native UI workflows.
 Python, native REAPER extensions, and Lua socket modules are not required.
 
 ```text
@@ -16,6 +16,9 @@ MCP client  <-- stdio -->  Rust executable
 ```
 
 ## Install
+
+Use REAPER 7.86 or newer for the v0.1.3 tool surface. The native suites qualify REAPER 7.86;
+older installations may lack APIs used by the new tools.
 
 Download the package for your operating system and CPU from
 [GitHub Releases](https://github.com/n0emo/mcp-reaper/releases).
@@ -88,6 +91,50 @@ leave earlier changes or deferred work in place. Optional undo grouping and an
 instruction budget have the limits described in [the Lua execution guide](docs/lua-execution.md).
 The bridge directory must stay private and user-owned, including while no MCP
 client is running; on Windows, restrict its ACL to the intended user.
+
+### Select an instance and project
+
+Call `list_instances`, then `list_projects` with the intended instance. Supply their returned IDs on later calls:
+
+```json
+{
+  "target": {
+    "instance_id": "INSTANCE-ID-FROM-LIST-INSTANCES",
+    "project_id": "PROJECT-ID-FROM-LIST-PROJECTS"
+  }
+}
+```
+
+`target` is optional on all tool inputs. With one available bridge, the server selects that instance automatically.
+With several, supply `target.instance_id` or launch the server with `--instance ID`.
+An explicit project target is resolved in that instance; a foreground tab change cannot redirect it.
+Without a project target, calls use the active project when they execute.
+
+Resource handles remain inside their owning bridge session and project. They survive MCP client reconnects and
+reject invalid or deleted objects. `execute_lua_typed` provides a versioned tagged value format for binary strings,
+exact Lua integers, floating-point bit patterns, nil return slots, shared/cyclic tables, and opaque handles.
+The original `execute_lua` JSON format remains compatible.
+
+See [the runtime and project reference](docs/v013-tools.md) and
+[runtime schemas](schemas/runtime-tools.json) for ownership, limits and recovery behavior.
+
+### Background jobs and media workflows
+
+`start_lua_job` runs cooperative Lua work with progress, bounded logs, cancellation and finalizers.
+Keep its job ID and query `get_job` after reconnecting; a disconnected MCP client does not cancel the job.
+Job journals distinguish completed work, a lost session and an unresponsive host. Arbitrary Lua stacks cannot
+resume after a host restart, and cancellation cannot interrupt a blocked native call.
+
+Dedicated project tools cover settings, saved and unsaved tabs, notes, tempo/meter maps, markers, regions,
+time/loop selections, timeline conversions and project ext-state. See
+[the project schemas](schemas/v013-tools.json).
+
+Dedicated media tools cover item creation/import, placement and splitting, take sources and stretch markers,
+take FX, transport, render settings, rendering, sample analysis and native UI actions.
+Read [the workflow reference](docs/workflow-tools.md) and
+[workflow schemas](schemas/workflow-tools.json) for supported operations and platform boundaries.
+Render and analysis jobs expose observable results; numerical audio analysis alone does not give a text-only
+client audio perception.
 
 ### Project name
 
@@ -199,6 +246,10 @@ REAPER must be running with the bridge script active. A missing response becomes
 a tool error after three seconds by default. To stop the bridge, terminate its
 running ReaScript through REAPER's Actions interface.
 
+Version 0.1.3 registers each bridge in `instances/INSTANCE-ID.json` and uses a separate
+`instances/INSTANCE-ID/` request directory underneath the configured root. Keep the entire root private.
+Install the complete new bridge directory when upgrading; older bridge scripts cannot process the new tools.
+
 ## Development
 
 Install stable Rust and [just](https://github.com/casey/just), then run:
@@ -223,6 +274,10 @@ and REAPER on `PATH`:
 just test-reaper
 just test-midi
 just test-tracks
+just test-runtime
+just test-timeline
+just test-workflows
+just test-native
 ```
 
 The `justfile` lists common tasks and separates related recipes with blank lines.
@@ -238,6 +293,9 @@ GitHub Actions builds packages for:
 Windows and macOS are cross-compiled using SDKs provisioned by c3c. Rust compiles
 the executable; c3c supplies the target system libraries. SDKs are build inputs
 and are not included in application packages.
+
+Release publication also requires isolated real-REAPER 7.86 integration suites on Linux x86_64 and aarch64.
+Windows and macOS packages remain cross-build qualified until their native runtime suites are recorded.
 
 The current server implements a deliberately small MCP stdio surface with
 `serde_json`. Future features and protocol work are tracked in [TODO.md](TODO.md).

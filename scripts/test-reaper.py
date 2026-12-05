@@ -102,6 +102,10 @@ class Mcp:
         result = self.call("tools/call", {"name": name, "arguments": arguments})
         assert result.get("isError", False) == error, result
         if not error:
+            coverage = os.environ.get("MCP_REAPER_COVERAGE_FILE")
+            if coverage:
+                with open(coverage, "a", encoding="utf-8") as evidence:
+                    evidence.write(json.dumps({"tool": name}) + "\n")
             return result["structuredContent"]
 
 

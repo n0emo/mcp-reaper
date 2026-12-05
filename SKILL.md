@@ -1,13 +1,20 @@
 ---
 name: mcp-reaper
-description: Control a live REAPER project through mcp-reaper, including tracks, routing, FX chains, automation, MIDI editing, and direct Lua execution.
+description: Control REAPER through mcp-reaper, including explicit project selection, media and MIDI editing, FX, rendering, audio analysis, and managed Lua jobs.
 ---
 
 # Working with a live REAPER project
 
-Each call operates on the project tab active when REAPER processes it. If the user names a project, call
-`get_project_name` with `{}` and check the returned `name` before editing. If it differs, have the user activate
-that project. For a connection or bridge error, see the [setup instructions](README.md#install).
+Discover running bridges with `list_instances`, then use `list_projects` on the intended instance. Preserve
+`target: {instance_id, project_id}` on subsequent calls so a changed foreground tab cannot redirect an edit.
+Use the returned identities to distinguish duplicated names and unsaved projects. Multiple available instances
+require explicit selection. Calls without a project target use the active tab when REAPER processes them.
+For a connection or bridge error, see the [setup instructions](README.md#install).
+
+Read [the runtime and project reference](docs/v013-tools.md) for target, handle, typed-value and job contracts.
+Resource handles survive client reconnects within their owning live bridge session. They are scoped to their
+instance, session and project; do not reuse a handle after its resource is deleted, project closes, or bridge restarts.
+Release owned resources when finished. Do not treat a native pointer address or a list index as an identity.
 
 ## Choose the destination
 
@@ -102,6 +109,39 @@ external state before retrying. The response covers the synchronous chunk; defer
 `instruction_limit` bounds cooperative Lua work on the current thread, and cannot interrupt a blocked native call.
 Supply `undo_label` only when the script does not manage its own undo blocks. This groups applicable edits to the starting
 project; it does not roll back file writes or earlier script effects after an error.
+
+Use `execute_lua_typed` when results contain binary strings, exact 64-bit integers, non-finite numbers, shared or cyclic
+tables, or native objects. Its versioned tagged value graph differs from ordinary JSON; preserve tags and references.
+Read the runtime reference before passing handles or decoding typed values. The original `execute_lua` JSON contract
+remains available for simple scripts.
+
+## Projects, media, playback and audio
+
+Use the project tools for notes, settings, tempo/meter maps, markers, regions, selections and ext-state. Read a current
+project revision before editing. Saving a project writes files and project lifecycle operations change open tabs;
+check returned identities rather than assuming the previously active tab is still the target.
+
+Read [the media and workflow reference](docs/workflow-tools.md) before item/source, take FX, render, analysis or UI calls.
+Use GUIDs for items and takes; inspect source offset, playrate and looping before trimming or replacing media. Take FX
+belong to an explicit take, independently of track main/input chains. Inspect parameter ranges and named identities.
+Transport and UI operations have observable effects outside undoable project edits; verify returned state.
+
+Rendering and audio analysis return managed jobs. A render artifact and a waveform/statistics result are different
+outputs: numerical analysis does not mean the language model has heard the audio. Check whether analysis uses a take
+source or track audio and whether FX are included before interpreting its values.
+
+## Manage background work
+
+Retain the `job_id` returned by a start tool and poll `get_job`; inspect status, progress, logs, result and errors.
+Reconnect to the owning instance and query that same job after a client disconnect. Do not submit a duplicate start
+solely because the client disconnected or a response timed out. Use `list_jobs` to recover known live or journaled work.
+
+Jobs execute cooperatively on the REAPER thread. Yield regularly from custom Lua jobs and register cleanup for owned
+resources. Some native APIs require the main ReaScript Lua thread in addition to REAPER's UI thread; call those through
+`mcp.main(fn, ...)` from a job. Audio-accessor reads use this route. Cancellation is a request until the job reports a
+terminal outcome; it cannot interrupt a blocked native
+call or modal UI. Lost jobs after bridge/host restart cannot resume arbitrary Lua stacks. Inspect partial side effects
+before restarting them. Forget completed job records only after their result is no longer needed.
 
 ## Recover from an uncertain edit
 

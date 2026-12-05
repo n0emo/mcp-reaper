@@ -107,14 +107,34 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
     );
     let midi_tools: Vec<Value> =
         serde_json::from_str(include_str!("../schemas/midi-tools.json")).unwrap();
-    assert_eq!(tools[4..11], midi_tools);
+    let without_target = |descriptors: &[Value]| -> Vec<Value> {
+        descriptors
+            .iter()
+            .cloned()
+            .map(|mut descriptor| {
+                descriptor["inputSchema"]["properties"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("target");
+                descriptor
+            })
+            .collect()
+    };
+    assert_eq!(without_target(&tools[4..11]), midi_tools);
     let track_tools: Vec<Value> =
         serde_json::from_str(include_str!("../schemas/track-tools.json")).unwrap();
-    assert_eq!(tools[11..11 + track_tools.len()], track_tools);
+    assert_eq!(
+        without_target(&tools[11..11 + track_tools.len()]),
+        track_tools
+    );
     let execution_tools: Vec<Value> =
         serde_json::from_str(include_str!("../schemas/execution-tools.json")).unwrap();
-    assert_eq!(tools[11 + track_tools.len()..], execution_tools);
-    assert_eq!(tools[0]["inputSchema"]["properties"], json!({}));
+    let execution_start = 11 + track_tools.len();
+    assert_eq!(
+        without_target(&tools[execution_start..execution_start + execution_tools.len()]),
+        execution_tools
+    );
+    assert!(tools[0]["inputSchema"]["properties"]["target"].is_object());
     assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[2]["annotations"]["readOnlyHint"], false);
     assert_eq!(tools[3]["annotations"]["idempotentHint"], false);
@@ -623,6 +643,225 @@ fn returns_lua_execution_outcomes_and_rejects_bad_limits() {
         );
     }
     assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn discovers_instances_routes_explicit_targets_and_rejects_ambiguity() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    private_directory(&spool);
+    private_directory(&spool.join("instances"));
+    let heartbeat = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for (id, heartbeat) in [("alpha", heartbeat), ("beta", heartbeat), ("stopped", 0)] {
+        private_directory(&spool.join("instances").join(id));
+        fs::write(
+            spool.join("instances").join(format!("{id}.json")),
+            json!({
+                "instance_id": id, "session_id": format!("session-{id}"),
+                "spool_directory": "/never-follow-a-manifest-path", "heartbeat_unix_ms": heartbeat,
+                "reaper_version": "7.86", "bridge_version": "0.1.3"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let target = json!({"instance_id":"beta", "project_id":"project-two"});
+    let worker = thread::spawn({
+        let destination = spool.join("instances/beta");
+        let target = target.clone();
+        move || {
+            reply_to_request(
+                &destination,
+                &format!(
+                    "v013_json\n{}\n",
+                    json!({
+                        "tool":"legacy_dispatch", "arguments":{"request":"get_project_name\n"}, "target":target
+                    })
+                ),
+                "Second.rpp",
+            )
+        }
+    });
+    let responses = run_server(
+        &spool,
+        "3000",
+        &[
+            tool_call(1, "list_instances", &json!({})),
+            tool_call(2, "get_project_name", &json!({})),
+            tool_call(3, "get_project_name", &json!({"target":target})),
+            tool_call(
+                4,
+                "get_project_name",
+                &json!({"target":{"instance_id":"stopped"}}),
+            ),
+            tool_call(
+                5,
+                "get_project_name",
+                &json!({"target":{"instance_id":"../alpha"}}),
+            ),
+        ],
+    );
+    worker.join().unwrap();
+    let discovery = &responses[0]["result"]["structuredContent"];
+    assert_eq!(discovery["instances"].as_array().unwrap().len(), 3);
+    assert_eq!(discovery["selected_instance_id"], Value::Null);
+    assert_eq!(discovery["instances"][2]["available"], false);
+    assert!(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Multiple REAPER instances")
+    );
+    assert_eq!(
+        responses[2]["result"]["structuredContent"]["name"],
+        "Second.rpp"
+    );
+    assert!(
+        responses[3]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("unavailable")
+    );
+    assert!(
+        responses[4]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Invalid target")
+    );
+}
+
+#[test]
+fn all_published_tool_contracts_compile_and_names_are_unique() {
+    let temp = TemporaryDirectory::new();
+    let replies = run_server(
+        &temp.0.join("spool"),
+        "100",
+        &[json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/list"
+        })],
+    );
+    let tools = replies[0]["result"]["tools"].as_array().unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        assert!(names.insert(name), "Duplicate MCP tool {name}");
+        jsonschema::draft202012::new(&tool["inputSchema"]).unwrap();
+        jsonschema::draft202012::new(&tool["outputSchema"]).unwrap();
+        assert!(
+            tool["inputSchema"]["properties"]["target"].is_object(),
+            "{name} missing target"
+        );
+        assert!(
+            tool["annotations"]["readOnlyHint"].is_boolean(),
+            "{name} missing effect annotation"
+        );
+    }
+    for required in [
+        "list_instances",
+        "list_projects",
+        "resolve_resource",
+        "execute_lua_typed",
+        "start_lua_job",
+        "cancel_job",
+        "get_project_details",
+        "list_project_markers",
+        "list_items",
+        "list_take_fx",
+        "get_transport",
+        "start_render",
+        "start_audio_analysis",
+        "get_ui_state",
+    ] {
+        assert!(
+            names.contains(required),
+            "Missing required domain tool {required}"
+        );
+    }
+}
+
+#[test]
+fn never_falls_back_to_an_unselected_legacy_bridge_when_a_registry_exists() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    private_directory(&spool);
+    private_directory(&spool.join("instances"));
+    fs::write(spool.join("instances/broken.json"), b"not-json").unwrap();
+    let replies = run_server(
+        &spool,
+        "100",
+        &[tool_call(1, "get_project_name", &json!({}))],
+    );
+    let message = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        message.contains("No REAPER bridge instance has a current heartbeat"),
+        "{message}"
+    );
+    assert_eq!(fs::read_dir(spool).unwrap().count(), 1);
+}
+
+#[test]
+fn automatically_routes_to_the_only_live_instance_and_preserves_schema_targets() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    private_directory(&spool);
+    private_directory(&spool.join("instances"));
+    let destination = spool.join("instances/only");
+    private_directory(&destination);
+    let heartbeat = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    fs::write(
+        spool.join("instances/only.json"),
+        json!({"instance_id":"only","session_id":"generation",
+        "heartbeat_unix_ms":heartbeat,"reaper_version":"7.86","bridge_version":"0.1.3"})
+        .to_string(),
+    )
+    .unwrap();
+    let target = json!({"project_id":"unsaved-tab"});
+    let output = json!({"tracks":[],"total":0,"revision":"rev"});
+    let worker = thread::spawn({
+        let output = output.clone();
+        let target = target.clone();
+        move || {
+            reply_to_request(
+                &destination,
+                &format!(
+                    "track_json\n{}\n",
+                    json!({
+                        "tool":"list_tracks","arguments":{},"target":target
+                    })
+                ),
+                &output.to_string(),
+            )
+        }
+    });
+    let replies = run_server(
+        &spool,
+        "3000",
+        &[
+            tool_call(1, "list_instances", &json!({})),
+            tool_call(2, "list_tracks", &json!({"target":target})),
+        ],
+    );
+    worker.join().unwrap();
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["selected_instance_id"],
+        "only"
+    );
+    assert_eq!(replies[1]["result"]["structuredContent"], output);
+}
+
+fn private_directory(path: &Path) {
+    fs::create_dir(path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
 }
 
 fn tool_call(id: usize, name: &str, arguments: &Value) -> Value {

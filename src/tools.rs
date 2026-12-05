@@ -59,12 +59,17 @@ impl Tool {
 
     pub fn call(self, arguments: &Value, bridge: &Bridge) -> Result<Value, String> {
         match self.0 {
-            ToolKind::Legacy(tool) => tool.call(
-                arguments
+            ToolKind::Legacy(tool) => {
+                let mut arguments = arguments
                     .as_object()
-                    .expect("MCP arguments must be an object"),
-                bridge,
-            ),
+                    .expect("MCP arguments must be an object")
+                    .clone();
+                let target = arguments.remove("target");
+                if let Some(target) = &target {
+                    validate_target(target)?;
+                }
+                tool.call(&arguments, bridge, target.as_ref())
+            }
             ToolKind::Schema(tool) => tool.call(arguments, bridge),
         }
     }
@@ -123,7 +128,7 @@ impl LegacyTool {
                 }}),
             ),
         };
-        json!({
+        with_target_schema(json!({
             "name": self.name(),
             "description": description,
             "inputSchema": object_schema(input),
@@ -134,10 +139,15 @@ impl LegacyTool {
                 "idempotentHint": !self.mutating(),
                 "openWorldHint": false
             }
-        })
+        }))
     }
 
-    fn call(self, arguments: &Map<String, Value>, bridge: &Bridge) -> Result<Value, String> {
+    fn call(
+        self,
+        arguments: &Map<String, Value>,
+        bridge: &Bridge,
+        target: Option<&Value>,
+    ) -> Result<Value, String> {
         let mut request = format!("{}\n", self.name());
         match self {
             Self::ProjectName | Self::InspectTracks => {
@@ -175,13 +185,41 @@ impl LegacyTool {
             }
         }
 
-        let response = bridge.request(&request, self.mutating())?;
+        let response = if let Some(target) = target {
+            let envelope = json!({"tool": "legacy_dispatch", "arguments": {"request": request}, "target": target});
+            bridge.request_target(
+                &format!("v013_json\n{envelope}\n"),
+                self.mutating(),
+                Some(target),
+            )?
+        } else {
+            bridge.request(&request, self.mutating())?
+        };
         if matches!(self, Self::ProjectName) {
             return Ok(json!({ "name": response }));
         }
 
         parse_bridge_object(&response)
     }
+}
+
+fn target_schema() -> Value {
+    json!({"type":"object", "additionalProperties":false, "properties":{
+        "instance_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
+        "project_id":{"type":"string","minLength":1,"maxLength":512}
+    }})
+}
+
+fn with_target_schema(mut schema: Value) -> Value {
+    schema["inputSchema"]["properties"]["target"] = target_schema();
+    schema
+}
+
+fn validate_target(target: &Value) -> Result<(), String> {
+    jsonschema::draft202012::new(&target_schema())
+        .expect("Invalid target schema")
+        .validate(target)
+        .map_err(|e| format!("Invalid target: {}", e.masked()))
 }
 
 fn parse_bridge_object(response: &str) -> Result<Value, String> {

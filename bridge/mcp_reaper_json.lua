@@ -29,7 +29,7 @@ function json.decode(source)
     local cursor = 1
 
     local function invalid()
-        error("Invalid MIDI bridge JSON at byte " .. cursor .. ".", 0)
+        error("Invalid bridge JSON at byte " .. cursor .. ".", 0)
     end
 
     local function skip_space()
@@ -107,7 +107,7 @@ function json.decode(source)
         if char == '"' then return read_string() end
         if char == "-" or char:match("%d") then return read_number() end
         if char == "{" or char == "[" then
-            if depth >= 16 then invalid() end
+            if depth >= 80 then invalid() end
             local object = char == "{"
             local closer = object and "}" or "]"
             local values = object and {} or json.array()
@@ -196,7 +196,7 @@ function json.encode(value)
             end
             append("}")
         else
-            error("Could not encode the MIDI bridge result.", 0)
+            error("Could not encode the bridge result.", 0)
         end
     end
 
