@@ -134,6 +134,26 @@ fn lists_tools_and_round_trips_inspection_and_edits() {
         without_target(&tools[execution_start..execution_start + execution_tools.len()]),
         execution_tools
     );
+    // Every published schema is embedded without drift, including shared target injection.
+    let mut canonical = midi_tools;
+    canonical.extend(track_tools);
+    canonical.extend(execution_tools);
+    for source in [
+        include_str!("../schemas/runtime-tools.json"),
+        include_str!("../schemas/v013-tools.json"),
+        include_str!("../schemas/workflow-tools.json"),
+        include_str!("../schemas/discovery-tools.json"),
+        include_str!("../schemas/native-script-tools.json"),
+    ] {
+        canonical.extend(serde_json::from_str::<Vec<Value>>(source).unwrap());
+    }
+    assert_eq!(without_target(&tools[4..]), canonical);
+    let unique: std::collections::HashSet<_> = names.iter().collect();
+    assert_eq!(unique.len(), names.len(), "duplicate public tool names");
+    for tool in tools {
+        assert!(tool["inputSchema"]["properties"]["target"].is_object());
+        assert!(tool["annotations"]["readOnlyHint"].is_boolean());
+    }
     assert!(tools[0]["inputSchema"]["properties"]["target"].is_object());
     assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[2]["annotations"]["readOnlyHint"], false);
@@ -780,6 +800,91 @@ fn all_published_tool_contracts_compile_and_names_are_unique() {
             "Missing required domain tool {required}"
         );
     }
+}
+
+#[test]
+fn discovery_and_native_script_contracts_route_and_reject_cross_state_handles() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let calls = [
+        (
+            "search_apis",
+            json!({"query":"CountTracks", "limit":1}),
+            json!({"revision":"catalog-1", "total":0, "offset":0, "entries":[], "next_offset":null}),
+        ),
+        (
+            "call_api",
+            json!({"name":"CountTracks", "args":[{"type":"integer","value":"0"}]}),
+            json!({"status":"ok","started":true,"wire_version":1,
+                "values":[{"type":"integer","value":"2"}],"log":"","log_truncated":false,
+                "instance_id":"instance-1","session_id":"session-1","project_id":"project-1"}),
+        ),
+        ("list_native_scripts", json!({}), json!({"scripts":[]})),
+        (
+            "forget_native_script",
+            json!({"script_id":"retained-script"}),
+            json!({"forgotten":true}),
+        ),
+    ];
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        let calls = calls.clone();
+        move || {
+            for (name, arguments, result) in calls {
+                let request = format!(
+                    "v013_json\n{}\n",
+                    json!({"tool":name,"arguments":arguments})
+                );
+                reply_to_request(&spool, &request, &result.to_string());
+            }
+        }
+    });
+    let requests: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(i, (name, args, _))| tool_call(i, name, args))
+        .collect();
+    let responses = run_server(&spool, "3000", &requests);
+    worker.join().unwrap();
+    for ((name, _, expected), response) in calls.iter().zip(responses) {
+        assert_eq!(
+            &response["result"]["structuredContent"], expected,
+            "{name}: {response}"
+        );
+    }
+    let handle = json!({"type":"handle","value":{"session_id":"s","project_id":"p","id":"i","kind":"track"}});
+    let invalid = [
+        tool_call(0, "search_apis", &json!({"limit":257})),
+        tool_call(1, "describe_api", &json!({})),
+        tool_call(
+            2,
+            "call_api",
+            &json!({"name":"CountTracks","args":[{"type":"integer","value":"1.0"}]}),
+        ),
+        tool_call(
+            3,
+            "start_native_script",
+            &json!({"source":"return ...","args":[handle.clone()]}),
+        ),
+        tool_call(
+            4,
+            "start_native_script",
+            &json!({"source":"return ...","args":[{"type":"table","id":"t",
+            "entries":[{"key":{"type":"string","value":"nested"},"value":handle}]}]}),
+        ),
+        tool_call(5, "stop_native_script", &json!({})),
+    ];
+    for response in run_server(&spool, "50", &invalid) {
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(
+            response["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Invalid arguments"),
+            "{response}"
+        );
+    }
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-local json, check, root, instance_id, session_id = ...
+local json, check, root, instance_id, session_id, existing = ...
 local store = {}
 local separator = package.config:sub(1, 1)
 local windows = separator == "\\"
@@ -38,11 +38,15 @@ end
 local instances = path_join(root, "instances")
 local directory = path_join(instances, instance_id)
 local jobs_directory = path_join(directory, "jobs")
-private_directory(root)
-private_directory(instances)
-private_directory(directory)
-private_directory(jobs_directory)
+if not existing then
+    private_directory(root)
+    private_directory(instances)
+    private_directory(directory)
+    private_directory(jobs_directory)
+end
 store.directory = directory
+store.root = root
+store.instances_directory = instances
 
 local function is_id(value)
     return type(value) == "string" and #value == 32 and not value:find("[^0-9a-f]")
@@ -121,6 +125,17 @@ end
 
 local pid, process_start = linux_process("/proc/self/stat")
 
+function store.process_alive(manifest)
+    if not manifest or not pid or type(manifest.process_id) ~= "string"
+        or not manifest.process_id:match("^%d+$") or type(manifest.process_start) ~= "string" then return end
+    local _, started = linux_process("/proc/" .. manifest.process_id .. "/stat")
+    return started == manifest.process_start
+end
+
+function store.manifest(owner)
+    return read_current(manifest_path(owner))
+end
+
 function store.heartbeat(stopping)
     if stopping then
         local current = read_current(manifest_path(instance_id))
@@ -129,7 +144,7 @@ function store.heartbeat(stopping)
     return publish(manifest_path(instance_id), {
         instance_id = instance_id, session_id = session_id, spool_directory = directory,
         heartbeat_unix_ms = stopping and 0 or os.time() * 1000, reaper_version = reaper.GetAppVersion(),
-        bridge_version = "0.1.3", process_id = pid, process_start = process_start,
+        bridge_version = "0.1.4", process_id = pid, process_start = process_start,
     })
 end
 
@@ -146,13 +161,8 @@ function store.read_job(id)
         or type(record.log) ~= "string" or type(record.log_truncated) ~= "boolean"
         or type(record.created_unix_ms) ~= "number" or record.wire_version ~= 1 then return end
     if not terminal[record.state] then
-        local manifest = read_current(manifest_path(owner))
-        local process_gone = false
-        if manifest and pid and type(manifest.process_id) == "string" and manifest.process_id:match("^%d+$")
-            and type(manifest.process_start) == "string" then
-            local _, started = linux_process("/proc/" .. manifest.process_id .. "/stat")
-            process_gone = started ~= manifest.process_start
-        end
+        local manifest = store.manifest(owner)
+        local process_gone = store.process_alive(manifest) == false
         if manifest and (manifest.session_id ~= record.session_id or manifest.heartbeat_unix_ms == 0 or process_gone) then
             record.state, record.error = "lost", "The bridge session ended before this job recorded a terminal outcome."
         elseif not manifest or type(manifest.heartbeat_unix_ms) ~= "number"
@@ -220,4 +230,7 @@ function store.jobs(local_only, limit, project_id)
     return records
 end
 
+store.private_directory = private_directory
+store.read_record, store.publish_record = read_current, publish
+store.enumerate = enumerate
 return store

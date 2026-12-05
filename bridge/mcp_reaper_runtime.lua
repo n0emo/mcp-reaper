@@ -322,6 +322,40 @@ function handlers.execute_lua_typed(args, target)
     return run()
 end
 
+function runtime.call_api(callback, args, target, validate)
+    local project = target_project(target)
+    local function run()
+        local inputs = wire.decode(args, function(handle) return resources.resolve(project, handle) end)
+        validate(inputs)
+        local result = {status = "ok", started = true, log = "", log_truncated = false,
+            values = json.array(), wire_version = wire.version, instance_id = instance_id,
+            session_id = runtime.session_id, project_id = project.id}
+        common.invalidate_revision()
+        local returned = table.pack(pcall(callback, table.unpack(inputs, 1, inputs.n)))
+        sync_projects()
+        if projects_by_id[project.id] then result.revision = common.project_revision(project.pointer) end
+        if not returned[1] then
+            result.status, result.error = "runtime_error", diagnostic(returned[2])
+            return result
+        end
+        local values, created = {n = returned.n - 1}, {}
+        for index = 2, returned.n do values[index - 1] = returned[index] end
+        local ok, encoded = pcall(wire.encode, values, function(value)
+            check(projects_by_id[project.id], "The originating project closed before returning this resource.")
+            return resources.export(project, value, created)
+        end, function(value) return resources.is_reference(project, value) end)
+        if ok then
+            result.values = encoded
+        else
+            resources.cleanup(created)
+            result.status, result.error = "result_error", diagnostic(encoded)
+        end
+        return result
+    end
+    if target and target.project_id then return selected(project, run, false) end
+    return run()
+end
+
 local job_options = {source = true, source_name = true, args = true, expected_revision = true,
     instruction_limit = true, deadline_seconds = true}
 local live_jobs, queue = {}, {}
@@ -604,6 +638,18 @@ local function advance(job, now)
     runtime.observe_project_changes()
 end
 
+local discovery = submodule("mcp_reaper_discovery.lua", json, check, runtime, common)
+for name, handler in pairs(discovery) do handlers[name] = handler end
+
+local native_scripts = submodule("mcp_reaper_native_scripts.lua", json, check, common, {
+    directory = store.directory, root_directory = root_directory, source_directory = source_directory,
+    instance_id = instance_id, session_id = runtime.session_id, new_id = new_id, store = store,
+    target_project = target_project, selected = selected, check_target = check_target,
+    project_by_id = function(id) return projects_by_id[id] end,
+    diagnostic = diagnostic, report_cleanup = report_cleanup,
+}, wire)
+for name, handler in pairs(native_scripts.handlers) do handlers[name] = handler end
+
 local next_heartbeat, next_sweep = 0, 0
 local stopped = false
 function runtime.tick()
@@ -617,6 +663,7 @@ function runtime.tick()
         next_sweep = now + 0.25
         runtime.observe_project_changes()
     end
+    native_scripts.tick()
     local job = table.remove(queue, 1)
     if job then
         if job.awake <= now or job.cancel_state or (job.deadline and job.deadline <= now) then sync_projects() end
@@ -631,6 +678,7 @@ function runtime.shutdown()
     for _, job in pairs(live_jobs) do
         finish(job, "lost", "The REAPER bridge stopped before this job completed.")
     end
+    native_scripts.shutdown()
     resources.shutdown()
     store.heartbeat(true)
 end

@@ -62,8 +62,8 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.1.3 -m "Project targets, resources, jobs, media and audio workflows."
-git push origin v0.1.3
+git tag -a v0.1.4 -m "Installed API discovery, generated calls and managed native ReaScripts."
+git push origin v0.1.4
 ```
 
 Tags matching `v*` run the five package builds and native Linux x86_64/aarch64 REAPER suites. When every check succeeds, the
@@ -74,7 +74,7 @@ builds publish Actions artifacts.
 
 ## Native integration tests
 
-`just test-native` runs the legacy, MIDI, tracks, runtime, timeline and media/workflow suites.
+`just test-native` runs the legacy, MIDI, tracks, runtime, timeline, media/workflow, discovery and native script suites.
 Each suite is also available separately through its `just test-*` recipe. They launch disposable REAPER
 instances with private profiles and a dummy audio device. They reuse read-only
 plug-in scan caches from the default REAPER resource directory to avoid rescanning

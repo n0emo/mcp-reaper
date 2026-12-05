@@ -115,6 +115,23 @@ tables, or native objects. Its versioned tagged value graph differs from ordinar
 Read the runtime reference before passing handles or decoding typed values. The original `execute_lua` JSON contract
 remains available for simple scripts.
 
+## Discover installed APIs and run native scripts
+
+Use `search_apis`, `search_actions` and `search_extensions` to inspect the selected installation before relying on
+an extension or an unfamiliar API. Read [the discovery and native script reference](docs/v014-tools.md) for inventory
+refresh, documentation provenance and generated invocation contracts. Preserve catalog revisions across pages.
+`describe_api` exposes installed signature evidence and ordered argument/result descriptors. `call_api` uses the
+lossless typed value format and bridge resource handles; its catalog revision differs from a project edit revision.
+A callable function can still require a native script context, ownership adapter, UI state or installed provider.
+
+Use `start_native_script` for scripts that need their own action identity, native deferred lifetime, graphics window
+or extension callbacks. Each runs in a separate native Lua state. Pass serializable typed arguments and reacquire
+native resources inside that script; bridge handles and live closures cannot cross Lua states. Keep the script ID
+and inspect `get_native_script` after reconnecting. `stop_native_script` requests termination; wait for its terminal
+state before `forget_native_script` discards its retained record. The manager cleans up the registration and wrapper
+after native exit. Native callbacks and modal operations
+remain subject to REAPER's own scheduling and termination limits. Read the reference before managing their lifetime.
+
 ## Projects, media, playback and audio
 
 Use the project tools for notes, settings, tempo/meter maps, markers, regions, selections and ext-state. Read a current

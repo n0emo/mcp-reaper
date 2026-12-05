@@ -16,6 +16,12 @@ takes, take FX, transport, render settings, background rendering, bounded sample
 See [runtime and project contracts](docs/v013-tools.md), [media workflows](docs/workflow-tools.md) and their native suites.
 These additions cover the documented workflows; they do not establish exhaustive coverage of every installed API,
 extension, UI context or plug-in. Targeted APIs and operating systems still need their own qualification evidence.
+Version 0.1.4 adds searchable installed API/action/extension catalogs, installed-help signature parsing and generated
+`describe_api`/`call_api` descriptors using the lossless value format. Managed native ReaScripts have independent Lua
+states and registered action identities, with deferred callbacks, exit handlers, graphics and lifecycle journals.
+Application preference support is proposed in the [instance-scoped preference plan](docs/preferences-plan.md).
+See [discovery and native script contracts](docs/v014-tools.md). These are general execution routes; each API and
+extension still needs its own qualification evidence.
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
 execution context. The milestones below track implemented foundations and remaining work.
 
@@ -41,17 +47,18 @@ programs, so composition uses representative scenarios and states which ones ran
 
 ## 1. Discover the installed API and actions
 
-- [ ] Import the local ReaScript help and retain its build, digest and source. Parse **Lua signatures** including optional
-  inputs, multiple results and deprecations. Diff each new build against the last supported build.
-- [ ] Combine the help with runtime enumeration where available. Probe named functions with `APIExists` or the appropriate
-  module lookup. Report undocumented exports, absent functions and signature discrepancies.
-- [ ] Inventory `reaper`, `gfx`, REAPER arrays, and extension/module namespaces separately. Record versions and platform
-  availability for SWS, js_ReaScriptAPI and ReaImGui. Allow a user-provided library to supply a manifest and examples for its
-  public functions.
-- [ ] Enumerate actions by section, including custom actions and installed scripts. Preserve section ID, named command ID
-  when present, displayed name and execution context. Resolve named IDs on the current host before invocation.
-- [ ] Publish searchable, paginated catalog lookup by symbol, provider, object type, operation and required context. Keep
-  commonly used domain tools directly discoverable through MCP `tools/list`.
+- [x] Import matching local ReaScript help with build, source and digest evidence. Parse ordered Lua parameters and
+  return values, optional parameters and variadics when the declaration is unambiguous. Refresh reports catalog diffs.
+- [x] Combine help declarations with live `reaper`, `gfx` and REAPER array exports. Distinguish runtime-only exports,
+  documented-but-unavailable entries and declarations lacking usable descriptors.
+- [x] Detect common extension providers with runtime exports and version evidence when available. Search installed
+  extension evidence without loading arbitrary libraries.
+- [x] Enumerate actions by installed section, including custom actions and registered scripts, with numeric and named
+  command identities, displayed names and section context.
+- [x] Search and paginate API, action and extension catalogs, guarding subsequent pages with an opaque catalog revision.
+- [ ] Persist cross-build inventory history, deprecation details and signature discrepancy reports as release artifacts.
+  Add caller-supplied module manifests and examples, richer object/operation/context filters, and qualification profiles
+  for additional extensions and platforms. Installed-file evidence alone does not establish a callable provider.
 
 **Exit test.** Compare an installation with stock REAPER to one with extensions and custom actions. Installing or removing a
 provider produces a catalog diff and changes the reported availability.
@@ -87,9 +94,11 @@ cannot be distinguished. Opaque extension resources require an appropriate calle
 
 ## 3. Expose functions and actions without flooding tool discovery
 
-- [ ] Generate argument and result descriptors from the catalog. A small `describe_api`/`call_api` surface can cover simple
-  functions. Add hand-written adapters for ownership transfer, buffers, callbacks, action sections and other special
-  signatures.
+- [x] Generate argument and result descriptors from installed help. `describe_api` and `call_api` cover ordinary calls,
+  ordered returns and session handles; REAPER arrays have a receiver adapter. Reject bridge lifecycle callbacks through
+  this route and use native scripts for a separate action context.
+- [ ] Add and qualify provider-specific ownership, buffer and callback adapters. Native type declarations alone cannot
+  establish lifetime, project ownership, units or safe destruction semantics for every extension object.
 - [ ] Keep task-oriented tools for musical workflows. Each should name its underlying APIs, stable identifiers, quantity
   units and observable effect. Document examples of composing the same operation through the lower-level interface.
 - [ ] Support main-window, MIDI editor and other section-specific actions with their required focus or editor handles.
@@ -106,9 +115,11 @@ and independently verifies its result. Repeat for an installed extension and a n
 
 - [x] Offer `execute_lua` to trusted local MCP clients with the full authority of a ReaScript, alongside the typed tools.
   Document project, filesystem, process and UI access. Execution uses the same private spool as domain tools.
-- [ ] Accept source plus typed arguments and return values or a job handle. Support functions, loops, installed Lua modules,
-  callbacks and persistent state. Provide a host-native script launch route for programs needing their own action identity,
-  `get_action_context`, `defer`, `atexit` or `gfx` window.
+- [x] Accept trusted source and typed values through synchronous execution and jobs. Launch independent native ReaScripts
+  with their own registered action identity and Lua state for `get_action_context`, native `defer`/`runloop`, `atexit`,
+  `gfx`, installed modules and extension callbacks. Retain lifecycle records across client reconnects.
+- [ ] Qualify callback registration, deregistration, failures and object lifetimes for each installed extension. Native
+  script support follows provider rules; it does not instrument arbitrary native callback internals.
 - [x] Run long-lived work cooperatively on the REAPER thread using deferred callbacks. Give each job a status, bounded logs,
   progress, result, cancellation request and finalizer. Track any callbacks, UI windows and handles created for it.
 - [x] Distinguish client disconnect, elapsed deadline, confirmed cancellation and completed work. An MCP timeout cannot
@@ -120,9 +131,10 @@ and independently verifies its result. Repeat for an installed extension and a n
 **Exit test.** Compare a local script with a bridge-launched copy that imports a module, opens a window, handles deferred
 input and returns a result. Cancel it, verify resource cleanup, and repeat after a client disconnect.
 
-The remaining unchecked program-launch milestone includes a dedicated action identity and managed interception of
-arbitrary native `defer`, `atexit`, `gfx` or extension callbacks. Managed jobs use `mcp.yield`, `mcp.sleep`, `mcp.finally`
-and `mcp.own`. They recover status and results from journals; arbitrary Lua stacks do not resume after host restart.
+Native scripts run in their own Lua state and journal their lifecycle. Bridge handles cannot cross that state boundary.
+Managed cooperative jobs remain useful for `mcp.yield`, `mcp.sleep`, `mcp.finally` and `mcp.own`. Journals recover recorded
+outcomes after reconnect; arbitrary Lua stacks do not resume after host restart. Neither execution route can preempt a
+blocked native call or guarantee cleanup after an OS process crash.
 
 [Deferred scripts, graphics and action context](https://www.reaper.fm/sdk/reascript/reascript.php#advanced) · [Lua coroutines](https://www.lua.org/manual/5.4/manual.html#2.6)
 

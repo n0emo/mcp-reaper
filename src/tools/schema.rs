@@ -25,6 +25,12 @@ static TOOLS: LazyLock<Vec<SchemaTool>> = LazyLock::new(|| {
     let workflows: Vec<Value> =
         serde_json::from_str(include_str!("../../schemas/workflow-tools.json"))
             .expect("Invalid embedded workflow tool records");
+    let discovery: Vec<Value> =
+        serde_json::from_str(include_str!("../../schemas/discovery-tools.json"))
+            .expect("Invalid embedded discovery tool records");
+    let native_scripts: Vec<Value> =
+        serde_json::from_str(include_str!("../../schemas/native-script-tools.json"))
+            .expect("Invalid embedded native script tool records");
     schemas
         .into_iter()
         .map(|schema| SchemaTool::new(schema, "midi_json"))
@@ -43,6 +49,8 @@ static TOOLS: LazyLock<Vec<SchemaTool>> = LazyLock::new(|| {
                 .into_iter()
                 .chain(timeline)
                 .chain(workflows)
+                .chain(discovery)
+                .chain(native_scripts)
                 .map(|schema| SchemaTool::new(schema, "v013_json")),
         )
         .collect()

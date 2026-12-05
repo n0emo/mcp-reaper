@@ -3,7 +3,8 @@
 A Rust MCP server connected to REAPER through a Lua bridge.
 
 Select REAPER instances and project tabs explicitly. Edit projects, timeline, tracks, media items,
-audio takes, FX and MIDI. Run trusted Lua synchronously or as managed background jobs.
+audio takes, FX and MIDI. Discover installed APIs, actions and extensions. Run trusted Lua
+synchronously, as managed background jobs, or as independent native ReaScript actions.
 Render audio, analyze samples, and control transport and native UI workflows.
 Python, native REAPER extensions, and Lua socket modules are not required.
 
@@ -17,7 +18,7 @@ MCP client  <-- stdio -->  Rust executable
 
 ## Install
 
-Use REAPER 7.86 or newer for the v0.1.3 tool surface. The native suites qualify REAPER 7.86;
+Use REAPER 7.86 or newer for the v0.1.4 tool surface. The native suites qualify REAPER 7.86;
 older installations may lack APIs used by the new tools.
 
 Download the package for your operating system and CPU from
@@ -135,6 +136,23 @@ Read [the workflow reference](docs/workflow-tools.md) and
 [workflow schemas](schemas/workflow-tools.json) for supported operations and platform boundaries.
 Render and analysis jobs expose observable results; numerical audio analysis alone does not give a text-only
 client audio perception.
+
+### Installed APIs and native scripts
+
+`search_apis`, `search_actions` and `search_extensions` inspect the selected installation.
+`refresh_api_inventory` rebuilds the catalog and reports changes. Keep the returned catalog revision
+when paging or invoking a previously inspected API. `describe_api` provides signature evidence and generated
+argument/result descriptors; `call_api` takes ordered arguments and returns lossless typed values.
+
+`start_native_script` launches a registered Main-section ReaScript with its own action identity and Lua state.
+It supports native `defer`, `atexit`, `gfx` and extension callbacks. Retain the script ID, query
+`get_native_script` or `list_native_scripts` after reconnecting, request shutdown with `stop_native_script`,
+and discard a terminal script's retained journal with `forget_native_script`.
+The manager removes its action registration and wrapper after native exit.
+Native scripts use their own state, so bridge resource handles cannot cross into their arguments.
+
+Read [the discovery and native script reference](docs/v014-tools.md) for local help discovery,
+provider detection, callback contexts, cancellation and recovery boundaries.
 
 ### Project name
 

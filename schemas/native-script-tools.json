@@ -1,0 +1,659 @@
+[
+  {
+    "name": "start_native_script",
+    "description": "Launch trusted Lua as a registered Main-section ReaScript with its own native action identity and Lua state. Typed arguments must be serializable across states.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 262144,
+          "pattern": "^[^\\u0000]*$"
+        },
+        "source_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/value"
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false,
+      "$defs": {
+        "value": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "nil"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "boolean"
+                },
+                "value": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "integer"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "float"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{16}$"
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 131072
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "bytes"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^(?:[0-9a-fA-F]{2})*$",
+                  "maxLength": 262144
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "table"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "$ref": "#/$defs/value"
+                      },
+                      "value": {
+                        "$ref": "#/$defs/value"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 4096
+                }
+              },
+              "required": [
+                "type",
+                "id",
+                "entries"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "ref"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "object",
+          "properties": {
+            "script_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "starting",
+                "running",
+                "stopping",
+                "completed",
+                "stopped",
+                "failed",
+                "lost",
+                "unreachable"
+              ]
+            },
+            "source_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "section_id": {
+              "type": "integer",
+              "const": 0
+            },
+            "command_id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "named_command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "created_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "started_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "finished_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "script_id",
+            "instance_id",
+            "session_id",
+            "project_id",
+            "state",
+            "created_unix_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "get_native_script",
+    "description": "Read the status and action identity of one managed native ReaScript.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "script_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "script_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "object",
+          "properties": {
+            "script_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "starting",
+                "running",
+                "stopping",
+                "completed",
+                "stopped",
+                "failed",
+                "lost",
+                "unreachable"
+              ]
+            },
+            "source_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "section_id": {
+              "type": "integer",
+              "const": 0
+            },
+            "command_id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "named_command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "created_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "started_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "finished_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "script_id",
+            "instance_id",
+            "session_id",
+            "project_id",
+            "state",
+            "created_unix_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_native_scripts",
+    "description": "List managed native ReaScripts and their recorded lifecycle states.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "scripts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "script_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "instance_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "session_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "starting",
+                  "running",
+                  "stopping",
+                  "completed",
+                  "stopped",
+                  "failed",
+                  "lost",
+                  "unreachable"
+                ]
+              },
+              "source_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "section_id": {
+                "type": "integer",
+                "const": 0
+              },
+              "command_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "named_command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "created_unix_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "started_unix_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "finished_unix_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "script_id",
+              "instance_id",
+              "session_id",
+              "project_id",
+              "state",
+              "created_unix_ms"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "scripts"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "stop_native_script",
+    "description": "Request termination of a managed native ReaScript. Inspect state to confirm that the host has finished cleanup.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "script_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "script_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "object",
+          "properties": {
+            "script_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "starting",
+                "running",
+                "stopping",
+                "completed",
+                "stopped",
+                "failed",
+                "lost",
+                "unreachable"
+              ]
+            },
+            "source_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "section_id": {
+              "type": "integer",
+              "const": 0
+            },
+            "command_id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "named_command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "created_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "started_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "finished_unix_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "script_id",
+            "instance_id",
+            "session_id",
+            "project_id",
+            "state",
+            "created_unix_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "forget_native_script",
+    "description": "Remove the registration and retained record of a terminal managed native ReaScript.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "script_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "script_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "forgotten": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "forgotten"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

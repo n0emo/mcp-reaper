@@ -59,3 +59,11 @@ test-workflows: build
 # Run every isolated real-host integration suite.
 test-native: build
     bash scripts/test-native.sh
+
+# Inventory installed APIs, extensions and actions, and invoke generated API descriptors.
+test-discovery: build
+    python3 scripts/test-discovery.py
+
+# Exercise independent native ReaScript identities, callbacks and cleanup.
+test-native-scripts: build
+    python3 scripts/test-native-scripts.py
