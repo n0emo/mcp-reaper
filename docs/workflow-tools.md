@@ -71,6 +71,7 @@ during the scan can invalidate the accessor and fail the job. [Typed job result 
 Read `get_render_settings` and use `set_render_settings` for the output directory, pattern, source flags, bounds,
 channel count, sample rate and native format. For example, `format: "evaw"` selects the default WAV sink and
 `bounds_flag: 0` uses `start_seconds` and `end_seconds`. Settings reads also list REAPER's predicted output paths.
+Set `directory: ""` to restore REAPER's default render directory. Nonempty directory values must be absolute paths.
 [Native render settings](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetSetProjectInfo)
 
 `start_render` requires a saved project path, an absolute output directory, a literal filename pattern and one

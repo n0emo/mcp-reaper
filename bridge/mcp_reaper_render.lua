@@ -18,7 +18,7 @@ local settings = {
     normalize_flags = {"RENDER_NORMALIZE", 0, 2147483647},
     normalize_target = {"RENDER_NORMALIZE_TARGET", 0, 64, "number"},
     brickwall_limit = {"RENDER_BRICKWALL", 0, 64, "number"},
-    directory = {"RENDER_FILE", 1, 4096, "string"},
+    directory = {"RENDER_FILE", 0, 4096, "string"},
     pattern = {"RENDER_PATTERN", 1, 1024, "string"},
     format = {"RENDER_FORMAT", 4, 8192, "string"},
     secondary_format = {"RENDER_FORMAT2", 0, 8192, "string"},
@@ -65,7 +65,7 @@ local function validate_setting(key, value)
     if setting[4] == "string" then
         item.text(value, setting[3], key, setting[2] == 0)
         check(#value >= setting[2] and not value:find("[\r\n;]"), "Invalid render " .. key .. ".")
-        if key == "directory" then
+        if key == "directory" and value ~= "" then
             item.absolute_path(value)
         elseif (key == "format" or key == "secondary_format") and value ~= "" then
             check(#value % 4 == 0 and value:match("^[%w+/]+=?=?$"), "Render format must be a four-byte sink ID or base64.")

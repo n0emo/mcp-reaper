@@ -4279,8 +4279,8 @@
             "directory": {
               "type": "string",
               "maxLength": 4096,
-              "minLength": 1,
-              "description": "Absolute local filesystem path."
+              "minLength": 0,
+              "description": "Absolute local filesystem path, or an empty string to restore REAPER's default render directory."
             },
             "pattern": {
               "type": "string",

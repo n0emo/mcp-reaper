@@ -146,6 +146,24 @@ def exercise_render(mcp, reaper, scratch):
     settings = mcp.tool("set_render_settings", {"settings": properties, "expected_revision": settings["revision"]})
     path = output / "verified tone.wav"
     assert settings["targets"] == [str(path)] and settings["settings"]["sample_rate"] == 44100, settings
+
+    # The native empty directory selects REAPER's default and must round-trip through MCP.
+    reset = mcp.tool("set_render_settings", {
+        "settings": {"directory": ""}, "expected_revision": settings["revision"]})
+    assert reset["settings"]["directory"] == "", reset
+    native = mcp.tool("execute_lua", {"source":
+        "local _, directory = reaper.GetSetProjectInfo_String(0, 'RENDER_FILE', '', false); return directory"})
+    assert native["status"] == "ok" and native["values"] == [""], native
+    settings = mcp.tool("get_render_settings", {})
+    assert settings["settings"]["directory"] == "", settings
+    mcp.tool("set_render_settings", {
+        "settings": {"directory": "relative/output"}, "expected_revision": settings["revision"]}, error=True)
+    settings = mcp.tool("get_render_settings", {})
+    assert settings["settings"]["directory"] == "", settings
+    settings = mcp.tool("set_render_settings", {
+        "settings": {"directory": str(output)}, "expected_revision": settings["revision"]})
+    assert settings["settings"]["directory"] == str(output) and settings["targets"] == [str(path)], settings
+
     def start():
         revision = mcp.tool("get_render_settings", {})["revision"]
         return mcp.tool("start_render", {"expected_revision": revision})["job"]["job_id"]
