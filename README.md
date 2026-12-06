@@ -5,8 +5,10 @@ A Rust MCP server connected to REAPER through a Lua bridge.
 Select REAPER instances and project tabs explicitly. Edit projects, timeline, tracks, media items,
 audio takes, FX and MIDI. Discover installed APIs, actions and extensions. Run trusted Lua
 synchronously, as managed background jobs, or as independent native ReaScript actions.
-Render audio, analyze samples, and control transport and native UI workflows.
-Python, native REAPER extensions, and Lua socket modules are not required.
+Render audio, analyze samples, capture bounded immutable artifact snapshots, and control transport
+and native UI workflows. Read the fail-closed application preference registry where a key is
+qualified; the shipped registry is empty. Python, native REAPER extensions, and Lua socket modules
+are not required.
 
 ```text
 MCP client  <-- stdio -->  Rust executable
@@ -32,6 +34,65 @@ modules in that directory are required alongside the main script.
    `bridge/mcp_reaper_bridge.lua`.
 3. Run the script. Run it again after restarting REAPER.
 4. Configure your MCP client to launch the executable over stdio.
+
+### ReaPack or managed installation
+
+Release builds also produce a categorized ReaPack package for the Lua bridge.
+The server executable remains the per-target companion archive; the ReaPack
+package installs the same bridge modules under `Scripts/mcp-reaper/`. See
+[building and packaging](docs/build.md) for package metadata, the pinned
+`reapack-index` prerequisite and the complete output list.
+
+For a local, explicitly managed installation, extract the archive and run:
+
+```bash
+python3 scripts/install-bridge.py install \
+  --resource-dir "/path/to/REAPER/Resource" \
+  --payload /path/to/extracted/bridge
+```
+
+This copies the complete bridge and writes a receipt under
+`<Resource>/.mcp-reaper/`, but **does not change `Scripts/__startup.lua`** unless
+you pass `--startup`. With `--startup`, one uniquely delimited block loads the
+installed entry point once per REAPER instance. Existing bytes outside that block
+— including a BOM, CRLF/LF newlines, comments, permissions and unrelated code —
+are preserved. An early top-level `return` stays parser-valid because the block is
+inserted before existing code (after a shebang, when present).
+
+```bash
+# Adopt a byte-identical manual 0.1.5 copy, then opt in to startup:
+python3 scripts/install-bridge.py install --resource-dir "$RESOURCE" \
+  --payload /path/to/bridge --adopt-existing --startup
+
+# Opt in to the archive-paired artifact worker (verified hash/arch/protocol/build):
+python3 scripts/install-bridge.py install --resource-dir "$RESOURCE" \
+  --payload /path/to/bridge --companion
+
+# Inspect, recover an interrupted transaction, or remove only unchanged owned files:
+python3 scripts/install-bridge.py status --resource-dir "$RESOURCE"
+python3 scripts/install-bridge.py recover --resource-dir "$RESOURCE"
+python3 scripts/install-bridge.py uninstall --resource-dir "$RESOURCE"
+```
+
+Repeating `install` upgrades an existing receipt; `upgrade` is an equivalent
+explicit subcommand.
+
+Without `--companion`, an adjacent `artifact-worker.json` is verified and
+reported but is not installed. Existing large analysis falls back to the DSP
+path when no verified worker is provisioned; typed waveform artifact export
+requires the explicit companion opt-in. The installed manifest is
+`Scripts/mcp-reaper/artifact-worker.json`, the binary is under
+`Scripts/mcp-reaper/bin/`, and the private ownership receipt is
+`.mcp-reaper/artifact-worker-receipt.json`. See
+[building and packaging](docs/build.md) for the manifest schema and relative
+path rules.
+
+Installation refuses locally modified or unrelated destination files by default.
+Use `--replace-modified` or `--replace-unrelated` only after resolving the
+conflict yourself. Upgrades and uninstall never delete a file whose current
+digest differs from the receipt. A package manager may own the payload instead;
+in that case install or remove it through ReaPack and do not adopt it with this
+helper unless you intend the helper to own future removals.
 
 Generic client configuration:
 
@@ -124,7 +185,9 @@ See [the runtime and project reference](docs/v013-tools.md) and
 `start_lua_job` runs cooperative Lua work with progress, bounded logs, cancellation and finalizers.
 Keep its job ID and query `get_job` after reconnecting; a disconnected MCP client does not cancel the job.
 Job journals distinguish completed work, a lost session and an unresponsive host. Arbitrary Lua stacks cannot
-resume after a host restart, and cancellation cannot interrupt a blocked native call.
+resume after a host restart, and cancellation cannot interrupt a blocked native call. Managed artifact exports use
+the same job surface; `get_job` publishes a staged artifact only after matching terminal evidence and otherwise
+reports the failed projection through `artifact_error`.
 
 Dedicated project tools cover settings, saved and unsaved tabs, notes, tempo/meter maps, markers, regions,
 time/loop selections, timeline conversions and project ext-state. See
@@ -159,6 +222,42 @@ and accepts declarative module manifests with object, operation and context filt
 and representative underlying ReaScript APIs. Journaled edit requests recover outcomes after client timeouts;
 supported project edits can share one undo group. Context-aware actions and explicit extension adapters report
 their installed-provider requirements. Read [the v0.1.5 guide](docs/v015-tools.md) for contracts and examples.
+
+### Artifacts
+
+`start_artifact_export` captures one immutable private snapshot from a verified legacy render, one packed MIDI take,
+or a bounded pre-FX waveform. It returns a managed job ID; use `get_job`, `list_jobs` and `cancel_job` for lifecycle.
+`open_artifact`, `renew_artifact`, `read_artifact` and `release_artifact` then use IDs only for retention and exact
+range reads. Payloads are at most 256 MiB; typed waveform capture plus waveform output must fit within that combined
+reservation. Waveform admission estimates capture with
+`ceil(frame_count / min(1024, floor(4096 / channels))) × 0.05` seconds and requires at most 480 seconds, reserving
+120 seconds of the 600-second deadline for DSP, hashing and publication. This is a conservative estimate, not a
+native-qualification guarantee. Reads are at most 65,536 bytes per call, leases are 5 minutes and renew up to 24 hours after
+publication. A committed artifact is projected into `job.values`; incomplete or failed staging is removed and
+reported through `artifact_error`, so an artifact job read can succeed while its observed job failed.
+
+Typed waveform export requires a verified `artifact-worker.json` and companion executable whose embedded build
+identity matches the package and installed worker receipt; without one it returns `worker_unavailable`. The existing
+`start_audio_analysis` large-analysis path instead falls back to bounded cooperative Lua analysis with its legacy
+result shape when the helper is absent, mismatched, or a legacy binary lacks embedded source identity. A Lua-only
+install provisions no worker by default; `--companion` is the explicit opt-in. No environment variable overrides
+the verified worker path.
+
+The private store and worker require POSIX filesystem/locking support. Windows returns `unavailable` or
+`worker_unavailable`; it is not qualified as a secure artifact target. See the
+[artifact tool guide](docs/artifact-tools.md) and [schemas/artifact-tools.json](schemas/artifact-tools.json).
+
+### Application preferences
+
+`list_preferences`, `get_preference` and `set_preference` address one instance only and reject a project target.
+The production registry is deliberately empty, so every key currently reports `unknown_key`; a key is added only
+after independent read, effective-behavior and restart evidence is reviewed. Reads return typed values, exact native
+text and an observation revision. Writes require the matching revision, re-read immediately before dispatch, and
+expose `applied`, `unchanged`, `uncertain` or `rejected` with separate host acknowledgment, persistence and activation
+fields. No caller can select a native variable name or fallback provider.
+
+See the [preference tool guide](docs/preference-tools.md), [implementation and qualification plan](docs/preferences-plan.md)
+and [schemas/preference-tools.json](schemas/preference-tools.json). No native preference qualification is claimed.
 
 ### Project name
 
@@ -286,6 +385,32 @@ just check
 just test
 just build
 ```
+
+The offline distribution checks build package metadata with fixture archives and
+exercise installer install/upgrade/uninstall and interrupted-transaction cases:
+
+```bash
+python3 scripts/test-packaging.py
+```
+
+For the complete offline acceptance run, build the local executable first:
+
+```bash
+cargo build --locked --release
+python3 scripts/test-offline.py --include-conditional \
+  --summary native-evidence/offline-summary.json
+```
+
+Use `python` instead of `python3` where appropriate on Windows. The runner reports
+missing prerequisites as blocked rather than passed; the SDK checks require their
+pinned Python and TypeScript dependencies. Keep generated logs and captures under
+`native-evidence/` or outside the checkout so they do not change the authenticated
+source tree. That directory is ignored by Git and is not part of a source commit.
+
+The current changes are unreleased. Offline acceptance is not native qualification:
+review and test each Windows/Linux host separately, retaining its exact build,
+profile and negative results. The generalized artifact store and analysis worker
+remain explicitly unavailable on Windows; cross-compilation does not qualify them.
 
 Install the executable into Cargo's binary directory with:
 

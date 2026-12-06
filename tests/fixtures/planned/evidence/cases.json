@@ -471,8 +471,23 @@
         "disconnect_recovery": {
           "outcome": "untested",
           "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
         }
-      }
+      },
+      "profile_kind": "stock",
+      "qualification": false,
+      "negotiated_after_unsupported": null
     }
   },
   {
@@ -522,8 +537,23 @@
         "disconnect_recovery": {
           "outcome": "untested",
           "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
         }
-      }
+      },
+      "profile_kind": "stock",
+      "qualification": false,
+      "negotiated_after_unsupported": null
     }
   },
   {
@@ -609,8 +639,28 @@
         "disconnect_recovery": {
           "outcome": "untested",
           "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "failed",
+          "detail": "Unsupported-version negotiation failed.",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
         }
-      }
+      },
+      "profile_kind": "stock",
+      "qualification": false,
+      "negotiated_after_unsupported": null
     }
   },
   {
@@ -665,6 +715,2536 @@
         "disconnect_recovery": {
           "outcome": "untested",
           "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      },
+      "profile_kind": "stock",
+      "qualification": false,
+      "negotiated_after_unsupported": null
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-qualified",
+      "profile_kind": "stock",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-qualified",
+      "profile_kind": "stock",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "unsupported",
+          "detail": "request cancellation unsupported"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-unsupported-version",
+      "profile_kind": "stock",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "failed",
+          "detail": "Unsupported-version negotiation failed.",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-unsupported-version",
+      "profile_kind": "stock",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_absence": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "Unsupported version negotiated.",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-extensions-fixture",
+      "profile_kind": "extensions",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "passed",
+          "detail": "extension present",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Absence requires the stock profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-extensions-fixture",
+      "profile_kind": "extensions",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Extension profile did not expose the expected extension."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Absence requires the stock profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-unknown-tool-failed",
+      "profile_kind": "stock",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "failed",
+          "detail": "unknown tool produced code None",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-unknown-tool-failed-qualified",
+      "profile_kind": "stock",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "failed",
+          "detail": "unknown tool produced code None",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "failed",
+          "detail": "completed id 1: ping timed out",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "unknown/completed/duplicate cancellation IDs produced no client-visible reply and ping ok",
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 3,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "stray reply claim",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": true,
+            "observed_responses": 4,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [
+              987654321
+            ],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "missing proof",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "failed",
+          "detail": "missing proof on failure",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "failed",
+          "detail": "stray reply measured",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": true,
+            "observed_responses": 4,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [
+              987654321
+            ],
+            "unmatched_ids": [],
+            "responses_complete": true,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "zero observed responses",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": false,
+            "observed_responses": 0,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "responses_complete": false,
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-qualified-reply",
+      "profile_kind": "stock",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "stray reply",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": true,
+            "observed_responses": 4,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "responses_complete": true,
+            "reply_ids": [
+              987654321
+            ],
+            "unmatched_ids": [],
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-qualified-no-proof",
+      "profile_kind": "stock",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "missing proof",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "blocked",
+          "detail": "quiescence incomplete",
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": false,
+            "observed_responses": 0,
+            "unmatched_responses": 0,
+            "probe_windows": 0,
+            "responses_complete": false,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [
+                5,
+                6
+              ],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": false
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "quiescence incomplete claim",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": false,
+            "observed_responses": 0,
+            "unmatched_responses": 0,
+            "probe_windows": 0,
+            "responses_complete": false,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [
+                5,
+                6
+              ],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": false
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "complete but pending claim",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": false,
+            "observed_responses": 0,
+            "unmatched_responses": 0,
+            "probe_windows": 0,
+            "responses_complete": false,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [
+                5
+              ],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "synthetic-offline",
+      "profile_kind": "synthetic",
+      "qualification": false,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": null,
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "structured_result": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "tool_error": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "extension_absence": {
+          "outcome": "blocked",
+          "detail": "Synthetic mode does not observe an extension profile."
+        },
+        "in_flight_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "disconnect_recovery": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unsupported_version": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_tool": {
+          "outcome": "untested",
+          "detail": "Synthetic fixture"
+        },
+        "unknown_cancellation": {
+          "outcome": "blocked",
+          "detail": "barrier timeout",
+          "observation": {
+            "observer": "typescript-sdk-transport",
+            "reply_observed": false,
+            "observed_responses": 0,
+            "unmatched_responses": 0,
+            "probe_windows": 0,
+            "responses_complete": false,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": true,
+              "error": "TimeoutError: barrier",
+              "complete": false
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "schema": "schemas/planned/evidence/client-run.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "schema_version": 1,
+      "client": "SDK fixture",
+      "client_version": "1",
+      "implementation": "Example independent SDK",
+      "target": "x86_64-unknown-linux-gnu",
+      "profile_id": "linux-stock-qualified-quiescence-incomplete",
+      "profile_kind": "stock",
+      "qualification": true,
+      "observed_utc": "2026-01-01T12:00:00Z",
+      "requested_protocol": "2025-11-25",
+      "negotiated_protocol": "2025-11-25",
+      "negotiated_after_unsupported": "2025-11-25",
+      "transport": "stdio",
+      "checks": {
+        "initialize": {
+          "outcome": "passed",
+          "detail": "initialized",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "structured_result": {
+          "outcome": "passed",
+          "detail": "structured result",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "tool_error": {
+          "outcome": "passed",
+          "detail": "tool error",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "extension_presence": {
+          "outcome": "blocked",
+          "detail": "Presence requires the extension profile."
+        },
+        "extension_absence": {
+          "outcome": "passed",
+          "detail": "stock did not expose the extension",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "in_flight_cancellation": {
+          "outcome": "passed",
+          "detail": "cancellation observed",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "cooperative_job_cancellation": {
+          "outcome": "passed",
+          "detail": "job cancelled",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "disconnect_recovery": {
+          "outcome": "passed",
+          "detail": "reconnected",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unsupported_version": {
+          "outcome": "passed",
+          "detail": "unsupported version negotiated",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_tool": {
+          "outcome": "passed",
+          "detail": "unknown tool produced code -32602",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          }
+        },
+        "unknown_cancellation": {
+          "outcome": "passed",
+          "detail": "quiescence incomplete",
+          "transcript": {
+            "path": "synthetic/client-transcript.jsonl",
+            "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "bytes": 1
+          },
+          "observation": {
+            "observer": "python-sdk-read-stream",
+            "reply_observed": false,
+            "observed_responses": 4,
+            "unmatched_responses": 0,
+            "probe_windows": 3,
+            "responses_complete": true,
+            "reply_ids": [],
+            "unmatched_ids": [],
+            "quiescence": {
+              "barrier_id": 7,
+              "prior_ids": [
+                5,
+                6
+              ],
+              "pending_prior_ids": [
+                5,
+                6
+              ],
+              "late_prior_ids": [],
+              "barrier_elapsed_ms": 119,
+              "barrier_pending": false,
+              "error": null,
+              "complete": false
+            }
+          }
         }
       }
     }

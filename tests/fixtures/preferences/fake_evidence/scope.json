@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "scope",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:00:00Z",
+  "run_id": "fixture-read-observations-1",
+  "procedure": {
+    "name": "Preferences label and scope observation",
+    "steps": [
+      {"action": "Open the disposable profile Preferences page", "observation": "Global application setting is visible", "at": "2026-12-05T10:01:00Z"},
+      {"action": "Inspect both disposable project tabs", "observation": "The value is not project-local", "at": "2026-12-05T10:02:00Z"}
+    ]
+  },
+  "observations": [
+    {"kind": "scope", "value": "application", "at": "2026-12-05T10:01:00Z"},
+    {"kind": "project_values", "value": {"p1": {"type": "boolean", "value": false}, "p2": {"type": "boolean", "value": false}}, "at": "2026-12-05T10:02:00Z"}
+  ]
+}

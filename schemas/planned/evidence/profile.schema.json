@@ -33,6 +33,12 @@
       "minLength": 1,
       "maxLength": 128
     },
+    "source_identity": {
+      "$ref": "#/$defs/source_identity"
+    },
+    "build": {
+      "$ref": "#/$defs/file"
+    },
     "commit": {
       "type": "string",
       "minLength": 1,
@@ -88,12 +94,19 @@
               "absent"
             ]
           },
-          "fingerprint": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-f0-9]{64}$"
-          }
+        "fingerprint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/file" },
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true
+        }
         },
         "required": [
           "id",
@@ -143,6 +156,33 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "build": {
+      "type": "object",
+      "properties": {
+        "schema_version": { "const": 1 },
+        "target": { "$ref": "#/$defs/target" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "source": {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "git-worktree-sha256-v2" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "base_commit": {
+              "oneOf": [
+                { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+                { "type": "null" }
+              ]
+            },
+            "dirty": { "type": "boolean" }
+          },
+          "required": ["kind", "sha256", "base_commit", "dirty"],
+          "additionalProperties": false
+        },
+        "binary_sha256": { "$ref": "#/$defs/sha256" }
+      },
+      "required": ["schema_version", "target", "version", "source", "binary_sha256"],
+      "additionalProperties": false
+    },
     "id": {
       "type": "string",
       "minLength": 1,
@@ -154,6 +194,44 @@
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[a-f0-9]{64}$"
+    },
+    "source_identity": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "git-worktree-sha256-v2"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "base_commit": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 40,
+              "maxLength": 40,
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "kind",
+        "sha256",
+        "base_commit",
+        "dirty",
+        "binary_sha256"
+      ],
+      "additionalProperties": false
     },
     "file": {
       "type": "object",
@@ -211,6 +289,10 @@
     }
   },
   "allOf": [
+    {
+      "if": { "required": ["build"] },
+      "then": { "required": ["source_identity"] }
+    },
     {
       "if": {
         "properties": {

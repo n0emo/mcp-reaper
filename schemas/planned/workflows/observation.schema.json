@@ -29,6 +29,20 @@
     "run_id": {
       "$ref": "../evidence/profile.schema.json#/$defs/id"
     },
+    "attempt_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "subcase": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    },
+    "inventory_revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
     "route": {
       "enum": [
         "domain",

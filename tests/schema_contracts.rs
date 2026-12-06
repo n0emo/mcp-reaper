@@ -1,7 +1,53 @@
+use std::collections::BTreeSet;
+use std::fs;
+
+use jsonschema::Registry;
 use serde_json::{Value, json};
 
 fn records(source: &str) -> Vec<Value> {
     serde_json::from_str(source).unwrap()
+}
+
+#[test]
+fn transport_decisions_are_valid_deferred_records() {
+    const ROOT_URI: &str = "https://mcp-reaper.local/";
+    let mut resources = Registry::new();
+    for path in [
+        "schemas/planned/evidence/profile.schema.json",
+        "schemas/planned/distribution/transport-decision.schema.json",
+    ] {
+        let schema: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        resources = resources.add(format!("{ROOT_URI}{path}"), schema).unwrap();
+    }
+    let registry = resources.prepare().unwrap();
+    let schema: Value = serde_json::from_str(
+        &fs::read_to_string("schemas/planned/distribution/transport-decision.schema.json").unwrap(),
+    )
+    .unwrap();
+    let validator = jsonschema::draft202012::options()
+        .offline()
+        .with_base_uri(format!(
+            "{ROOT_URI}schemas/planned/distribution/transport-decision.schema.json"
+        ))
+        .with_registry(&registry)
+        .build(&schema)
+        .unwrap();
+
+    let document = fs::read_to_string("docs/transport-decisions.md").unwrap();
+    let mut topics = BTreeSet::new();
+    for block in document.split("```json").skip(1) {
+        let body = block.split("\n```").next().unwrap();
+        let decision: Value = serde_json::from_str(body).unwrap();
+        validator
+            .validate(&decision)
+            .unwrap_or_else(|error| panic!("invalid transport decision: {error}"));
+        assert_eq!(decision["decision"], "deferred");
+        topics.insert(decision["topic"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(
+        topics,
+        BTreeSet::from(["official_rust_sdk".to_owned(), "streamable_http".to_owned()])
+    );
 }
 
 #[test]

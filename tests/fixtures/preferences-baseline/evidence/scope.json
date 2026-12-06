@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "scope",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:00:00Z",
+  "run_id": "baseline-scope-1",
+  "procedure": {
+    "name": "Observe application scope in two projects",
+    "steps": [
+      {
+        "action": "Read the same key with two disposable projects",
+        "observation": "Both projects expose the same application value",
+        "at": "2026-12-05T10:00:00Z"
+      },
+      {
+        "action": "Compare the two project values with the reviewed baseline",
+        "observation": "Both values equal the reviewed baseline",
+        "at": "2026-12-05T10:00:10Z"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "kind": "scope",
+      "value": "application",
+      "at": "2026-12-05T10:00:00Z"
+    },
+    {
+      "kind": "project_values",
+      "value": {
+        "project-1": {
+          "type": "boolean",
+          "value": false
+        },
+        "project-2": {
+          "type": "boolean",
+          "value": false
+        }
+      },
+      "at": "2026-12-05T10:00:10Z"
+    }
+  ]
+}

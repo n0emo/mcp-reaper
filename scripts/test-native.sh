@@ -13,7 +13,9 @@ else
 fi
 export MCP_REAPER_COVERAGE_FILE="$coverage"
 
-for suite in reaper midi tracks runtime timeline workflows discovery native-scripts v015; do
+# RT-04/EVD-02 owns its own disposable process group and isolation-run record. It runs
+# before the feature suites so a stalled host is diagnosed without their assertions.
+for suite in reaper midi tracks runtime runtime-isolation timeline workflows discovery native-scripts v015 preference-surface; do
     python3 "scripts/test-$suite.py" "$@"
 done
 

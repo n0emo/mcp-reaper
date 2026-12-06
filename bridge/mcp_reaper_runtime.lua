@@ -1,6 +1,8 @@
 local json, check, common, root_directory, source_directory = ...
 local runtime = {handlers = {}}
 local handlers = runtime.handlers
+local artifacts
+local write_job, register_job_artifact
 local max_source, max_log, max_error = 256 * 1024, 16 * 1024, 4 * 1024
 local max_active_jobs, max_job_records = 16, 64
 local host_section, host_key = "mcp-reaper-bridge", "instance-id"
@@ -21,6 +23,19 @@ end
 local store = submodule("mcp_reaper_runtime_store.lua", json, check, root_directory, instance_id, runtime.session_id)
 local wire = submodule("mcp_reaper_runtime_wire.lua", json, check)
 runtime.directory = store.directory
+runtime.store = store
+runtime.root_directory = root_directory
+-- The actual Lua module installation directory, not the private spool root.
+runtime.source_directory = source_directory
+
+function runtime.generation_retired(generation)
+    return store.generation_retired(generation)
+end
+
+-- Trusted parent integration only; never exposed as MCP input.
+function runtime.set_private_sync(callback)
+    return store.set_private_sync(callback)
+end
 
 local function bounded_text(value, limit)
     local normalized = common.utf8_string(value:sub(1, limit))
@@ -224,6 +239,24 @@ end
 
 local function script_api(project, args, record, scope, job)
     local api = {project = project.pointer, args = args}
+    if job then
+        api.artifact_job = job
+        check(artifacts, "The artifact producer module is unavailable.")
+        -- Producer ownership resolves the live project through the runtime, so
+        -- pass the ReaProject pointer rather than the internal project entry.
+        artifacts.attach_job_api(api, project.pointer, job, record)
+        api.register_artifact = function(artifact_id, kind)
+            return runtime.register_artifact(job, artifact_id, kind)
+        end
+        api.register_shutdown_hook = function(callback)
+            check(type(callback) == "function", "A shutdown hook must be a function.")
+            check(not job.finishing, "The job is already finalizing.")
+            check(#job.shutdown_hooks < 8, "Too many shutdown hooks for one job.")
+            job.shutdown_hooks[#job.shutdown_hooks + 1] = callback
+            return true
+        end
+        api.on_shutdown = api.register_shutdown_hook
+    end
     api.log = function(...) append_log(record, ...) end
     api.own = function(value, finalizer, validator)
         check(not job or not job.finishing, "Job resources are already being finalized.")
@@ -363,25 +396,107 @@ end
 
 local job_options = {source = true, source_name = true, args = true, expected_revision = true,
     instruction_limit = true, deadline_seconds = true}
-local live_jobs, queue = {}, {}
+local live_jobs, queue, terminal_retry = {}, {}, {}
+local global_shutdown_hooks = {}
+local stopped = false
 
+-- Internal integration hook for producers that retain worker records after the
+-- originating job is no longer live. It only requests external stop; it never
+-- provides exit confirmation and must be quick and non-yielding.
+function runtime.register_global_shutdown_hook(callback)
+    check(type(callback) == "function", "A global shutdown hook must be a function.")
+    check(not stopped, "The runtime is already shutting down.")
+    check(#global_shutdown_hooks < 16, "Too many global shutdown hooks.")
+    global_shutdown_hooks[#global_shutdown_hooks + 1] = callback
+    return true
+end
+
+-- The job journal is authoritative and may carry private producer/persistence
+-- markers. Public reads expose only the documented job contract.
+local public_fields = {job_id = true, instance_id = true, session_id = true, project_id = true,
+    state = true, progress = true, message = true, log = true, log_truncated = true,
+    values = true, wire_version = true, error = true, artifact_error = true, cleanup_error = true}
 local function public_job(record)
     local public = {}
     for key, value in pairs(record) do
-        if key ~= "created_unix_ms" then public[key] = value end
+        if public_fields[key] then public[key] = value end
     end
     return public
 end
+runtime.public_job = public_job
 
-local function write_job(job)
-    local ok, written = pcall(store.write_job, job.record)
+local function artifact_pending(record)
+    local producer = record and record.artifact_producer
+    if type(producer) ~= "table" or type(producer.artifact_ids) ~= "table"
+        or #producer.artifact_ids == 0 then return false end
+    if store.job_artifact_pending then return store.job_artifact_pending(record) end
+    return true
+end
+
+local function valid_artifact_id(value)
+    if store.is_artifact_id then return store.is_artifact_id(value) end
+    return type(value) == "string" and #value == 37 and value:sub(1, 5) == "art1_"
+        and not value:sub(6):find("[^0-9a-f]")
+end
+
+write_job = function(job)
+    local record = job.record
+    record.updated_unix_ms = os.time() * 1000
+    local ok, written = pcall(store.write_job, record)
     if not ok or not written then
-        if not job.persistence_error then report_cleanup("Could not save Lua job " .. job.record.job_id .. ".") end
+        if not job.persistence_error then report_cleanup("Could not save Lua job " .. record.job_id .. ".") end
         job.persistence_error = true
         return false
     end
     job.persistence_error = nil
     return true
+end
+
+-- Explicit private artifact-producer ownership. Called by the runtime around
+-- producer begin and available to trusted producers as mcp.register_artifact.
+-- The record is persisted before the first payload byte is written.
+register_job_artifact = function(job, artifact_id, kind)
+    check(type(job) == "table" and type(job.record) == "table", "Artifact registration requires a managed job.")
+    check(not job.finishing, "The job is already finalizing.")
+    if artifact_id == "export" or artifact_id == "binary" then
+        artifact_id, kind = kind, artifact_id
+    end
+    check(kind == "export" or kind == "binary", "Artifact kind must be export or binary.")
+    check(valid_artifact_id(artifact_id), "Invalid private artifact ID.")
+    local producer = job.record.artifact_producer
+    if producer then
+        check(producer.version == 1 and producer.kind == kind,
+            "A job cannot mix artifact producer kinds or descriptor versions.")
+        check(type(producer.artifact_ids) == "table", "Invalid artifact producer journal.")
+        for _, existing in ipairs(producer.artifact_ids) do
+            if existing == artifact_id then
+                job.artifact_producer = producer
+                return {version = 1, kind = kind, artifact_id = artifact_id, registered = true}
+            end
+        end
+        check(#producer.artifact_ids < 16, "Too many artifact IDs for one job.")
+        producer.artifact_ids[#producer.artifact_ids + 1] = artifact_id
+    else
+        producer = {version = 1, kind = kind, artifact_ids = json.array({artifact_id})}
+        job.record.artifact_producer = producer
+    end
+    job.artifact_producer = producer
+    job.record.persistence_phase = "artifact_registered"
+    check(write_job(job),
+        "Could not persist the artifact producer identity before writing payload bytes.")
+    return {version = 1, kind = kind, artifact_id = artifact_id, registered = true}
+end
+
+function runtime.register_artifact(job_or_api, artifact_id, kind)
+    local job = job_or_api
+    if type(job_or_api) == "table" then
+        if job_or_api.artifact_job then
+            job = job_or_api.artifact_job
+        elseif not job_or_api.record and type(job_or_api.job_id) == "string" then
+            job = live_jobs[job_or_api.job_id]
+        end
+    end
+    return register_job_artifact(job, artifact_id, kind)
 end
 
 local function prune_jobs()
@@ -390,7 +505,8 @@ local function prune_jobs()
     if excess <= 0 then return end
     for index = #existing, 1, -1 do
         local record = existing[index]
-        if store.terminal[record.state] and store.remove_job(record.job_id) then
+        if store.terminal[record.state] and not artifact_pending(record)
+            and store.remove_job(record.job_id) then
             excess = excess - 1
             if excess == 0 then return end
         end
@@ -415,12 +531,15 @@ local function admit(project, args, inputs, factory, handles)
     check(#queue < max_active_jobs, "The REAPER bridge has too many running Lua jobs.")
     prune_jobs()
     local id = instance_id .. "-" .. new_id()
+    local created = os.time() * 1000
     local record = {job_id = id, instance_id = instance_id, session_id = runtime.session_id, project_id = project.id,
-        state = "queued", log = "", log_truncated = false, wire_version = wire.version, created_unix_ms = os.time() * 1000}
+        state = "queued", log = "", log_truncated = false, wire_version = wire.version, created_unix_ms = created,
+        updated_unix_ms = created, persistence_phase = "admitted", durability = store.durability,
+        deadline_unix_ms = deadline and (created + math.floor(deadline * 1000 + 0.5)) or nil}
     local now = reaper.time_precise()
     local job = {record = record, project = project, finalizers = {}, handles = handles or {}, awake = now, limit = limit,
         deadline = deadline and now + deadline, expected_revision = args.expected_revision, read_only = args.read_only,
-        cooperative_cancel = args.cooperative_cancel}
+        cooperative_cancel = args.cooperative_cancel, shutdown_hooks = {}}
     local api = script_api(project, inputs, record, nil, job)
     api.cancelled = function() return job.cancel_state ~= nil, job.cancel_state end
     api.progress = function(progress, message) apply_progress(job, progress, message) end
@@ -486,7 +605,7 @@ local function find_job(args, target)
     options(args, {job_id = true})
     check_target(target)
     local job = live_jobs[args.job_id]
-    local record = job and job.record or store.read_job(args.job_id)
+    local record = job and job.record or store.read_job(args.job_id, true)
     check(record, "The Lua job record is unknown or has been forgotten.")
     check(not target or not target.project_id or record.project_id == target.project_id,
         "The Lua job belongs to a different project.")
@@ -529,15 +648,29 @@ function handlers.cancel_job(args, target)
 end
 
 function handlers.forget_job(args, target)
-    local record = find_job(args, target)
+    local record, job = find_job(args, target)
+    check(record.instance_id == instance_id, "Select the originating REAPER instance to forget this Lua job.")
     check(store.terminal[record.state], "Only a terminal Lua job can be forgotten.")
+    check(not job or not job.persistence_pending,
+        "The terminal job journal is not durable yet; resolve persistence before forgetting it.")
+    check(not artifact_pending(record),
+        "This terminal artifact job retains producer commit evidence and cannot be forgotten yet.")
     check(store.remove_job(record.job_id), "Could not forget the Lua job record.")
     return {forgotten = true}
 end
 
 local function finish(job, state, failure, values, primary_error)
-    job.finishing = true
     local record = job.record
+    if job.finalized then
+        if write_job(job) then
+            live_jobs[record.job_id], terminal_retry[record.job_id] = nil, nil
+        else
+            terminal_retry[record.job_id] = job
+        end
+        return
+    end
+    job.finishing = true
+    record.persistence_phase = "finalizing"
     local errors = {}
     local ok, closed, problem = pcall(coroutine.close, job.thread)
     if not ok then
@@ -545,14 +678,41 @@ local function finish(job, state, failure, values, primary_error)
     elseif not closed and not rawequal(problem, primary_error) then
         errors[#errors + 1] = diagnostic(problem)
     end
+    if artifacts then
+        local artifact_ok, artifact_problem = pcall(artifacts.finalize_job, job, state)
+        if not artifact_ok then errors[#errors + 1] = diagnostic(artifact_problem) end
+    end
     for index = #job.finalizers, 1, -1 do
         local ok, problem = pcall(job.finalizers[index])
         if not ok then errors[#errors + 1] = diagnostic(problem) end
     end
     if #errors > 0 then record.cleanup_error = bounded_text(table.concat(errors, "\n"), max_error) end
+    -- A cleanup or artifact-finalization failure cannot be reported as a clean
+    -- completed job. Cancellation/expiry/loss keeps its authoritative state.
+    if state == "completed" and #errors > 0 then
+        state = "failed"
+        failure = bounded_text("Job finalization failed: " .. table.concat(errors, "\n"), max_error)
+    end
     record.state, record.error, record.values = state, failure, values
-    write_job(job)
-    live_jobs[record.job_id] = nil
+    record.persistence_phase = "terminal"
+    job.finalized = true
+    if write_job(job) then
+        live_jobs[record.job_id], terminal_retry[record.job_id] = nil, nil
+    else
+        -- Keep the terminal in-memory record until the journal write succeeds.
+        -- A crash leaves the previous queued/running state, which store.read_job
+        -- promotes to an authoritative lost/expired terminal record.
+        job.persistence_pending = true
+        live_jobs[record.job_id], terminal_retry[record.job_id] = job, job
+    end
+end
+
+local function retry_terminal_writes()
+    for id, job in pairs(terminal_retry) do
+        if write_job(job) then
+            live_jobs[id], terminal_retry[id] = nil, nil
+        end
+    end
 end
 
 local function main_step(job, call)
@@ -570,6 +730,7 @@ local function main_step(job, call)
 end
 
 local function advance(job, now)
+    if job.finishing then return end
     local project, record = job.project, job.record
     local project_open = projects_by_id[project.id]
     if not project_open then
@@ -589,7 +750,7 @@ local function advance(job, now)
         end
         if record.state == "queued" then
             common.check_revision(project.pointer, job.expected_revision, false)
-            record.state = "running"
+            record.state, record.persistence_phase = "running", "running"
             write_job(job)
         end
         if not job.read_only then common.invalidate_revision() end
@@ -610,7 +771,14 @@ local function advance(job, now)
         local returned = table.pack(coroutine.resume(job.thread, table.unpack(inputs, 1, inputs.n)))
         debug.sethook(job.thread)
         if not returned[1] or exhausted[1] then
-            finish(job, "failed", exhausted[1] and "Lua instruction limit exceeded." or diagnostic(returned[2]), nil, returned[2])
+            local failure = exhausted[1] and "Lua instruction limit exceeded." or diagnostic(returned[2])
+            if job.cancel_state then
+                -- A confirmed cancellation, expiry or loss remains authoritative even
+                -- when the coroutine reports the cancellation error.
+                finish(job, job.cancel_state, job.cancel_error or failure, nil, returned[2])
+            else
+                finish(job, "failed", failure, nil, returned[2])
+            end
         elseif coroutine.status(job.thread) == "dead" then
             if job.cancel_state then
                 finish(job, job.cancel_state, job.cancel_error)
@@ -639,12 +807,47 @@ local function advance(job, now)
     else
         ok, problem = pcall(execute)
     end
-    if not ok and live_jobs[record.job_id] then finish(job, "failed", diagnostic(problem)) end
+    if not ok and live_jobs[record.job_id] then
+        if job.cancel_state then
+            finish(job, job.cancel_state, job.cancel_error or diagnostic(problem), nil, problem)
+        else
+            finish(job, "failed", diagnostic(problem))
+        end
+    end
     runtime.observe_project_changes()
 end
 
 local discovery = submodule("mcp_reaper_discovery.lua", json, check, runtime, common, submodule, store)
 for name, handler in pairs(discovery) do handlers[name] = handler end
+
+local preference_registry = assert(loadfile(source_directory .. "mcp_reaper_preference_registry.lua"))(json)
+local preference_module = assert(loadfile(source_directory .. "mcp_reaper_preferences.lua"))()
+local function preference_host()
+    local ok, profile = pcall(discovery.get_api_qualification_profile, {})
+    if not ok or type(profile) ~= "table" then return nil end
+    local providers = {core = {version = profile.reaper_build, available = true}}
+    for _, row in ipairs(profile.providers or {}) do
+        if row.id ~= "reaper" then
+            providers[row.id] = {
+                version = row.version ~= json.null and row.version or nil,
+                available = row.availability == "runtime_export",
+            }
+        end
+    end
+    return {
+        ini_path = type(reaper.get_ini_file) == "function" and reaper.get_ini_file() or nil,
+        profile_id = preference_registry.profile_id,
+        inventory_revision = profile.revision,
+        providers = providers,
+        resource_path = reaper.GetResourcePath(),
+    }
+end
+local preferences = preference_module.new({
+    json = json, check = check, common = common,
+    instance_id = instance_id, session_id = runtime.session_id, new_id = new_id,
+    registry = preference_registry, host = preference_host,
+})
+for name, handler in pairs(preferences.handlers) do handlers[name] = handler end
 
 local native_scripts = submodule("mcp_reaper_native_scripts.lua", json, check, common, {
     directory = store.directory, root_directory = root_directory, source_directory = source_directory,
@@ -667,7 +870,6 @@ function handlers.start_reaimgui_size_callback(args, target)
 end
 
 local next_heartbeat, next_sweep = 0, 0
-local stopped = false
 function runtime.tick()
     if stopped then return end
     local now = reaper.time_precise()
@@ -680,23 +882,83 @@ function runtime.tick()
         runtime.observe_project_changes()
     end
     native_scripts.tick()
+    retry_terminal_writes()
     local job = table.remove(queue, 1)
     if job then
         if job.awake <= now or job.cancel_state or (job.deadline and job.deadline <= now) then sync_projects() end
         advance(job, now)
-        if live_jobs[job.record.job_id] then queue[#queue + 1] = job end
+        if live_jobs[job.record.job_id] and not job.finishing then queue[#queue + 1] = job end
     end
 end
 
-function runtime.shutdown()
+function runtime.shutdown(reason)
     if stopped then return end
     stopped = true
+    if reason ~= "bridge_replaced" and reason ~= "shutdown" then
+        local manifest = store.manifest(instance_id)
+        reason = manifest and manifest.session_id ~= runtime.session_id and "bridge_replaced" or "shutdown"
+    end
+    -- Global hooks run before any live job finalization. They may write worker
+    -- cancel records for jobs that are no longer live, but never confirm exit.
+    for index = #global_shutdown_hooks, 1, -1 do
+        local ok, problem = pcall(global_shutdown_hooks[index])
+        if not ok then report_cleanup(diagnostic(problem)) end
+    end
     for _, job in pairs(live_jobs) do
-        finish(job, "lost", "The REAPER bridge stopped before this job completed.")
+        local confirmed = false
+        if not job.finalized then
+            -- Producers register bounded, non-yielding work (for example writing
+            -- a worker cancel marker) before the runtime finalizes the job. A hook
+            -- may return true only after it has observed worker exit.
+            for index = #job.shutdown_hooks, 1, -1 do
+                local ok, result = pcall(job.shutdown_hooks[index])
+                if not ok then
+                    job.shutdown_hook_error = diagnostic(result)
+                    report_cleanup(job.shutdown_hook_error)
+                elseif result == true then
+                    confirmed = true
+                end
+            end
+        end
+        if not job.finalized then
+            if job.record.artifact_producer and not confirmed then
+                -- An external artifact worker may still be alive or blocked. Do
+                -- not claim terminal loss or authorize staging cleanup.
+                job.finishing = true
+                for _, field in ipairs({"artifact_writer", "artifact_deferred"}) do
+                    local writer = job[field]
+                    if type(writer) == "table" and writer.file then
+                        pcall(function()
+                            writer.file:close()
+                            writer.file = nil
+                        end)
+                    end
+                end
+                job.record.state = "unreachable"
+                job.record.error = "The REAPER bridge stopped before the artifact worker exit was confirmed. "
+                    .. "Native work may still be running."
+                job.record.persistence_phase = "shutdown_uncertain"
+                write_job(job)
+            else
+                job.cancel_state = job.cancel_state
+                    or (job.record.artifact_producer and "cancelled" or "lost")
+                job.cancel_error = job.cancel_error
+                    or (job.record.artifact_producer and "The REAPER bridge stopped after the artifact worker exit was confirmed."
+                        or "The REAPER bridge stopped before this job completed.")
+                finish(job, job.cancel_state, job.cancel_error)
+            end
+        else
+            finish(job, job.record.state, job.record.error, job.record.values)
+        end
     end
     native_scripts.shutdown()
     resources.shutdown()
     store.heartbeat(true)
+    -- Bridge-owned Lua producer writes have stopped on this serialized path.
+    -- External worker deletion still requires its own free-lock proof.
+    if not store.retire_generation(reason) and store.process_start_kind then
+        report_cleanup("Could not publish the generation retirement proof.")
+    end
 end
 
 function runtime.dispatch(tool, args, target)
@@ -715,5 +977,52 @@ local edit_requests = submodule("mcp_reaper_edit_requests.lua", json, check, com
 })
 handlers.get_edit_request = edit_requests.get_edit_request
 runtime.apply_edit_request = edit_requests.apply_edit_request
+
+local workflow_tools
+local function workflow_handler(name)
+    if not workflow_tools then
+        workflow_tools = submodule("mcp_reaper_workflows.lua", json, check, common, runtime)
+    end
+    return workflow_tools[name]
+end
+
+artifacts = submodule("mcp_reaper_artifacts.lua", json, check, common, {
+    store = store, runtime = runtime, instance_id = instance_id, session_id = runtime.session_id,
+    source_directory = source_directory, root_directory = root_directory, new_id = new_id,
+    target_project = target_project, workflow_handler = workflow_handler,
+})
+
+-- Mark producer ownership as soon as the private sink exists, before its first
+-- payload byte. Producers may also call mcp.register_artifact explicitly; the
+-- operation is idempotent for the same ID and kind.
+local begin_sink = artifacts.begin_sink
+function artifacts.begin_sink(project, options)
+    local writer = begin_sink(project, options)
+    local owner = options and options.owner
+    local job = type(owner) == "table" and owner.job_id and live_jobs[owner.job_id]
+    if job then
+        local kind = options.format and options.format.kind == "binary" and "binary" or "export"
+        local ok, problem = pcall(register_job_artifact, job, writer.artifact_id, kind)
+        if not ok then
+            pcall(writer.abort, writer)
+            error(problem, 0)
+        end
+    end
+    return writer
+end
+
+function handlers.start_artifact_export(args, target)
+    options(args, {expected_session_id = true, request_id = true, expected_revision = true,
+        source = true, deadline_seconds = true})
+    local result = artifacts.start_export(args, target)
+    result.job_id = result.job.job_id
+    return result
+end
+
+-- ART-03 replaces only the large legacy analysis path. Small jobs continue in
+-- the original cooperative handler, preserving its result shape and units.
+function handlers.start_audio_analysis(args, target)
+    return artifacts.start_audio_analysis(args, target)
+end
 
 return runtime

@@ -1,0 +1,124 @@
+{
+  "schema_version": 2,
+  "consumer": "scripts/test-isolation-offline.py",
+  "harness": "scripts/test-runtime-isolation.py",
+  "common_helpers": "scripts/test-reaper.py",
+  "import_must_be_side_effect_free": true,
+  "constants": {
+    "TARGET_SAMPLES": 200,
+    "INTERVAL_MS": 50,
+    "WARMUP_SAMPLES": 20,
+    "P95_BUDGET_MS": 250,
+    "MAX_BUDGET_MS": 1000,
+    "SCENARIO_WATCHDOG_SECONDS": 30,
+    "SHUTDOWN_GRACE_SECONDS": 2.0,
+    "MISSED_MULTIPLIER": 1.5,
+    "MEASURED_SCENARIOS": ["idle", "cooperative_jobs"],
+    "BULK_SCENARIO": "bulk_worker",
+    "INTERRUPTION_CASES": [
+      "disconnect",
+      "cooperative_deadline",
+      "cancel",
+      "blocked_call",
+      "host_exit",
+      "bridge_reload",
+      "project_close"
+    ],
+    "common.NATIVE_PHASES": [
+      "prepare",
+      "spawn",
+      "profile_loaded",
+      "probe_started",
+      "bridge_registered",
+      "mcp_ready",
+      "load",
+      "cleanup"
+    ],
+    "common.NATIVE_TARGETS": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc",
+      "aarch64-apple-darwin"
+    ]
+  },
+  "required_symbols": [
+    "HarnessError",
+    "ScenarioTimeout",
+    "nearest_rank_percentile_ms",
+    "count_missed",
+    "summarize_series",
+    "public_series",
+    "validate_load_item",
+    "validate_isolation_run",
+    "watch_until",
+    "read_heartbeat",
+    "heartbeat_window",
+    "common"
+  ],
+  "required_common_symbols": [
+    "run_process",
+    "OwnedProcess",
+    "PhaseLog",
+    "write_native_run",
+    "write_evidence",
+    "file_reference",
+    "sha256_file",
+    "sha256_bytes",
+    "utc_now"
+  ],
+  "requested_additions": {
+    "raw_log_aggregate_crosscheck": {
+      "preferred": "validate_raw_load_item(item, raw_bytes)",
+      "alternative": "validate_load_item(item, raw_bytes=None)",
+      "must_verify": [
+        "evidence_id == sha256(raw_bytes)",
+        "count == len(heartbeat_samples_seconds/rpc_samples_seconds)",
+        "p50_ms/p95_ms/max_ms recomputed with nearest_rank_percentile_ms",
+        "missed matches the persisted missed/errors accounting",
+        "mismatch rejected before an isolation run can be passed"
+      ],
+      "offline_test": "raw_log_aggregate_crosscheck"
+    },
+    "phase_monotonic_clamp": {
+      "symbol": "common.PhaseLog.record",
+      "requirement": "elapsed_ms must never decrease, even with an injected backward clock",
+      "offline_test": "phase_log_monotonic_clamp",
+      "related_evidence_test": "native_run_and_evidence_archive"
+    }
+  },
+  "process_cleanup": {
+    "token_only": true,
+    "reject": [
+      "arbitrary_pid",
+      "process_name",
+      "window_title",
+      "spool_entry",
+      "dict",
+      "none"
+    ],
+    "run_process_parameters_must_not_contain": [
+      "pid",
+      "name",
+      "title",
+      "window",
+      "window_title",
+      "spool",
+      "selector"
+    ],
+    "terminate_parameters": ["self", "grace_seconds"],
+    "posix_group": "launcher-owned new session/process group",
+    "windows_group": "private job object",
+    "watchdog_origin": "watch_until call after the startup handshake",
+    "kill_order": [
+      "term_owned_group",
+      "wait_grace_seconds",
+      "kill_owned_group_if_still_verified"
+    ]
+  },
+  "exit_codes": {
+    "0": "all offline checks pass",
+    "1": "one or more offline checks failed",
+    "2": "harness API or fake-child prerequisite missing"
+  }
+}

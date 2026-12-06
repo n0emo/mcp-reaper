@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import wave
 
-from workflow_render_cases import exercise_render_analysis
+from workflow_render_cases import RENDER_CROSSINGS, RENDER_CROSSINGS_TOLERANCE, exercise_render_analysis
 from workflow_take_fx_cases import exercise_take_fx
 
 legacy = runpy.run_path(str(Path(__file__).with_name("test-reaper.py")))
@@ -38,10 +38,34 @@ def sine(path, frequency, volume):
         file.writeframes(struct.pack(f"<{len(frames)}h", *frames))
 
 
-def exercise(mcp, reaper, scratch, ready):
+def emit_render_card(render_summary, prerequisites, profile=None):
+    expected = {"frames": 44100, "sample_rate_hz": 44100, "channels": 1,
+                "zero_crossings": RENDER_CROSSINGS}
+    observed = {key: render_summary["render"][key] for key in expected}
+    return legacy["emit_workflow_card"](
+        case_id="WF.AUDIO.01", area="render_audio", route="domain", status="passed",
+        prerequisites=prerequisites, profile=profile,
+        procedure="Render the 0.25-amplitude 440 Hz fixture to a temporary WAV, decode it independently, read pre-FX statistics and chunks, then cancel a long render and compare output absence.",
+        observations=[
+            "Independent WAV decoding measured 44,100 frames and the expected 440 Hz crossings.",
+            "Pre-FX peak/RMS and waveform bins matched the accessor fixture within tolerance.",
+            "Rendered digest, 10,003-byte chunk reassembly and cancelled-output absence were verified.",
+        ],
+        evidence_rows={
+            "native-readback": render_summary,
+            "readback": legacy["workflow_readback"](
+                expected, observed, tolerance={"zero_crossings": RENDER_CROSSINGS_TOLERANCE},
+                source="independent Python WAV decode of rendered file"),
+        })
+
+
+def exercise(mcp, reaper, scratch, ready, binary):
     mcp.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                            "clientInfo": {"name": "workflow-integration", "version": "1"}})
     mcp.send({"method": "notifications/initialized"})
+    profile = legacy["associate_qualification_profile"](
+        mcp, binary, fixture_paths=(ROOT / "tests/fixtures/workflow_probe.lua",),
+        spool=scratch / "bridge", profile_directory=scratch)
     track, other_track = ready["track_guid"], ready["other_track_guid"]
     source_path, alternate_path = scratch / "Fixture 440 Δ.wav", scratch / "Alternate 220.wav"
     sine(source_path, 440, 0.25)
@@ -143,10 +167,11 @@ def exercise(mcp, reaper, scratch, ready):
     edit("delete_item", item_guid=right_guid)
     edit("delete_item", item_guid=item_guid)
     mcp.tool("get_item", {"item_guid": right_guid}, error=True)
-    assert len(native(scratch, reaper)["items"]) == 1
+    items_readback = native(scratch, reaper)
+    assert len(items_readback["items"]) == 1
 
-    exercise_take_fx(mcp, reaper, scratch, track, signal_take)
-    exercise_render_analysis(mcp, reaper, scratch, track, signal_take)
+    fx_summary = exercise_take_fx(mcp, reaper, scratch, track, signal_take)
+    render_summary = exercise_render_analysis(mcp, reaper, scratch, track, signal_take)
 
     state = edit("set_transport", position_seconds=0.125, repeat_enabled=True)["transport"]
     assert state["edit_cursor_seconds"] == 0.125 and state["repeat_enabled"]
@@ -188,6 +213,102 @@ def exercise(mcp, reaper, scratch, ready):
     assert len(read("list_projects")["projects"]) == 1
     print("Verified native arrange range, action toggles, MIDI editor context and closing a clean project tab.")
 
+    host = [legacy["prerequisite"]("host", "disposable REAPER", "observed", "private -newinst cfgfile host")]
+    isolation = [legacy["prerequisite"]("isolation", "private profile/project", "observed",
+                                        "launcher-owned scratch directory")]
+    legacy["emit_workflow_card"](
+        case_id="WF.ITEM.01", area="items_takes_sources", route="domain", status="passed",
+        prerequisites=host + isolation, profile=profile,
+        procedure="Import the seeded tone, add and switch takes, split/move/trim with source offsets, set stretch markers, undo/redo and delete fixture items.",
+        observations=[
+            "Native GUID and source associations matched on both sides of the split.",
+            "Take source offset, play rate, pitch and stretch-marker coordinates were read independently.",
+            "One undo restored the pre-split length and one redo reapplied it.",
+        ],
+        evidence_rows={
+            "native-readback": {
+                "items": [{key: row[key] for key in ("item_guid", "track_guid", "start_seconds",
+                                                     "length_seconds", "selected")}
+                          for row in items_readback["items"]],
+                "split_undo_redo_observed": True,
+            },
+            "readback": legacy["workflow_readback"](
+                {"item_count": 1},
+                {"item_count": len(items_readback["items"])},
+                source="native workflow_probe item snapshot after cleanup"),
+        })
+    emit_render_card(render_summary, host + isolation, profile)
+    legacy["emit_workflow_card"](
+        case_id="WF.FX.01", area="fx_automation", route="domain", status="passed",
+        prerequisites=host + isolation, profile=profile,
+        procedure="Insert the bundled ReaEQ on a take, read parameters/preset/container state, nest and clone it, edit pins/offline state, round-trip the chain chunk and remove the fixture FX.",
+        observations=[
+            "Native take/container GUID chain and child counts matched the MCP result.",
+            "Parameter, pin, enabled and offline changes were read independently.",
+            "Invalid foreign chains were rejected and the isolated sibling take was unchanged.",
+        ],
+        evidence_rows={
+            "native-readback": fx_summary,
+            "readback": legacy["workflow_readback"](
+                {"remaining_fx": 0},
+                {"remaining_fx": fx_summary["remaining_fx"]},
+                source="native take FX chain counts after cleanup"),
+        })
+    instrument = read("list_installed_fx", query="ReaSynth")
+    legacy["emit_workflow_card"](
+        case_id="WF.FX.01", area="fx_automation", route="manual", status="blocked",
+        run_suffix="instrument", subcase="instrument", profile=profile,
+        prerequisites=[legacy["prerequisite"](
+            "plugin", "ReaSynth instrument output",
+            "missing" if not instrument["total"] else "unknown",
+            "No bundled ReaSynth identifier was reported." if not instrument["total"]
+            else "Instrument presence was listed, but the named MIDI render subcase was not executed.")],
+        procedure="Insert ReaSynth, render known MIDI and confirm the instrument output independently.",
+        reason="The named-instrument render subcase requires a chosen instrument preset and independent output capture.",
+        observations=[], evidence_rows={})
+    legacy["emit_workflow_card"](
+        case_id="WF.LIVE.01", area="transport_input", route="manual", status="blocked",
+        profile=profile,
+        prerequisites=[
+            legacy["prerequisite"]("audio_device", "physical input and 100 ms pulse loopback", "missing",
+                                   "No isolated audio device/loopback was declared for this run."),
+            legacy["prerequisite"]("midi_device", "MIDI input loopback", "missing",
+                                   "No MIDI loopback was declared for this run."),
+            legacy["prerequisite"]("human", "operator to arm and record", "missing",
+                                   "Manual transport/input capture needs an operator."),
+        ],
+        procedure="Record physical audio/MIDI, capture 16 timestamped pulses/notes 100 ms apart, align clocks and measure jitter, then verify the saved take and restore routing/focus.",
+        reason="Transport and live-input qualification requires physical devices, a loopback and an operator.",
+        observations=[], evidence_rows={})
+    legacy["emit_workflow_card"](
+        case_id="WF.UI.01", area="ui_scripts_extensions", route="manual", status="blocked",
+        profile=profile,
+        prerequisites=[
+            legacy["prerequisite"]("window", "floating and docked plug-in UI", "missing",
+                                   "No operator was available to focus and edit the plug-in UI."),
+            legacy["prerequisite"]("human", "operator to set a plug-in parameter", "missing",
+                                   "The manual UI subcase needs a human response."),
+        ],
+        procedure="Open/close floating and docked plug-in UI, change a known parameter in the plug-in, exercise a managed gfx window and one extension action in its owning section.",
+        reason="The manual UI/focus/provider subcase requires a desktop operator and an installed provider.",
+        observations=[], evidence_rows={})
+    legacy["emit_workflow_card"](
+        case_id="WF.MODAL.01", area="ui_scripts_extensions", route="manual", status="blocked",
+        profile=profile,
+        prerequisites=[legacy["prerequisite"]("human", "operator at a disposable desktop", "missing",
+                                              "No human was available to answer or cancel the native prompt.")],
+        procedure="Run a native text prompt, enter a fixed fixture string, then cancel a second prompt, and repeat with a client disconnect.",
+        reason="Modal qualification needs a disposable interactive desktop and an operator; prompts are never acknowledged automatically.",
+        observations=[], evidence_rows={})
+    legacy["emit_workflow_card"](
+        case_id="WF.CONTROL.01", area="ui_scripts_extensions", route="manual", status="blocked",
+        profile=profile,
+        prerequisites=[legacy["prerequisite"]("controller", "spare physical controller CC/note", "missing",
+                                              "No physical controller mapping was declared for this run.")],
+        procedure="Bind a spare controller CC and note in the disposable keymap and compare get_action_context values with captured events.",
+        reason="Controller qualification requires physical hardware and a disposable keymap.",
+        observations=[], evidence_rows={})
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -225,7 +346,7 @@ def main():
                     with run_process([args.binary.resolve(), "--bridge-dir", spool, "--timeout-ms", "5000"],
                                      cwd=scratch, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=output, encoding="utf-8") as process:
-                        exercise(Mcp(process), reaper, scratch, ready)
+                        exercise(Mcp(process), reaper, scratch, ready, args.binary.resolve())
         except Exception:
             if log.exists():
                 print(log.read_text(encoding="utf-8", errors="replace"))

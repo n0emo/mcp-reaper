@@ -1,0 +1,8 @@
+# MCP-01 independent client runtime floor and qualification identity.
+#
+# The harness records the actual interpreter/runtime in each client record.
+# These are the versions the checked-in lockfiles were qualified with.
+python_min=3.10
+python_qualified=3.15.2
+node_min=18
+node_qualified=v24.11.0

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "sdk": {
+    "repository": "https://github.com/justinfrankel/reaper-sdk",
+    "commit": "61cc0d4ada1e4d8438186ed8ba5e5f9d72b148b9",
+    "files": {
+      "sdk/reaper_plugin.h": "e94b69bf3dd5573da6c34ac8f35af6911b302c4f79a33be424d2a8e49ba2651b",
+      "sdk/reaper_plugin_functions.h": "93fadf37e37793a139902d1623e0a07087f433adac13b4c8c5421e3248a42c20"
+    }
+  },
+  "wdl": {
+    "repository": "https://github.com/justinfrankel/WDL",
+    "commit": "7e9c721bfc2a0bd0a439f9dac60bdd2c66612b41",
+    "files": {
+      "WDL/swell/swell.h": "22cac7884e9a4531b7ff59332e9de21b4fbef0ce11da0eba1df86f2d684b3bcf"
+    }
+  }
+}

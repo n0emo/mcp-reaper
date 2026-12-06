@@ -1,5 +1,6 @@
 """Take FX checks against native reads in the disposable workflow project."""
 
+import hashlib
 import math
 
 
@@ -113,3 +114,10 @@ def exercise_take_fx(mcp, _reaper, _scratch, _track_guid, take_guid):
     edit("delete_take_fx", **take, fx_guid=container["fx_guid"])
     edit("delete_take_fx", **other, fx_guid=cloned["fx_guid"])
     assert read("list_take_fx", **take)["total"] == read("list_take_fx", **other)["total"] == 0
+    return {
+        "take_guid": take_guid, "container_guid": container["fx_guid"],
+        "original_chain_sha256": hashlib.sha256(bytes.fromhex(original_chain["data_hex"])).hexdigest(),
+        "native_counts": {guid: row["count"] for guid, row in state.items()},
+        "isolated_take_guid": other["take_guid"],
+        "remaining_fx": 0,
+    }

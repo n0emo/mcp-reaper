@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "label_codec",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:02:00Z",
+  "run_id": "baseline-label-codec-1",
+  "procedure": {
+    "name": "Verify label and boolean codec",
+    "steps": [
+      {
+        "action": "Observe the Preferences label in the disposable profile",
+        "observation": "The label is Fixture boolean",
+        "at": "2026-12-05T10:02:00Z"
+      },
+      {
+        "action": "Compare both exact host strings with the reviewed codec",
+        "observation": "0 and 1 map to the reviewed boolean values",
+        "at": "2026-12-05T10:02:10Z"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "kind": "ui_label",
+      "value": "Fixture boolean",
+      "at": "2026-12-05T10:02:00Z"
+    },
+    {
+      "kind": "encoding",
+      "value": "0=false,1=true",
+      "at": "2026-12-05T10:02:10Z"
+    },
+    {
+      "kind": "typed_value",
+      "value": {
+        "type": "boolean",
+        "value": false
+      },
+      "at": "2026-12-05T10:02:10Z"
+    }
+  ]
+}

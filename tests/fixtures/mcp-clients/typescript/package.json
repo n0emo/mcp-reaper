@@ -1,0 +1,10 @@
+{
+  "name": "mcp-reaper-independent-client-fixture",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Pinned TypeScript MCP SDK used only by scripts/test-mcp-clients.py",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

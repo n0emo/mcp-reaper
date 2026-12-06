@@ -1,0 +1,3 @@
+# Synthetic unknown blob: it is not listed by the fixture index and must never
+# be copied into the filtered publication archive.
+unknown publication sentinel

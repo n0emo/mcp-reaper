@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::sync::LazyLock;
 
 use serde_json::{Map, Value, json};
 
@@ -6,9 +7,66 @@ use crate::bridge::Bridge;
 
 mod schema;
 
+const LEGACY_TOOLS_JSON: &str = include_str!("../schemas/legacy-tools.json");
 const MAX_NOTES: usize = 1024;
-const GUID_PATTERN: &str =
-    r"^\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}$";
+
+static LEGACY_SCHEMAS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    serde_json::from_str(LEGACY_TOOLS_JSON).expect("Invalid embedded legacy tool records")
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolDomain {
+    Generic,
+    Preference,
+    Artifact,
+}
+
+/// The internal result of one tool call.
+///
+/// The MCP layer is the only place that decides how a domain outcome maps to
+/// JSON-RPC. Keeping the variants explicit prevents a legacy application field
+/// named `error` or `status` from being mistaken for a protocol failure.
+#[derive(Debug)]
+pub enum ToolOutcome {
+    /// Existing successful result: `structuredContent` plus a text mirror.
+    Success(Value),
+    /// Existing generic tool failure: `isError: true` and one text item.
+    Failure(String),
+    /// A typed domain rejection that happened before dispatch. The complete
+    /// typed payload is retained as `structuredContent`.
+    Rejected { payload: Value, message: String },
+    /// A started write whose effect is uncertain. This is a successful MCP
+    /// result so clients can inspect the retained acknowledgement/readback.
+    Uncertain(Value),
+}
+
+impl ToolOutcome {
+    pub fn from_legacy(result: Result<Value, String>) -> Self {
+        match result {
+            Ok(value) => Self::Success(value),
+            Err(message) => Self::Failure(message),
+        }
+    }
+
+    pub fn success(value: Value) -> Self {
+        Self::Success(value)
+    }
+
+    pub fn failure(message: impl Into<String>) -> Self {
+        Self::Failure(message.into())
+    }
+
+    pub fn rejected(payload: Value, message: impl Into<String>) -> Self {
+        Self::Rejected {
+            payload,
+            message: message.into(),
+        }
+    }
+
+    pub fn uncertain(payload: Value) -> Self {
+        Self::Uncertain(payload)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Tool(ToolKind);
@@ -34,10 +92,18 @@ const LEGACY_TOOLS: [LegacyTool; 4] = [
     LegacyTool::CreateMidiNotes,
 ];
 
+pub(crate) fn maintain_artifacts(bridge: &Bridge) {
+    schema::maintain_artifacts(bridge);
+}
+
+pub(crate) fn maintain_artifacts_at_force(root: &std::path::Path) {
+    schema::maintain_artifacts_at_force(root);
+}
+
 pub fn list() -> Vec<Value> {
-    LEGACY_TOOLS
-        .into_iter()
-        .map(LegacyTool::schema)
+    LEGACY_SCHEMAS
+        .iter()
+        .cloned()
         .chain(schema::tools().iter().map(|tool| tool.schema().clone()))
         .collect()
 }
@@ -57,7 +123,7 @@ impl Tool {
             .map(Self)
     }
 
-    pub fn call(self, arguments: &Value, bridge: &Bridge) -> Result<Value, String> {
+    pub fn call(self, arguments: &Value, bridge: &Bridge) -> ToolOutcome {
         match self.0 {
             ToolKind::Legacy(tool) => {
                 let mut arguments = arguments
@@ -66,9 +132,11 @@ impl Tool {
                     .clone();
                 let target = arguments.remove("target");
                 if let Some(target) = &target {
-                    validate_target(target)?;
+                    if let Err(error) = validate_target(target) {
+                        return ToolOutcome::failure(error);
+                    }
                 }
-                tool.call(&arguments, bridge, target.as_ref())
+                ToolOutcome::from_legacy(tool.call(&arguments, bridge, target.as_ref()))
             }
             ToolKind::Schema(tool) => tool.call(arguments, bridge),
         }
@@ -76,11 +144,11 @@ impl Tool {
 
     pub(super) fn prepare_edit_step(step: &Value) -> Result<Value, String> {
         let name = step["tool"].as_str().ok_or("Expected an edit tool name")?;
-        if matches!(
-            name,
-            "apply_edit_request" | "get_edit_request" | "list_instances"
-        ) {
-            return Err("Edit requests cannot contain request-management tools".into());
+        if edit_group_excluded(name) {
+            return Err(
+                "Edit requests cannot contain request-management, preference or artifact tools"
+                    .into(),
+            );
         }
         let tool = Self::find(name).ok_or_else(|| format!("Unknown edit tool {name}"))?;
         let arguments = step["arguments"]
@@ -132,75 +200,6 @@ impl LegacyTool {
 
     fn mutating(self) -> bool {
         matches!(self, Self::CreateMidiItem | Self::CreateMidiNotes)
-    }
-
-    fn schema(self) -> Value {
-        let guid = json!({"type": "string", "pattern": GUID_PATTERN});
-        let seconds = json!({"type": "number", "minimum": 0, "x-unit": "seconds"});
-        let duration = json!({"type": "number", "exclusiveMinimum": 0, "x-unit": "seconds"});
-        let (description, apis, input, output) = match self {
-            Self::ProjectName => (
-                "Get the name of the current REAPER project as reported by REAPER.",
-                json!(["reaper.GetProjectName"]),
-                json!({}),
-                json!({"name": {"type": "string"}}),
-            ),
-            Self::InspectTracks => (
-                "List regular tracks in the active REAPER project in project order.",
-                json!([
-                    "reaper.GetTrack",
-                    "reaper.GetTrackGUID",
-                    "reaper.GetTrackName"
-                ]),
-                json!({}),
-                json!({"tracks": {"type": "array", "items": object_schema(json!({
-                    "track_guid": guid, "name": {"type": "string"},
-                    "index": {"type": "integer", "minimum": 1, "x-unit": "one_based_index"}
-                }))}}),
-            ),
-            Self::CreateMidiItem => (
-                "Add an empty MIDI item to a track in the active REAPER project. Position and length are in seconds.",
-                json!(["reaper.CreateNewMIDIItemInProj"]),
-                json!({"track_guid": guid, "start_seconds": seconds, "length_seconds": duration}),
-                json!({"item_guid": guid, "track_guid": guid, "start_seconds": seconds, "length_seconds": duration}),
-            ),
-            Self::CreateMidiNotes => (
-                "Add notes to an item's active MIDI take. Times are quarter notes relative to the item start. All notes must fit inside the item.",
-                json!([
-                    "reaper.TimeMap2_timeToQN",
-                    "reaper.MIDI_GetPPQPosFromProjQN",
-                    "reaper.MIDI_InsertNote",
-                    "reaper.MIDI_Sort"
-                ]),
-                json!({"item_guid": guid, "notes": {
-                    "type": "array", "minItems": 1, "maxItems": MAX_NOTES,
-                    "items": object_schema(json!({
-                        "pitch": {"type": "integer", "minimum": 0, "maximum": 127, "x-unit": "midi_note_number"},
-                        "velocity": {"type": "integer", "minimum": 1, "maximum": 127, "x-unit": "midi_velocity"},
-                        "channel": {"type": "integer", "minimum": 1, "maximum": 16, "x-unit": "midi_channel_1_based"},
-                        "start_beat": {"type": "number", "minimum": 0, "x-unit": "quarter_notes"},
-                        "duration_beats": {"type": "number", "exclusiveMinimum": 0, "x-unit": "quarter_notes"}
-                    }))
-                }}),
-                json!({"item_guid": guid, "inserted_count": {
-                    "type": "integer", "minimum": 1, "maximum": MAX_NOTES, "x-unit": "count"
-                }}),
-            ),
-        };
-        let mut input = object_schema(input);
-        input["x-reaper-apis"] = apis;
-        with_target_schema(json!({
-            "name": self.name(),
-            "description": description,
-            "inputSchema": input,
-            "outputSchema": object_schema(output),
-            "annotations": {
-                "readOnlyHint": !self.mutating(),
-                "destructiveHint": false,
-                "idempotentHint": !self.mutating(),
-                "openWorldHint": false
-            }
-        }))
     }
 
     fn build_request(self, arguments: &Map<String, Value>) -> Result<String, String> {
@@ -276,13 +275,76 @@ fn target_schema() -> Value {
     }})
 }
 
-fn with_target_schema(mut schema: Value) -> Value {
-    schema["inputSchema"]["properties"]
+/// Target contracts are deliberately per-domain instead of relaxing the
+/// existing project-instance target. Preferences are application settings and
+/// must never acquire a project scope; artifact operations need both a
+/// concrete instance and project (plus their separate session binding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TargetContract {
+    LegacyProjectOrInstance,
+    InstanceOnly,
+    ArtifactScope,
+}
+
+fn target_schema_for(contract: TargetContract) -> Value {
+    match contract {
+        TargetContract::LegacyProjectOrInstance => target_schema(),
+        TargetContract::InstanceOnly => json!({
+            "type": "object", "additionalProperties": false,
+            "properties": {
+                "instance_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"}
+            },
+            "required": ["instance_id"]
+        }),
+        TargetContract::ArtifactScope => json!({
+            "type": "object", "additionalProperties": false,
+            "properties": {
+                "instance_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                "project_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+            },
+            "required": ["instance_id", "project_id"]
+        }),
+    }
+}
+
+fn with_target_schema(mut schema: Value, contract: TargetContract) -> Value {
+    let properties = schema["inputSchema"]["properties"]
         .as_object_mut()
-        .expect("Tool schema properties must be an object")
-        .entry("target")
-        .or_insert_with(target_schema);
+        .expect("Tool schema properties must be an object");
+    match contract {
+        TargetContract::LegacyProjectOrInstance => {
+            properties
+                .entry("target")
+                .or_insert_with(|| target_schema_for(contract));
+        }
+        TargetContract::InstanceOnly | TargetContract::ArtifactScope => {
+            properties.insert("target".into(), target_schema_for(contract));
+        }
+    }
+    if contract != TargetContract::LegacyProjectOrInstance {
+        let required = schema["inputSchema"]["required"]
+            .as_array_mut()
+            .expect("Strict contract input schema must declare required fields");
+        if !required.iter().any(|field| field == "target") {
+            required.push(json!("target"));
+        }
+    }
     schema
+}
+
+fn edit_group_excluded(name: &str) -> bool {
+    matches!(
+        name,
+        "apply_edit_request"
+            | "get_edit_request"
+            | "list_instances"
+            | "set_preference"
+            | "start_artifact_export"
+            | "open_artifact"
+            | "renew_artifact"
+            | "read_artifact"
+            | "release_artifact"
+    )
 }
 
 fn validate_target(target: &Value) -> Result<(), String> {
@@ -297,14 +359,6 @@ fn parse_bridge_object(response: &str) -> Result<Value, String> {
         Ok(value @ Value::Object(_)) => Ok(value),
         _ => Err("Invalid JSON object from the REAPER bridge.".into()),
     }
-}
-
-fn object_schema(properties: Value) -> Value {
-    let required: Vec<_> = properties.as_object().unwrap().keys().collect();
-    json!({
-        "type": "object", "properties": properties, "required": required,
-        "additionalProperties": false
-    })
 }
 
 fn require_fields(arguments: &Map<String, Value>, fields: &[&str]) -> Result<(), String> {

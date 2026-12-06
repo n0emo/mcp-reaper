@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "inventory": {
+    "revision": "{AAAAAAAA-0000-0000-0000-000000000001}",
+    "previous_revision": null,
+    "captured_unix_ms": 1767268800000,
+    "reaper_build": "7.86/fixture",
+    "platform": "Linux x86_64",
+    "architecture": "x86_64",
+    "lua_version": "Lua 5.4",
+    "bridge_version": "0.1.5",
+    "counts": {
+      "apis": 2,
+      "actions": 2,
+      "extensions": 1
+    }
+  },
+  "catalogs": {
+    "apis": {
+      "reaper.GetTrack": {
+        "namespace": "reaper",
+        "name": "GetTrack",
+        "provider": "reaper",
+        "signature": "MediaTrack reaper.GetTrack(ReaProject proj, integer trackidx)",
+        "provenance": {
+          "source": "runtime",
+          "reaper_build": "7.86/fixture",
+          "help_build": null,
+          "digest": null,
+          "help_path": null
+        },
+        "available": true,
+        "callable": true,
+        "call_limitation": null,
+        "arguments": null,
+        "returns": null,
+        "parameters": [],
+        "results": [],
+        "object": "track",
+        "operation": "read",
+        "contexts": [
+          "project"
+        ],
+        "deprecated": null,
+        "examples": [],
+        "signature_discrepancies": [],
+        "adapter": null
+      },
+      "reaper.MissingExport": {
+        "namespace": "reaper",
+        "name": "MissingExport",
+        "provider": "reaper",
+        "signature": "integer reaper.MissingExport()",
+        "provenance": {
+          "source": "runtime",
+          "reaper_build": "7.86/fixture",
+          "help_build": null,
+          "digest": null,
+          "help_path": null
+        },
+        "available": false,
+        "callable": false,
+        "call_limitation": null,
+        "arguments": null,
+        "returns": null,
+        "parameters": [],
+        "results": [],
+        "object": null,
+        "operation": null,
+        "contexts": [],
+        "deprecated": null,
+        "examples": [],
+        "signature_discrepancies": [],
+        "adapter": null
+      }
+    },
+    "actions": {
+      "00000:0000000001": {
+        "section_id": 0,
+        "section_name": "Main",
+        "command_id": 1,
+        "name": "Shared command",
+        "named_command": "_RS_SHARED",
+        "context": "main"
+      },
+      "00001:0000000001": {
+        "section_id": 1,
+        "section_name": "Main (alt-1)",
+        "command_id": 1,
+        "name": "Shared command",
+        "named_command": "_RS_SHARED",
+        "context": "main"
+      }
+    },
+    "extensions": {
+      "sws": {
+        "id": "sws",
+        "name": "SWS",
+        "installed": true,
+        "available": false,
+        "version": null,
+        "evidence": [
+          "file:reaper_sws.so"
+        ],
+        "api_count": 0
+      }
+    }
+  },
+  "qualification": {
+    "revision": "{AAAAAAAA-0000-0000-0000-000000000001}",
+    "reaper_build": "7.86/fixture",
+    "platform": "Linux x86_64",
+    "architecture": "x86_64",
+    "lua_version": "Lua 5.4",
+    "bridge_version": "0.1.5",
+    "counts": {
+      "apis": 2,
+      "actions": 2,
+      "extensions": 1
+    },
+    "providers": [
+      {
+        "id": "reaper",
+        "name": "REAPER",
+        "availability": "runtime_export",
+        "version": "7.86/fixture",
+        "evidence": [
+          "reaper.GetAppVersion"
+        ],
+        "api_count": 2,
+        "callable_api_count": 1,
+        "qualification": "version_probe_passed"
+      }
+    ],
+    "manifests": [],
+    "manifest_errors": []
+  },
+  "help": null
+}

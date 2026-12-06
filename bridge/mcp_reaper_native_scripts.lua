@@ -4,7 +4,14 @@ local section = "mcp-reaper-native-scripts"
 local terminal = {completed = true, stopped = true, failed = true, lost = true}
 local active = {starting = true, running = true, stopping = true}
 local max_active, max_records = 16, 64
+local max_native_bytes = 64 * 1024 * 1024
+local max_wrapper_bytes = 2 * 1024 * 1024
+local max_record_bytes = 64 * 1024
+local max_callback_bytes = 128 * 1024
+local max_inventory_files = 8 * max_records
+local terminal_retention_ms = 24 * 60 * 60 * 1000
 local function now() return os.time() * 1000 end
+
 local function id(value)
     return type(value) == "string" and #value == 32 and not value:find("[^0-9a-f]")
 end
@@ -27,15 +34,29 @@ local function path(store, script_id, extension)
     return directory(store, owner(script_id)) .. separator .. script_id .. extension
 end
 
-local function read(store, script_id)
-    local record = store.read_record(path(store, script_id, ".json"))
+local function callback_directory(store, instance)
+    return store.instances_directory .. separator .. instance .. separator .. "callback-observations"
+end
+
+local function callback_path(store, script_id)
+    return callback_directory(store, owner(script_id)) .. separator .. script_id .. ".json"
+end
+
+local function read(store, script_id, entry, backup)
+    local filename = path(store, script_id, backup and ".json.previous" or ".json")
+    local read_record = store.read_private_record or store.read_record
+    local record, status = read_record(filename, nil, entry)
+    if not entry and not backup and status == "absent" and separator == "\\" then
+        record = read_record(filename .. ".previous")
+    end
     if record and record.script_id == script_id and record.instance_id == owner(script_id)
         and id(record.session_id) and id(record.project_id) and type(record.created_unix_ms) == "number"
         and (terminal[record.state] or active[record.state]) then return record end
 end
 
 local function write(store, record)
-    return store.publish_record(path(store, record.script_id, ".json"), record)
+    local publish = store.publish_private_record or store.publish_record
+    return publish(path(store, record.script_id, ".json"), record, max_record_bytes)
 end
 
 local function remove_file(filename)
@@ -84,6 +105,43 @@ if context.native then
 
     local function report(message)
         reaper.ShowConsoleMsg("MCP REAPER native script " .. script_id .. ": " .. message .. "\n")
+    end
+
+    local callback_events, callback_filename = json.array(), nil
+    local callback_fields = {ok = true, calls = true, callback_arg = true, context_retained = true,
+        callback_retained = true, detached = true, before = true, after = true, unchanged = true,
+        error = true, failure = true}
+    local function publish_callbacks()
+        local encoded, bytes = pcall(json.encode, {schema_version = 1, script_id = script_id,
+            instance_id = record.instance_id, session_id = record.session_id,
+            project_id = record.project_id, events = callback_events})
+        if not encoded or #bytes > max_callback_bytes then return false end
+        if not callback_filename then
+            store.private_directory(callback_directory(store, record.instance_id))
+            callback_filename = callback_path(store, script_id)
+        end
+        return store.publish_bytes(callback_filename, bytes, max_callback_bytes, true)
+    end
+    local function observe_callback(event, fields)
+        if type(event) ~= "string" or #event < 1 or #event > 64 or not event:match("^[a-z][a-z0-9_]*$")
+            or #callback_events >= 32 then return end
+        local entry = {event = event, unix_ms = now()}
+        if fields ~= nil then
+            check(type(fields) == "table", "Callback observations must be a table.")
+            for key, value in pairs(fields) do
+                check(callback_fields[key], "Unknown callback observation field: " .. tostring(key))
+                local kind = type(value)
+                check(value == nil or kind == "string" or kind == "number" or kind == "boolean",
+                    "Callback observation values must be scalar.")
+                if kind == "string" then value = value:sub(1, 512) end
+                entry[key] = value
+            end
+        end
+        callback_events[#callback_events + 1] = entry
+        if not publish_callbacks() then
+            callback_events[#callback_events] = nil
+            report("Could not publish a callback observation.")
+        end
     end
 
     local function project_exists()
@@ -168,7 +226,8 @@ if context.native then
         local args = wire.decode(json.decode(context.arguments), reject_handle)
         local chunk = assert(load(context.source, record.source_name or "@managed-native-script", "t", _G))
         _G.mcp = {args = args, script_id = script_id, project = project,
-            instance_id = record.instance_id, session_id = record.session_id, project_id = record.project_id}
+            instance_id = record.instance_id, session_id = record.session_id, project_id = record.project_id,
+            observe_callback = observe_callback}
         chunk(table.unpack(args, 1, args.n))
     end)
     return
@@ -201,27 +260,44 @@ end
 
 local function cleanup(record)
     if not record.cleanup_pending then return true end
-    if record.instance_id ~= instance
-        and (record.profile ~= profile or store.process_alive(store.manifest(record.instance_id)) ~= false) then
-        return false
+    if record.profile ~= profile then return false end
+    if record.instance_id ~= instance then
+        local manifest = store.manifest(record.instance_id)
+        if not manifest or manifest.instance_id ~= record.instance_id or manifest.session_id ~= record.session_id
+            or store.process_alive(manifest) ~= false then return false end
     end
 
     local wrapper = path(store, record.script_id, ".lua")
-    if reaper.AddRemoveReaScript(false, 0, wrapper, true) <= 0 and record.named_command then
-        local command = reaper.NamedCommandLookup(record.named_command)
-        -- Named command lookups may remain cached after a successful removal.
-        if command > 0 and reaper.kbd_getTextFromCmd(command, 0) ~= "" then return false end
+    local state, files = store.scoped_inventory(directory(store, record.instance_id), max_inventory_files)
+    if state ~= "readable" then return false end
+    local item = files[record.script_id .. ".lua"]
+    if item and item.kind ~= "file" then return false end
+    if not record.unregistered then
+        if record.registration_attempted ~= false then
+            local result = reaper.AddRemoveReaScript(false, 0, wrapper, true)
+            if type(result) ~= "number" or result <= 0 then
+                if not record.named_command then return false end
+                local command = reaper.NamedCommandLookup(record.named_command)
+                -- Named lookups can stay cached once the action has been removed.
+                if command > 0 and reaper.kbd_getTextFromCmd(command, 0) ~= "" then return false end
+            end
+        end
+        record.unregistered = true
+        if not write(store, record) then return false end
     end
     if not remove_file(wrapper) then return false end
     record.cleanup_pending = nil
+    record.cleanup_settled_unix_ms = now()
     return write(store, record)
 end
 
 local function refresh(record)
-    if active[record.state] and record.instance_id ~= instance
-        and store.process_alive(store.manifest(record.instance_id)) == false then
-        finish(record, "lost", "The originating REAPER process ended without recording a native exit.")
-        write(store, record)
+    if active[record.state] and record.instance_id ~= instance then
+        local manifest = store.manifest(record.instance_id)
+        if manifest and manifest.instance_id == record.instance_id and manifest.session_id == record.session_id
+            and store.process_alive(manifest) == false then
+            finish(record, "lost", "The originating REAPER process ended without recording a native exit.")
+        end
     end
     return record
 end
@@ -245,6 +321,128 @@ local function all(visitor, local_only)
         if id(instance_id) then visit(instance_id, visitor) end
     end)
 end
+
+local function inventory(parent)
+    local state, files = store.scoped_inventory(parent, max_inventory_files)
+    check(state == "absent" or state == "readable",
+        "The native ReaScript journal inventory could not be verified; no script was started.")
+    for _, entry in pairs(files) do
+        check(entry.kind == "file", "The native ReaScript journal contains an unsafe entry; no script was started.")
+    end
+    return files
+end
+
+local function native_inventory()
+    return inventory(directory(store, instance)), inventory(callback_directory(store, instance))
+end
+
+local function plausible_time(time, earliest, latest)
+    return type(time) == "number" and math.tointeger(time) and type(earliest) == "number"
+        and type(latest) == "number" and time >= earliest and time <= latest
+end
+
+local function verify_callback(record, entry, backup)
+    if not entry then return true end
+    local filename = callback_path(store, record.script_id) .. (backup and ".previous" or "")
+    local cap = record.journal_version == 1 and max_callback_bytes or max_wrapper_bytes
+    local proof = store.read_private_record(filename, cap, entry)
+    if not proof or proof.schema_version ~= 1 or proof.script_id ~= record.script_id
+        or proof.instance_id ~= record.instance_id or proof.session_id ~= record.session_id
+        or proof.project_id ~= record.project_id or not json.is_array(proof.events)
+        or #proof.events < 1 or #proof.events > 32 then return false end
+    local previous = record.created_unix_ms
+    for _, event in ipairs(proof.events) do
+        if not json.is_object(event) or type(event.event) ~= "string" or #event.event > 64
+            or not event.event:match("^[a-z][a-z0-9_]*$")
+            or not plausible_time(event.unix_ms, previous, record.finished_unix_ms) then return false end
+        previous = event.unix_ms
+    end
+    return true
+end
+
+local function erase_history(record, files, callbacks)
+    local script_id = record.script_id
+    local name, backup = script_id .. ".json", script_id .. ".json.previous"
+    if record.instance_id ~= instance or record.cleanup_pending or record.state == "lost"
+        or not plausible_time(record.created_unix_ms, 1, now())
+        or not plausible_time(record.finished_unix_ms, record.created_unix_ms, now())
+        or files[script_id .. ".lua"] or (files[name] and files[backup]) then return false end
+    for _, entries in ipairs({files, callbacks}) do
+        for entry in pairs(entries) do
+            if entry:lower():sub(1, #script_id + 1) == script_id .. "." and entry ~= name and entry ~= backup then
+                return false
+            end
+        end
+    end
+    if not verify_callback(record, callbacks[name]) or not verify_callback(record, callbacks[backup], true) then
+        return false
+    end
+    local proof_path = callback_path(store, script_id)
+    for _, entry in ipairs({backup, name}) do
+        if callbacks[entry] then
+            if not remove_file(proof_path .. (entry == backup and ".previous" or "")) then return false end
+            callbacks[entry] = nil
+        end
+    end
+    local record_path = path(store, script_id, ".json")
+    for _, entry in ipairs({backup, name}) do
+        if files[entry] then
+            if not remove_file(record_path .. (entry == backup and ".previous" or "")) then return false end
+            files[entry] = nil
+        end
+    end
+    return true
+end
+
+local function reservation_growth(resident, bound)
+    -- One replacement and one concurrently present atomic publication temp.
+    return math.max(0, bound - resident) + bound
+end
+
+local function maintain(files, callbacks)
+    local cutoff = now() - terminal_retention_ms
+    local records = {}
+    for name in pairs(files) do
+        local script_id = name:match("^([0-9a-f%-]+)%.json$")
+        if owner(script_id) == instance then
+            local record = read(store, script_id, files[name])
+            if record and terminal[record.state] and record.journal_version == 1
+                and plausible_time(record.cleanup_settled_unix_ms, record.finished_unix_ms or now(), now())
+                and record.finished_unix_ms <= cutoff and erase_history(record, files, callbacks) then
+                record = nil
+            end
+            records[script_id] = record
+        end
+    end
+    local count, active_count, bytes, seen = 0, 0, 0, {}
+    for _, entries in ipairs({files, callbacks}) do
+        for name, entry in pairs(entries) do
+            local script_id = name:match("^([0-9a-f%-]+)%.")
+            if owner(script_id) ~= instance then
+                count = count + 1
+            elseif not seen[script_id] then
+                count, seen[script_id] = count + 1, true
+            end
+            bytes = bytes + entry.size
+        end
+    end
+    for script_id in pairs(seen) do
+        local record = records[script_id]
+        local journal = files[script_id .. ".json"] or files[script_id .. ".json.previous"]
+        if not record and journal and not files[script_id .. ".json"] and separator == "\\" then
+            record = read(store, script_id, journal, true)
+        end
+        if not record or active[record.state] or record.cleanup_pending or record.state == "lost" then
+            if record and active[record.state] then active_count = active_count + 1 end
+            local proof = callbacks[script_id .. ".json"] or callbacks[script_id .. ".json.previous"]
+            bytes = bytes + reservation_growth(journal and journal.size or 0, max_record_bytes)
+                + reservation_growth(proof and proof.size or 0, max_callback_bytes)
+        end
+    end
+    return count, active_count, bytes
+end
+
+pcall(function() maintain(native_inventory()) end)
 
 local function lookup(args, target)
     options(args, {script_id = true})
@@ -307,30 +505,39 @@ function handlers.start_native_script(args, target)
         "Invalid native Lua source name.")
     wire.decode(args.args, reject_handle)
     local project = context.target_project(target)
-    local active_count, count = 0, 0
-    visit(instance, function(record)
-        count = count + 1
-        if active[record.state] then active_count = active_count + 1 end
-    end)
-    check(active_count < max_active, "Too many active native ReaScripts.")
-    check(count < max_records, "Forget terminal native ReaScript records before starting another.")
-
     local script_id = instance .. "-" .. context.new_id()
     local record = {script_id = script_id, instance_id = instance, session_id = session, project_id = project.id,
         state = "starting", source_name = args.source_name, created_unix_ms = now(), section_id = 0,
-        cleanup_pending = true, profile = profile}
+        cleanup_pending = true, profile = profile, journal_version = 1, registration_attempted = false}
+    local wrapper = make_wrapper(record, args.source, args.args)
+    local journal = json.encode(record)
+    check(#wrapper <= max_wrapper_bytes, "The native script wrapper exceeds its size limit.")
+    check(#journal <= max_record_bytes, "The native script journal exceeds its size limit.")
+    local files, callbacks = native_inventory()
+    local count, active_count, bytes = maintain(files, callbacks)
+    check(active_count < max_active, "Too many active native ReaScripts.")
+    check(count < max_records, "Forget terminal native ReaScript records before starting another.")
+    local needed = #wrapper + #journal + reservation_growth(#journal, max_record_bytes)
+        + reservation_growth(0, max_callback_bytes)
+    check(bytes + needed <= max_native_bytes,
+        "The native ReaScript journal quota is full of pinned evidence; no script was started.")
+    for _, entries in ipairs({files, callbacks}) do
+        for name in pairs(entries) do
+            check(name:lower():sub(1, #script_id + 1) ~= script_id .. ".", "The native script ID is already in use.")
+        end
+    end
     store.private_directory(directory(store, instance))
-    check(write(store, record), "Could not create the native ReaScript journal.")
+    check(store.publish_bytes(path(store, script_id, ".json"), journal, max_record_bytes, true),
+        "Could not create the native ReaScript journal.")
     pending[script_id] = true
     local filename = path(store, script_id, ".lua")
     local ok, issue = pcall(function()
-        local wrapper = make_wrapper(record, args.source, args.args)
-        check(#wrapper <= 2 * 1024 * 1024, "The native script wrapper exceeds its size limit.")
-        local file = io.open(filename, "wb")
-        check(file, "Could not create the native script wrapper.")
-        local written = file:write(wrapper)
-        local closed = file:close()
-        check(written and closed, "Could not write the native script wrapper.")
+        check(store.publish_bytes(filename, wrapper, max_wrapper_bytes, true), "Could not write the native script wrapper.")
+        record.registration_attempted = true
+        if not write(store, record) then
+            record.registration_attempted = false
+            error("Could not publish the native action registration intent.", 0)
+        end
         local command = reaper.AddRemoveReaScript(true, 0, filename, true)
         check(command > 0, "REAPER could not register the native script action.")
         local named = reaper.ReverseNamedCommandLookup(command)
@@ -383,18 +590,16 @@ end
 
 function handlers.forget_native_script(args, target)
     local record = lookup(args, target)
-    check(terminal[record.state], "Only a terminal native ReaScript can be forgotten.")
+    check(record.instance_id == instance, "Select the originating REAPER instance to forget this native ReaScript.")
+    check(terminal[record.state] and record.state ~= "lost", "Only a settled terminal native ReaScript can be forgotten.")
     check(cleanup(record), "The managed action or its wrapper could not be removed from its owning REAPER profile.")
-    local filename = path(store, record.script_id, ".json")
-    if separator == "\\" then
-        check(remove_file(filename .. ".previous"), "Could not forget the backup native ReaScript record.")
-    end
-    check(remove_file(filename), "Could not forget the native ReaScript record.")
+    local files, callbacks = native_inventory()
+    check(erase_history(record, files, callbacks), "Could not forget the native ReaScript record and callback evidence.")
     pending[record.script_id], stop_attempted[record.script_id] = nil, nil
     return {forgotten = true}
 end
 
-local next_tick, next_recovery = 0, 0
+local next_tick, next_recovery, next_retention = 0, 0, 0
 local function tick()
     if reaper.GetExtState(section, owner_key) ~= session then reaper.SetExtState(section, owner_key, session, false) end
     local clock = reaper.time_precise()
@@ -409,6 +614,10 @@ local function tick()
                 cleanup(record)
             end
         end)
+    end
+    if clock >= next_retention then
+        next_retention = clock + 60
+        pcall(function() maintain(native_inventory()) end)
     end
     for script_id in pairs(pending) do
         local record = read(store, script_id)

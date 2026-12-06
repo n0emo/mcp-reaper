@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "label_codec",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:04:00Z",
+  "run_id": "fixture-read-observations-1",
+  "procedure": {
+    "name": "Preferences label and encoding observation",
+    "steps": [
+      {"action": "Locate the Preferences checkbox label", "observation": "The reviewed label is visible", "at": "2026-12-05T10:04:00Z"},
+      {"action": "Toggle the checkbox and read the native text", "observation": "The host stores 0 and 1", "at": "2026-12-05T10:04:30Z"}
+    ]
+  },
+  "observations": [
+    {"kind": "ui_label", "value": "Fixture boolean", "at": "2026-12-05T10:04:00Z"},
+    {"kind": "encoding", "value": "0=false,1=true", "at": "2026-12-05T10:04:30Z"},
+    {"kind": "typed_value", "value": {"type": "boolean", "value": false}, "at": "2026-12-05T10:04:30Z"}
+  ]
+}

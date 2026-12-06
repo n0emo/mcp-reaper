@@ -1,0 +1,315 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Get the name of the current REAPER project as reported by REAPER.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            },
+            "project_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object",
+      "x-reaper-apis": [
+        "reaper.GetProjectName"
+      ]
+    },
+    "name": "get_project_name",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List regular tracks in the active REAPER project in project order.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            },
+            "project_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object",
+      "x-reaper-apis": [
+        "reaper.GetTrack",
+        "reaper.GetTrackGUID",
+        "reaper.GetTrackName"
+      ]
+    },
+    "name": "inspect_tracks",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tracks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "minimum": 1,
+                "type": "integer",
+                "x-unit": "one_based_index"
+              },
+              "name": {
+                "type": "string"
+              },
+              "track_guid": {
+                "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "index",
+              "name",
+              "track_guid"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Add an empty MIDI item to a track in the active REAPER project. Position and length are in seconds.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "length_seconds": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "x-unit": "seconds"
+        },
+        "start_seconds": {
+          "minimum": 0,
+          "type": "number",
+          "x-unit": "seconds"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            },
+            "project_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "track_guid": {
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "length_seconds",
+        "start_seconds",
+        "track_guid"
+      ],
+      "type": "object",
+      "x-reaper-apis": [
+        "reaper.CreateNewMIDIItemInProj"
+      ]
+    },
+    "name": "create_midi_item",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "item_guid": {
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "type": "string"
+        },
+        "length_seconds": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "x-unit": "seconds"
+        },
+        "start_seconds": {
+          "minimum": 0,
+          "type": "number",
+          "x-unit": "seconds"
+        },
+        "track_guid": {
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_guid",
+        "length_seconds",
+        "start_seconds",
+        "track_guid"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Add notes to an item's active MIDI take. Times are quarter notes relative to the item start. All notes must fit inside the item.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "item_guid": {
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "maximum": 16,
+                "minimum": 1,
+                "type": "integer",
+                "x-unit": "midi_channel_1_based"
+              },
+              "duration_beats": {
+                "exclusiveMinimum": 0,
+                "type": "number",
+                "x-unit": "quarter_notes"
+              },
+              "pitch": {
+                "maximum": 127,
+                "minimum": 0,
+                "type": "integer",
+                "x-unit": "midi_note_number"
+              },
+              "start_beat": {
+                "minimum": 0,
+                "type": "number",
+                "x-unit": "quarter_notes"
+              },
+              "velocity": {
+                "maximum": 127,
+                "minimum": 1,
+                "type": "integer",
+                "x-unit": "midi_velocity"
+              }
+            },
+            "required": [
+              "channel",
+              "duration_beats",
+              "pitch",
+              "start_beat",
+              "velocity"
+            ],
+            "type": "object"
+          },
+          "maxItems": 1024,
+          "minItems": 1,
+          "type": "array"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            },
+            "project_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "item_guid",
+        "notes"
+      ],
+      "type": "object",
+      "x-reaper-apis": [
+        "reaper.TimeMap2_timeToQN",
+        "reaper.MIDI_GetPPQPosFromProjQN",
+        "reaper.MIDI_InsertNote",
+        "reaper.MIDI_Sort"
+      ]
+    },
+    "name": "create_midi_notes",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "inserted_count": {
+          "maximum": 1024,
+          "minimum": 1,
+          "type": "integer",
+          "x-unit": "count"
+        },
+        "item_guid": {
+          "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "inserted_count",
+        "item_guid"
+      ],
+      "type": "object"
+    }
+  }
+]

@@ -1,0 +1,1233 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Start a managed job that captures an immutable private snapshot of a verified legacy render, one packed MIDI take, or one bounded pre-FX waveform. The immutable store commits the staged payload and range reads use the generalized artifact ID.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "deadline_seconds": {
+          "description": "Optional job deadline in seconds.",
+          "exclusiveMinimum": 0,
+          "maximum": 600,
+          "type": "number",
+          "x-unit": "seconds"
+        },
+        "expected_revision": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expected_session_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "request_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "source": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "render"
+                },
+                "render_id": {
+                  "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "render_id"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "midi"
+                },
+                "take_guid": {
+                  "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "take_guid"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "bins": {
+                  "maximum": 65536,
+                  "minimum": 1,
+                  "type": "integer",
+                  "x-unit": "bins"
+                },
+                "channels": {
+                  "maximum": 8,
+                  "minimum": 1,
+                  "type": "integer",
+                  "x-unit": "channels"
+                },
+                "frame_count": {
+                  "maximum": 33554432,
+                  "minimum": 1,
+                  "type": "integer",
+                  "x-unit": "sample_frames"
+                },
+                "kind": {
+                  "const": "waveform"
+                },
+                "sample_rate_hz": {
+                  "maximum": 192000,
+                  "minimum": 8000,
+                  "type": "integer",
+                  "x-unit": "Hz"
+                },
+                "source": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "origin": {
+                          "const": "project_seconds"
+                        },
+                        "track_guid": {
+                          "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "track_guid",
+                        "origin"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "origin": {
+                          "const": "take_accessor_seconds"
+                        },
+                        "take_guid": {
+                          "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "take_guid",
+                        "origin"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "start_seconds": {
+                  "maximum": 1000000000,
+                  "minimum": -1000000000,
+                  "type": "number",
+                  "x-unit": "accessor_seconds"
+                }
+              },
+              "required": [
+                "kind",
+                "source",
+                "start_seconds",
+                "frame_count",
+                "sample_rate_hz",
+                "channels",
+                "bins"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "project_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instance_id",
+            "project_id"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "target",
+        "expected_session_id",
+        "request_id",
+        "expected_revision",
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "start_artifact_export",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "pattern": "^[0-9a-f]{32}-[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Open a short private retention lease for one committed immutable artifact in the current session and project.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "expected_session_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "project_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instance_id",
+            "project_id"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "target",
+        "expected_session_id",
+        "artifact_id"
+      ],
+      "type": "object"
+    },
+    "name": "open_artifact",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "$defs": {
+            "bins": {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "integer",
+              "x-unit": "bins"
+            },
+            "bytes": {
+              "maximum": 268435456,
+              "minimum": 0,
+              "type": "integer",
+              "x-unit": "bytes"
+            },
+            "channels": {
+              "maximum": 8,
+              "minimum": 1,
+              "type": "integer",
+              "x-unit": "channels"
+            },
+            "clock": {
+              "maximum": 1000000000,
+              "minimum": -1000000000,
+              "type": "number",
+              "x-unit": "accessor_seconds"
+            },
+            "digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "format": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "channels": {
+                      "maximum": 128,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "channels"
+                    },
+                    "frame_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "decoded_sample_frames"
+                    },
+                    "kind": {
+                      "const": "rendered_audio"
+                    },
+                    "native_format": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "sample_rate_hz": {
+                      "maximum": 768000,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "Hz"
+                    },
+                    "source_render_id": {
+                      "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "native_format",
+                    "frame_count",
+                    "sample_rate_hz",
+                    "channels",
+                    "source_render_id"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bins": {
+                      "maximum": 65536,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "bins"
+                    },
+                    "channels": {
+                      "maximum": 8,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "channels"
+                    },
+                    "frame_count": {
+                      "maximum": 33554432,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "sample_frames"
+                    },
+                    "kind": {
+                      "const": "waveform_minmax_f32le"
+                    },
+                    "metrics": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "clipped_samples": {
+                            "maximum": 33554432,
+                            "minimum": 0,
+                            "type": "integer",
+                            "x-unit": "samples"
+                          },
+                          "dc_offset": {
+                            "maximum": 3.402824e+38,
+                            "minimum": -3.402824e+38,
+                            "type": "number",
+                            "x-unit": "linear_amplitude"
+                          },
+                          "peak": {
+                            "maximum": 3.402824e+38,
+                            "minimum": 0,
+                            "type": "number",
+                            "x-unit": "linear_amplitude"
+                          },
+                          "rms": {
+                            "maximum": 3.402824e+38,
+                            "minimum": 0,
+                            "type": "number",
+                            "x-unit": "linear_amplitude"
+                          }
+                        },
+                        "required": [
+                          "peak",
+                          "rms",
+                          "dc_offset",
+                          "clipped_samples"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 8,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "revision": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "sample_rate_hz": {
+                      "maximum": 192000,
+                      "minimum": 8000,
+                      "type": "integer",
+                      "x-unit": "Hz"
+                    },
+                    "signal_stage": {
+                      "const": "pre_fx"
+                    },
+                    "source": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "origin": {
+                              "const": "project_seconds"
+                            },
+                            "track_guid": {
+                              "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "track_guid",
+                            "origin"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "origin": {
+                              "const": "take_accessor_seconds"
+                            },
+                            "take_guid": {
+                              "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "take_guid",
+                            "origin"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "start_seconds": {
+                      "maximum": 1000000000,
+                      "minimum": -1000000000,
+                      "type": "number",
+                      "x-unit": "accessor_seconds"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "frame_count",
+                    "sample_rate_hz",
+                    "channels",
+                    "bins",
+                    "signal_stage",
+                    "source",
+                    "start_seconds",
+                    "revision",
+                    "metrics"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "reaper_packed_midi"
+                    },
+                    "record_count": {
+                      "maximum": 1864135,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "packed_records"
+                    },
+                    "revision": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "take_guid": {
+                      "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "take_guid",
+                    "revision",
+                    "record_count"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "binary"
+                    },
+                    "media_type": {
+                      "const": "application/octet-stream"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "media_type"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "frames": {
+              "maximum": 33554432,
+              "minimum": 1,
+              "type": "integer",
+              "x-unit": "sample_frames"
+            },
+            "guid": {
+              "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+              "type": "string"
+            },
+            "id": {
+              "pattern": "^art1_[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "job": {
+              "pattern": "^[0-9a-f]{32}-[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "lease": {
+              "pattern": "^lease1_[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "metric": {
+              "additionalProperties": false,
+              "properties": {
+                "clipped_samples": {
+                  "maximum": 33554432,
+                  "minimum": 0,
+                  "type": "integer",
+                  "x-unit": "samples"
+                },
+                "dc_offset": {
+                  "maximum": 3.402824e+38,
+                  "minimum": -3.402824e+38,
+                  "type": "number",
+                  "x-unit": "linear_amplitude"
+                },
+                "peak": {
+                  "maximum": 3.402824e+38,
+                  "minimum": 0,
+                  "type": "number",
+                  "x-unit": "linear_amplitude"
+                },
+                "rms": {
+                  "maximum": 3.402824e+38,
+                  "minimum": 0,
+                  "type": "number",
+                  "x-unit": "linear_amplitude"
+                }
+              },
+              "required": [
+                "peak",
+                "rms",
+                "dc_offset",
+                "clipped_samples"
+              ],
+              "type": "object"
+            },
+            "owner": {
+              "additionalProperties": false,
+              "properties": {
+                "instance_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "job_id": {
+                  "pattern": "^[0-9a-f]{32}-[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "project_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "session_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "instance_id",
+                "session_id",
+                "project_id",
+                "job_id"
+              ],
+              "type": "object"
+            },
+            "rate": {
+              "maximum": 192000,
+              "minimum": 8000,
+              "type": "integer",
+              "x-unit": "Hz"
+            },
+            "scope": {
+              "additionalProperties": false,
+              "properties": {
+                "instance_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "project_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "instance_id",
+                "project_id"
+              ],
+              "type": "object"
+            },
+            "session": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "source": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "origin": {
+                      "const": "project_seconds"
+                    },
+                    "track_guid": {
+                      "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "track_guid",
+                    "origin"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "origin": {
+                      "const": "take_accessor_seconds"
+                    },
+                    "take_guid": {
+                      "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "take_guid",
+                    "origin"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "time": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-unit": "unix_ms"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "artifact_id": {
+              "pattern": "^art1_[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "byte_count": {
+              "maximum": 268435456,
+              "minimum": 0,
+              "type": "integer",
+              "x-unit": "bytes"
+            },
+            "created_unix_ms": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-unit": "unix_ms"
+            },
+            "expires_unix_ms": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer",
+              "x-unit": "unix_ms"
+            },
+            "format": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "channels": {
+                      "maximum": 128,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "channels"
+                    },
+                    "frame_count": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "decoded_sample_frames"
+                    },
+                    "kind": {
+                      "const": "rendered_audio"
+                    },
+                    "native_format": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "sample_rate_hz": {
+                      "maximum": 768000,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "Hz"
+                    },
+                    "source_render_id": {
+                      "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "native_format",
+                    "frame_count",
+                    "sample_rate_hz",
+                    "channels",
+                    "source_render_id"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bins": {
+                      "maximum": 65536,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "bins"
+                    },
+                    "channels": {
+                      "maximum": 8,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "channels"
+                    },
+                    "frame_count": {
+                      "maximum": 33554432,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "sample_frames"
+                    },
+                    "kind": {
+                      "const": "waveform_minmax_f32le"
+                    },
+                    "metrics": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "clipped_samples": {
+                            "maximum": 33554432,
+                            "minimum": 0,
+                            "type": "integer",
+                            "x-unit": "samples"
+                          },
+                          "dc_offset": {
+                            "maximum": 3.402824e+38,
+                            "minimum": -3.402824e+38,
+                            "type": "number",
+                            "x-unit": "linear_amplitude"
+                          },
+                          "peak": {
+                            "maximum": 3.402824e+38,
+                            "minimum": 0,
+                            "type": "number",
+                            "x-unit": "linear_amplitude"
+                          },
+                          "rms": {
+                            "maximum": 3.402824e+38,
+                            "minimum": 0,
+                            "type": "number",
+                            "x-unit": "linear_amplitude"
+                          }
+                        },
+                        "required": [
+                          "peak",
+                          "rms",
+                          "dc_offset",
+                          "clipped_samples"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 8,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "revision": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "sample_rate_hz": {
+                      "maximum": 192000,
+                      "minimum": 8000,
+                      "type": "integer",
+                      "x-unit": "Hz"
+                    },
+                    "signal_stage": {
+                      "const": "pre_fx"
+                    },
+                    "source": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "origin": {
+                              "const": "project_seconds"
+                            },
+                            "track_guid": {
+                              "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "track_guid",
+                            "origin"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "origin": {
+                              "const": "take_accessor_seconds"
+                            },
+                            "take_guid": {
+                              "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "take_guid",
+                            "origin"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "start_seconds": {
+                      "maximum": 1000000000,
+                      "minimum": -1000000000,
+                      "type": "number",
+                      "x-unit": "accessor_seconds"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "frame_count",
+                    "sample_rate_hz",
+                    "channels",
+                    "bins",
+                    "signal_stage",
+                    "source",
+                    "start_seconds",
+                    "revision",
+                    "metrics"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "reaper_packed_midi"
+                    },
+                    "record_count": {
+                      "maximum": 1864135,
+                      "minimum": 1,
+                      "type": "integer",
+                      "x-unit": "packed_records"
+                    },
+                    "revision": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "take_guid": {
+                      "pattern": "^\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "take_guid",
+                    "revision",
+                    "record_count"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "binary"
+                    },
+                    "media_type": {
+                      "const": "application/octet-stream"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "media_type"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "owner": {
+              "additionalProperties": false,
+              "properties": {
+                "instance_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "job_id": {
+                  "pattern": "^[0-9a-f]{32}-[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "project_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "session_id": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "instance_id",
+                "session_id",
+                "project_id",
+                "job_id"
+              ],
+              "type": "object"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "version": {
+              "const": 1
+            }
+          },
+          "required": [
+            "version",
+            "artifact_id",
+            "owner",
+            "created_unix_ms",
+            "expires_unix_ms",
+            "byte_count",
+            "sha256",
+            "format"
+          ],
+          "title": "Immutable artifact metadata v1",
+          "type": "object"
+        },
+        "lease_expires_unix_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+          "x-unit": "unix_ms"
+        },
+        "lease_id": {
+          "pattern": "^lease1_[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact",
+        "lease_id",
+        "lease_expires_unix_ms"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Renew one still-valid private artifact lease within the artifact's hard lifetime cap.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "expected_session_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "lease_id": {
+          "pattern": "^lease1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "project_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instance_id",
+            "project_id"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "target",
+        "expected_session_id",
+        "artifact_id",
+        "lease_id"
+      ],
+      "type": "object"
+    },
+    "name": "renew_artifact",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "lease_expires_unix_ms": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+          "x-unit": "unix_ms"
+        },
+        "lease_id": {
+          "pattern": "^lease1_[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease_id",
+        "lease_expires_unix_ms"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read an exact bounded byte range from a committed private artifact using IDs only. Data is lowercase hexadecimal.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "expected_session_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "lease_id": {
+          "pattern": "^lease1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "limit_bytes": {
+          "maximum": 65536,
+          "minimum": 1,
+          "type": "integer",
+          "x-unit": "bytes"
+        },
+        "offset_bytes": {
+          "maximum": 268435456,
+          "minimum": 0,
+          "type": "integer",
+          "x-unit": "bytes"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "project_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instance_id",
+            "project_id"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "target",
+        "expected_session_id",
+        "artifact_id",
+        "lease_id",
+        "offset_bytes",
+        "limit_bytes"
+      ],
+      "type": "object"
+    },
+    "name": "read_artifact",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "data_hex": {
+          "maxLength": 131072,
+          "pattern": "^(?:[a-f0-9]{2})*$",
+          "type": "string"
+        },
+        "eof": {
+          "type": "boolean"
+        },
+        "offset_bytes": {
+          "maximum": 268435456,
+          "minimum": 0,
+          "type": "integer",
+          "x-unit": "bytes"
+        },
+        "total_bytes": {
+          "maximum": 268435456,
+          "minimum": 0,
+          "type": "integer",
+          "x-unit": "bytes"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "offset_bytes",
+        "total_bytes",
+        "data_hex",
+        "eof"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Release one artifact lease. Release is idempotent for recently released tokens within the same live session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "pattern": "^art1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "expected_session_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "lease_id": {
+          "pattern": "^lease1_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "instance_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "project_id": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instance_id",
+            "project_id"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "target",
+        "expected_session_id",
+        "artifact_id",
+        "lease_id"
+      ],
+      "type": "object"
+    },
+    "name": "release_artifact",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "released": {
+          "const": true
+        }
+      },
+      "required": [
+        "released"
+      ],
+      "type": "object"
+    }
+  }
+]

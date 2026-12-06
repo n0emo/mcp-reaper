@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "description": "Semantic barrier cases prepared for the M3/M4 SDK quiescence API. IDs are allocated dynamically by the test; 5/6 are retained evidence, not production constants.",
+  "cases": [
+    {
+      "name": "delayed_prior_then_barrier_clean",
+      "prior_requests": 2,
+      "prior_responses_before_barrier": true,
+      "barrier_response": "ok",
+      "delay_ms": 650,
+      "expected_complete": true,
+      "expected_reply_observed": false,
+      "expected_unmatched": 0,
+      "expected_outcome": "passed"
+    },
+    {
+      "name": "delayed_abandoned_execute_and_timeout_ping_then_barrier_clean",
+      "prior_requests": 2,
+      "locally_abandoned_prior": true,
+      "prior_responses_before_barrier": true,
+      "barrier_response": "ok",
+      "delay_ms": 650,
+      "expected_complete": true,
+      "expected_reply_observed": false,
+      "expected_unmatched": 0,
+      "expected_outcome": "passed"
+    },
+    {
+      "name": "parallel_barrier_before_prior",
+      "prior_requests": 2,
+      "prior_responses_before_barrier": false,
+      "barrier_response": "ok",
+      "expected_complete": false,
+      "expected_outcome": "blocked"
+    },
+    {
+      "name": "barrier_timeout",
+      "prior_requests": 2,
+      "prior_responses_before_barrier": true,
+      "barrier_response": "timeout",
+      "expected_complete": false,
+      "expected_outcome": "blocked"
+    },
+    {
+      "name": "barrier_error",
+      "prior_requests": 2,
+      "prior_responses_before_barrier": true,
+      "barrier_response": "error",
+      "expected_complete": false,
+      "expected_outcome": "blocked"
+    },
+    {
+      "name": "locally_abandoned_prior_still_unsettled",
+      "prior_requests": 1,
+      "locally_abandoned_prior": true,
+      "prior_responses_before_barrier": false,
+      "barrier_response": "ok",
+      "expected_complete": false,
+      "expected_outcome": "blocked"
+    },
+    {
+      "name": "post_barrier_test_id_reply",
+      "prior_requests": 2,
+      "prior_responses_before_barrier": true,
+      "barrier_response": "ok",
+      "post_barrier": "test_id_reply",
+      "expected_complete": true,
+      "expected_reply_observed": true,
+      "expected_unmatched": 0,
+      "expected_outcome": "failed"
+    },
+    {
+      "name": "post_barrier_unmatched_response",
+      "prior_requests": 2,
+      "prior_responses_before_barrier": true,
+      "barrier_response": "ok",
+      "post_barrier": "unmatched",
+      "expected_complete": true,
+      "expected_reply_observed": false,
+      "expected_unmatched": 1,
+      "expected_outcome": "failed"
+    },
+    {
+      "name": "missing_barrier_proof",
+      "prior_requests": 2,
+      "barrier_response": "missing",
+      "expected_complete": false,
+      "expected_outcome": "blocked"
+    }
+  ]
+}

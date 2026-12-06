@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "independent_effect",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:06:00Z",
+  "run_id": "fixture-read-observations-1",
+  "procedure": {
+    "name": "Independent interface effect observation",
+    "steps": [
+      {"action": "Read the independent interface state before the toggle", "observation": "The state is zero", "at": "2026-12-05T10:06:00Z"},
+      {"action": "Read the independent interface state after the toggle", "observation": "The state is one", "at": "2026-12-05T10:06:30Z"}
+    ]
+  },
+  "observations": [
+    {"kind": "before", "value": {"type": "integer", "value": "0"}, "at": "2026-12-05T10:06:00Z"},
+    {"kind": "after", "value": {"type": "integer", "value": "1"}, "at": "2026-12-05T10:06:30Z"}
+  ]
+}

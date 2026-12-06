@@ -17,7 +17,6 @@ runtime_test = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime_test)
 value = runtime_test.value
 
-
 def assert_unchanged(mcp, expected):
     unchanged = mcp.tool("refresh_api_inventory", {})
     assert unchanged["previous_revision"] == unchanged["revision"] == expected, unchanged
@@ -245,7 +244,7 @@ def exercise_manifests(mcp, target, scratch, revision):
     return removed["revision"], path
 
 
-def exercise(mcp, profile, scratch, loaded_plugins, real_help, baselines):
+def exercise(mcp, profile, scratch, loaded_plugins, real_help, baselines, capture):
     instance = runtime_test.until(lambda: runtime_test.only_instance(mcp))
     instance_target = {"instance_id": instance["instance_id"]}
     project = runtime_test.projects(mcp, instance_target)[0]
@@ -276,6 +275,7 @@ def exercise(mcp, profile, scratch, loaded_plugins, real_help, baselines):
     assert qualification["reaper_build"] == build and qualification["bridge_version"] == instance["bridge_version"], qualification
     assert qualification["lua_version"].startswith("Lua ") and qualification["platform"], qualification
     baselines.append(qualification["revision"])
+    capture(mcp, instance_target, profile)
 
     sws = mcp.tool("search_extensions", {"query": "sws"})["entries"][0]
     assert sws["available"] == ("sws" in loaded_plugins) and sws["installed"] == ("sws" in loaded_plugins), sws
@@ -412,7 +412,11 @@ def main():
                         help="Use a second native REAPER build for history comparison")
     parser.add_argument("--artifact-dir", type=Path, default=os.environ.get("MCP_REAPER_ARTIFACT_DIR"),
                         help="Copy inventory history and test provenance to this directory")
+    parser.add_argument("--coverage-source", type=Path,
+                        default=os.environ.get("MCP_REAPER_COVERAGE_SOURCE"),
+                        help="Write an EVD-01 source descriptor from the captured inventory and provider binaries")
     args = parser.parse_args()
+    coverage_root = args.coverage_source or os.environ.get("MCP_REAPER_EVIDENCE_DIR")
     reaper, binary = shutil.which(args.reaper), args.binary.resolve()
     comparison = shutil.which(args.comparison_reaper) if args.comparison_reaper else reaper
     configured_plugins = os.environ.get("MCP_REAPER_TEST_USER_PLUGINS", "")
@@ -431,10 +435,20 @@ def main():
         baselines = []
         previous_instances = set()
         passed = False
+
+        def capture(mcp, scope, profile_directory):
+            if coverage_root:
+                runtime_test.common.associate_qualification_profile(
+                    mcp, binary, target=scope, evidence_dir=coverage_root, spool=spool,
+                    profile_directory=profile_directory,
+                    fixture_paths=(Path(__file__), ROOT / "tests/fixtures/reaper_probe.lua"),
+                )
+
         try:
             with runtime_test.start_host(reaper, profile, spool, plugins):
                 with runtime_test.client(binary, spool) as mcp:
-                    instance_id, revision, manifest = exercise(mcp, profile, scratch, loaded_plugins, args.help_path, baselines)
+                    instance_id, revision, manifest = exercise(
+                        mcp, profile, scratch, loaded_plugins, args.help_path, baselines, capture)
                     previous_instances.add(instance_id)
                 with runtime_test.client(binary, spool) as mcp:
                     recorded = exercise_history(mcp, revision)
@@ -457,11 +471,13 @@ def main():
                     if not plugins:
                         exercise_recovery_fallback(binary, spool, target)
             if args.comparison_reaper or plugins:
-                with runtime_test.start_host(comparison, scratch / "stock-comparison", spool), runtime_test.client(binary, spool) as mcp:
+                stock_profile = scratch / "stock-comparison"
+                with runtime_test.start_host(comparison, stock_profile, spool), runtime_test.client(binary, spool) as mcp:
                     next_host = runtime_test.until(lambda: runtime_test.only_instance(mcp, previous_instances))
                     target = {"instance_id": next_host["instance_id"]}
                     stock = mcp.tool("get_api_qualification_profile", {"target": target})
                     baselines.append(stock["revision"])
+                    capture(mcp, target, stock_profile)
                     assert provider(stock, "sws")["availability"] == "absent", stock
                     diff = mcp.tool("compare_api_inventories", {"target": target, "category": "extensions",
                                                                "from_revision": baselines[0], "to_revision": stock["revision"]})
@@ -480,6 +496,12 @@ def main():
                 (args.artifact_dir / "test-run.json").write_text(json.dumps({"passed": passed,
                     "qualification_revisions": baselines, "other_revisions": "May contain synthetic help or provider fixtures."},
                     indent=2) + "\n", encoding="utf-8")
+            if args.coverage_source:
+                spec = importlib.util.spec_from_file_location("build_coverage", ROOT / "scripts/build-coverage.py")
+                coverage = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(coverage)
+                source = coverage.collect_source(args.coverage_source, binary=binary)
+                print(f"Coverage source: {source}")
     print("REAPER inventory integration passed. Discovery, provenance, refresh diffs, persistence, and typed calls verified.")
 
 

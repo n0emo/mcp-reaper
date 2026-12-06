@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "read",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:03:00Z",
+  "run_id": "fixture-read-observations-1",
+  "procedure": {
+    "name": "Read the exact native preference value",
+    "steps": [
+      {"action": "Read the registered key with the production getter", "observation": "The getter succeeded", "at": "2026-12-05T10:03:00Z"},
+      {"action": "Compare the typed and raw value", "observation": "The baseline is boolean false with raw text 0", "at": "2026-12-05T10:03:10Z"}
+    ]
+  },
+  "observations": [
+    {"kind": "success", "value": true, "at": "2026-12-05T10:03:00Z"},
+    {"kind": "raw_text", "value": "0", "at": "2026-12-05T10:03:00Z"},
+    {"kind": "typed_value", "value": {"type": "boolean", "value": false}, "at": "2026-12-05T10:03:10Z"}
+  ]
+}

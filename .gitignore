@@ -3,3 +3,6 @@
 /.toolchains/
 *.tmp
 __pycache__/
+# Generated host logs and qualification captures may contain private local paths.
+/native-evidence/
+/.venv/

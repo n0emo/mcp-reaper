@@ -53,6 +53,108 @@
       "minItems": 1,
       "maxItems": 1024
     },
+    "source": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "artifact-worker"
+        },
+        "bridge_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "worker_protocol": {
+          "const": 1
+        },
+        "target": {
+          "$ref": "../evidence/profile.schema.json#/$defs/target"
+        },
+        "manifest_sha256": {
+          "$ref": "../evidence/profile.schema.json#/$defs/sha256"
+        },
+        "executable_sha256": {
+          "$ref": "../evidence/profile.schema.json#/$defs/sha256"
+        },
+        "build": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "source_commit": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "$ref": "../evidence/profile.schema.json#/$defs/target"
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "git-worktree-sha256-v2"
+                },
+                "sha256": {
+                  "$ref": "../evidence/profile.schema.json#/$defs/sha256"
+                },
+                "base_commit": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "dirty": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "sha256",
+                "base_commit",
+                "dirty"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "version",
+            "source_commit",
+            "target",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "bridge_version",
+        "worker_protocol",
+        "target",
+        "manifest_sha256",
+        "executable_sha256",
+        "build"
+      ],
+      "additionalProperties": false
+    },
     "startup": {
       "type": "object",
       "properties": {

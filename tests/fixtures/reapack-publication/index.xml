@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<index version="1">
+  <category name="mcp-reaper">
+    <reapack name="mcp_reaper_bridge.lua" type="script">
+      <version name="0.0.0-fixture" author="Fixture">
+        <source file="mcp_reaper_bridge.lua">https://example.invalid/reapack/0.0.0-fixture/mcp-reaper/mcp_reaper_bridge.lua</source>
+        <source file="mcp_reaper_module_a.lua">https://example.invalid/reapack/0.0.0-fixture/mcp-reaper/mcp_reaper_module_a.lua</source>
+        <source file="mcp_reaper_module_b.lua">https://example.invalid/reapack/0.0.0-fixture/mcp-reaper/mcp_reaper_module_b.lua</source>
+      </version>
+    </reapack>
+  </category>
+</index>

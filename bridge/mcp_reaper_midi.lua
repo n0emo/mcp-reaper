@@ -2,6 +2,9 @@ local json, check, guid_pattern, item_guid, common = ...
 local tools = {}
 local max_operations = 1024
 local max_raw_bytes = 256 * 1024
+local max_export_bytes = 16 * 1024 * 1024
+local max_export_block = 65536
+local export_records_per_turn = 4096
 local max_text_bytes = 16 * 1024
 local max_text_page_hex = 4 * 1024 * 1024 - 64 * 1024
 local safe_integer = 9007199254740991
@@ -143,19 +146,26 @@ local function unpack_record(raw, cursor)
     return delta, flags, message_at, next_record
 end
 
-local function scan_raw(raw, upper_bound)
-    local position, cursor, flags, message_at = 0, 1
+local function scan_packed(raw, upper_bound, checkpoint)
+    local position, cursor, flags, message_at, count = 0, 1, nil, nil, 0
     check(#raw > 0, "Packed MIDI requires a terminal record.")
     while cursor <= #raw do
         local delta
         delta, flags, message_at, cursor = unpack_record(raw, cursor)
         position = position + delta
+        count = count + 1
         if upper_bound then
             check(position >= 0 and position <= upper_bound, "Packed MIDI event is outside the original source.")
         end
+        if checkpoint and count % export_records_per_turn == 0 then checkpoint() end
     end
     check(integer(position, 0, safe_integer), "Packed MIDI has an invalid source end.")
-    return { ppq = position, flags = flags, message = raw:sub(message_at, cursor - 1) }
+    return position, flags, message_at, cursor, count
+end
+
+local function scan_raw(raw, upper_bound)
+    local position, flags, message_at, cursor, count = scan_packed(raw, upper_bound)
+    return { ppq = position, flags = flags, message = raw:sub(message_at, cursor - 1), record_count = count }
 end
 
 local function same_terminal(left, right)
@@ -234,14 +244,14 @@ local function verify_other_records(before, after, kind, before_attachments, aft
     check(next(records) == nil, message_text)
 end
 
-local function fnv1a(bytes, hash)
-    for index = 1, #bytes do
+local function fnv1a(bytes, hash, first, last)
+    for index = first or 1, last or #bytes do
         hash = (hash ~ bytes:byte(index)) * 0x100000001b3
     end
     return hash
 end
 
-local function revision(project, take, summary, raw)
+local function revision_parts(project, take, summary)
     local identity = table.concat({
         tostring(project), summary.track_guid, summary.item_guid, summary.take_guid,
         tostring(reaper.GetProjectStateChangeCount(project)),
@@ -251,8 +261,64 @@ local function revision(project, take, summary, raw)
         reaper.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"),
         reaper.GetMediaItemTakeInfo_Value(take, "D_PLAYRATE"),
         summary.loop_source and 1 or 0, summary.active and 1 or 0)
-    local hash = fnv1a(geometry, fnv1a(identity, 0xcbf29ce484222325))
-    return string.format("%016x", fnv1a(raw, hash))
+    return identity, geometry
+end
+
+local function revision_seed(identity, geometry)
+    return fnv1a(geometry, fnv1a(identity, 0xcbf29ce484222325))
+end
+
+local function revision(project, take, summary, raw)
+    return string.format("%016x", fnv1a(raw, revision_seed(revision_parts(project, take, summary))))
+end
+
+local function export_state(project, take)
+    check(reaper.ValidatePtr2(project, take, "MediaItem_Take*") and reaper.TakeIsMIDI(take),
+        "The MIDI source take is no longer valid for this project.")
+    local item = reaper.GetMediaItemTake_Item(take)
+    local track = item and reaper.GetMediaItemTrack(item)
+    local source = reaper.GetMediaItemTake_Source(take)
+    local media_guid = item and item_guid(item)
+    local ok, take_guid = reaper.GetSetMediaItemTakeInfo_String(take, "GUID", "", false)
+    local track_guid = track and reaper.GetTrackGUID(track)
+    check(ok and take_guid and media_guid and track_guid and source,
+        "The MIDI source no longer has a complete take and owner identity.")
+    local summary = take_summary(track_guid, media_guid, item, take, take_guid)
+    local identity, geometry = revision_parts(project, take, summary)
+    return {take = take, take_guid = take_guid, item = item, track = track, source = source,
+        identity = identity, geometry = geometry}
+end
+
+local function verify_export(project, snapshot)
+    local state = export_state(project, snapshot.take)
+    check(state.item == snapshot.item and state.track == snapshot.track and state.source == snapshot.source
+        and state.identity == snapshot.identity and state.geometry == snapshot.geometry,
+        "The MIDI source or its take revision changed around the packed snapshot.")
+end
+
+local function capture_export(project, take, take_guid, check_project)
+    check_project()
+    local snapshot = export_state(project, take)
+    check(snapshot.take_guid == take_guid, "The MIDI source take identity changed before capture.")
+    -- This is the only full native read. No yield or raw-buffer processing
+    -- separates it from the surrounding owner and metadata revision checks.
+    local raw = raw_events(take)
+    check_project()
+    verify_export(project, snapshot)
+    snapshot.raw = raw
+    return snapshot
+end
+
+local function export_format(snapshot, checkpoint)
+    local raw = snapshot.raw
+    local _, _, _, _, count = scan_packed(raw, nil, checkpoint)
+    local hash = revision_seed(snapshot.identity, snapshot.geometry)
+    for first = 1, #raw, max_export_block do
+        if first > 1 then checkpoint() end
+        hash = fnv1a(raw, hash, first, math.min(first + max_export_block - 1, #raw))
+    end
+    return {kind = "reaper_packed_midi", take_guid = snapshot.take_guid,
+        revision = string.format("%016x", hash), record_count = count}
 end
 
 local function check_revision(expected, current, required)
@@ -615,6 +681,18 @@ function tools.replace_midi_raw(project, args)
         take_guid = summary.take_guid, revision = revision(project, take, summary, after), byte_count = #after,
     }
 end
+
+-- Shared private helpers for the artifact producer. The public tool function and
+-- its legacy wire shape are unchanged.
+tools.exports = {
+    resolve_take = resolve_take,
+    capture_export = capture_export,
+    verify_export = verify_export,
+    export_format = export_format,
+    max_export_bytes = max_export_bytes,
+    max_export_block = max_export_block,
+}
+common.midi_exports = tools.exports
 
 return function(body)
     local request = json.decode(body)

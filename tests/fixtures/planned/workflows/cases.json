@@ -10,7 +10,6 @@
       "profile_id": "example-profile",
       "run_id": "example-only",
       "route": "manual",
-      "status": "untested",
       "prerequisites": [
         {
           "kind": "midi_device",
@@ -23,7 +22,8 @@
       "cleanup": "unrun",
       "reason": "Synthetic planning example",
       "observations": [],
-      "evidence": []
+      "evidence": [],
+      "status": "untested"
     }
   },
   {
@@ -37,7 +37,6 @@
       "profile_id": "example-profile",
       "run_id": "example-only",
       "route": "manual",
-      "status": "blocked",
       "prerequisites": [
         {
           "kind": "midi_device",
@@ -51,6 +50,43 @@
       "reason": "Example runner reported no device.",
       "observations": [],
       "evidence": [],
+      "status": "blocked",
+      "observed_unix_ms": 1800000000000
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/observation.schema.json",
+    "pointer": "",
+    "valid": true,
+    "value": {
+      "version": 1,
+      "case_id": "WF.LIVE.01",
+      "area": "transport_input",
+      "profile_id": "example-profile",
+      "run_id": "example-only",
+      "route": "manual",
+      "prerequisites": [
+        {
+          "kind": "midi_device",
+          "name": "MIDI loopback",
+          "state": "observed",
+          "detail": "Disposable loopback observed."
+        }
+      ],
+      "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
+      "cleanup": "verified",
+      "reason": "Synthetic planning example",
+      "observations": [
+        "Synthetic narrative summary only."
+      ],
+      "evidence": [
+        {
+          "path": "synthetic/log.txt",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "description": "independent oracle readback"
+        }
+      ],
+      "status": "passed",
       "observed_unix_ms": 1800000000000
     }
   },
@@ -65,7 +101,6 @@
       "profile_id": "example-profile",
       "run_id": "example-only",
       "route": "manual",
-      "status": "passed",
       "prerequisites": [
         {
           "kind": "midi_device",
@@ -78,7 +113,8 @@
       "cleanup": "unrun",
       "reason": "Synthetic planning example",
       "observations": [],
-      "evidence": []
+      "evidence": [],
+      "status": "passed"
     }
   },
   {
@@ -92,21 +128,55 @@
       "profile_id": "example-profile",
       "run_id": "example-only",
       "route": "manual",
-      "status": "blocked",
       "prerequisites": [
         {
           "kind": "midi_device",
           "name": "MIDI loopback",
           "state": "observed",
-          "detail": "Collect device and driver from the operator."
+          "detail": "Observed device."
         }
       ],
       "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
       "cleanup": "unrun",
+      "reason": "No missing prerequisite recorded.",
+      "observations": [],
+      "evidence": [],
+      "status": "blocked",
+      "observed_unix_ms": 1800000000000
+    }
+  },
+  {
+    "schema": "schemas/planned/workflows/observation.schema.json",
+    "pointer": "",
+    "valid": false,
+    "value": {
+      "version": 1,
+      "case_id": "WF.LIVE.01",
+      "area": "transport_input",
+      "profile_id": "example-profile",
+      "run_id": "example-only",
+      "route": "manual",
+      "prerequisites": [
+        {
+          "kind": "midi_device",
+          "name": "MIDI loopback",
+          "state": "observed",
+          "detail": "Observed device."
+        }
+      ],
+      "procedure": "Collect device, install a loopback, arm a scratch track and record timestamped notes.",
+      "cleanup": "verified",
       "reason": "Synthetic planning example",
       "observations": [],
       "evidence": [],
-      "observed_unix_ms": 1800000000000
+      "status": "passed",
+      "observed_unix_ms": 1800000000000,
+      "readbacks": [
+        {
+          "expected": "x",
+          "observed": "x"
+        }
+      ]
     }
   },
   {

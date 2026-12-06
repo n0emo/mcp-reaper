@@ -59,6 +59,21 @@ the result stays readable. A full REAPER restart can create a new instance ident
 results. Keep the private journals for the duration of any retry window. Recovery depends on the journal files
 remaining readable after interruption.
 
+### Journal limits and retention
+
+New edit journals are private `0600` files written atomically. A request reserves room for both its started
+record and the maximum outcome before dispatch. Limits are **2 MiB per journal file**, **512 files**, and
+**128 MiB total per instance edit-request directory**. Admission checks these limits at startup and immediately
+before every new request; if pinned evidence fills them, the new request is rejected before dispatch with no
+started record written. The outcome reserve is 1.5 MiB.
+
+A completed, failed or partial outcome is retained for **24 hours** after its last journal update. At startup and
+before each new admission, both files of a validated terminal pair are removed together after that window. Live
+requests, `unknown`/uncertain outcomes, malformed or legacy records without version/timestamps, and foreign files
+are never removed by age. They pin the quota until an operator or validated dead-instance cleanup resolves them.
+After the 24-hour window an ID may be reused; retained outcomes do not provide permanent deduplication. Records
+outside the window can therefore return `missing` rather than the old outcome.
+
 ## Group project edits
 
 Two or more steps, or one step with an `undo_label`, use a native project Undo block. The group runs in one tab

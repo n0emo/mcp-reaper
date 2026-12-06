@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "independent_effect",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:04:00Z",
+  "run_id": "baseline-effect-1",
+  "procedure": {
+    "name": "Observe the independent effect before and after",
+    "steps": [
+      {
+        "action": "Run the reviewed observation script before the write",
+        "observation": "The independent effect is integer 0",
+        "at": "2026-12-05T10:04:00Z"
+      },
+      {
+        "action": "Run the same observation script after a temporary change",
+        "observation": "The independent effect is integer 1",
+        "at": "2026-12-05T10:04:10Z"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "kind": "before",
+      "value": {
+        "type": "integer",
+        "value": "0"
+      },
+      "at": "2026-12-05T10:04:00Z"
+    },
+    {
+      "kind": "after",
+      "value": {
+        "type": "integer",
+        "value": "1"
+      },
+      "at": "2026-12-05T10:04:10Z"
+    }
+  ]
+}

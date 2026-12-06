@@ -19,7 +19,9 @@ extension, UI context or plug-in. Targeted APIs and operating systems still need
 Version 0.1.4 adds searchable installed API/action/extension catalogs, installed-help signature parsing and generated
 `describe_api`/`call_api` descriptors using the lossless value format. Managed native ReaScripts have independent Lua
 states and registered action identities, with deferred callbacks, exit handlers, graphics and lifecycle journals.
-Application preference support is proposed in the [instance-scoped preference plan](docs/preferences-plan.md).
+Application preference tools are implemented as a fail-closed empty registry with read and guarded-write contracts.
+See [preference tools](docs/preference-tools.md) and the [instance-scoped preference plan](docs/preferences-plan.md);
+no key is native-qualified.
 See [discovery and native script contracts](docs/v014-tools.md). These are general execution routes; each API and
 extension still needs its own qualification evidence.
 Version 0.1.5 adds persistent installation inventories, declarative module manifests, schema units, provider adapters,
@@ -28,6 +30,29 @@ logs from its Linux jobs. See the [0.1.5 tool contracts](docs/v015-tools.md).
 The long-term goal is to let an MCP client do anything a local Lua ReaScript can do in the same REAPER installation and
 execution context. The milestones below track implemented foundations and remaining work.
 Start a remaining milestone from its [implementation packet, proposed schemas and acceptance tests](docs/plans/implementation-handoff.md).
+
+### Current implementation summary
+
+The current unreleased work adds two offline-validated surfaces alongside the published 0.1.5 tools:
+
+- **Immutable artifacts.** A private spool and typed range-read tools expose bounded render, packed-MIDI and pre-FX
+  waveform snapshots. Exports are managed jobs; `get_job` publishes a committed artifact only after matching terminal
+  evidence and otherwise reports `artifact_error`. Payloads are capped at 256 MiB, range reads at 65,536 bytes, leases
+  at 5 minutes and 24 hours after publication. The current Rust store and analysis worker require POSIX filesystem and
+  locking support; **Windows is explicitly unsupported** (`unavailable`/`worker_unavailable`). See the
+  [artifact tool guide](docs/artifact-tools.md), [public schemas](schemas/artifact-tools.json) and
+  [lifecycle plan](docs/plans/artifacts-workflows.md).
+- **Application preferences.** Instance-only read/list and guarded runtime/persist write contracts are implemented with
+  strict registry validation, typed codecs, exact bit words and session/profile-bound observation revisions. The shipped
+  writable registry is **empty**: every key reports `unknown_key`, and no native preference is qualified. A write is
+  `applied` only after host acknowledgment and independent readback; ambiguous outcomes are `uncertain`. See the
+  [preference tool guide](docs/preference-tools.md), [public schemas](schemas/preference-tools.json) and the
+  [qualification plan](docs/preferences-plan.md).
+
+These are implemented offline and fixture-tested foundations. They do not close any remaining roadmap checkbox or
+qualify a native provider, hardware path, UI interaction, installer, signature or manual observation, and they do not
+establish complete coverage of the installed API. The unchecked milestones, native evidence and platform matrix below
+remain the gates; passing an offline schema or fake-backend suite is not a native qualification claim.
 
 ## What counts as complete?
 

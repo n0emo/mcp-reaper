@@ -46,6 +46,11 @@ draw()
 
 Read `script.script_id` from the start result. Use `get_native_script` to poll one script, `list_native_scripts` to discover retained records, `stop_native_script` to request termination, and `forget_native_script` to discard a terminal record. A stop request can complete after the call returns. Poll until the script reaches a terminal state. A blocked native call or modal dialog can delay REAPER's own event loop and bridge responses. [Native script schemas](../schemas/native-script-tools.json)
 
+Native-script journals and callback observations are private per-instance records. Admission is bounded to 64
+records and 64 MiB of known journal/wrapper/callback content; pinned evidence refuses a new launch. Completed,
+failed and stopped records, their wrappers and callback observations are removed after 24 hours when cleanup has
+already succeeded. Lost, active, malformed and unknown records remain pinned.
+
 Script arguments cross a Lua-state boundary. Pass strings, numbers, booleans, nil or serializable tables. For a live object, pass its stable identifier and resolve it in the native state. Each script can create and retain its own extension objects, closures and coroutines within its own lifetime. Use `mcp.project` when the work belongs to the project selected at launch. Host functions that implicitly use the active project or window follow the host's current UI state.
 
 The manager reserves the relaunch flags in `reaper.set_action_options`. On hosts with native auto-termination, it verifies the action identity and running token before relaunching the same action to stop it. Other action options pass through. When the originating project closes or the bridge session ends, the manager requests termination. Deferred callbacks check the originating project before running. Registered `atexit` handlers run during shutdown. REAPER observes termination when it regains control. [REAPER action options](https://www.reaper.fm/sdk/reascript/reascripthelp.html#lua_set_action_options)

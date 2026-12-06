@@ -1,0 +1,5 @@
+# Pinned independent Python MCP client (modelcontextprotocol/python-sdk).
+# Install with:
+#   python3 -m venv .venv-mcp-clients
+#   .venv-mcp-clients/bin/pip install -r tests/fixtures/mcp-clients/python/requirements.lock
+mcp==1.30.0

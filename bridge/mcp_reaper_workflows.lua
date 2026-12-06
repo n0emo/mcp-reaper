@@ -219,6 +219,13 @@ local function midi_editor(project)
 end
 
 local sections = {main = 0, midi_editor = 32060, midi_event_list = 32061, media_explorer = 32063}
+local main_interactions = {
+    [40022] = "opens_dialog", -- File: Save project as...
+    [40025] = "opens_dialog", -- File: Open project
+    [2000] = "prompts_for_input", -- Action: Prompt to continue (only valid within custom actions)
+}
+local max_context_cache = 256
+local context_by_key, context_by_token, context_order = {}, {}, {}
 
 local function action_section(value)
     local id = sections[value] or value
@@ -228,23 +235,169 @@ local function action_section(value)
     return id, section
 end
 
+-- Retain the shipped docked Media Explorer route. The window is identified only
+-- through this process's main window, the localised dock child and its Explorer
+-- content child. New floating/duplicate windows are never matched by title.
 local function media_explorer(project)
-    if reaper.EnumProjects(-1) ~= project or not reaper.JS_Window_FindChild or not reaper.JS_Window_FindChildByID
-        or not reaper.JS_Window_IsWindow or not reaper.JS_Window_IsVisible or not reaper.JS_Window_OnCommand then return end
+    if reaper.EnumProjects(-1) ~= project then return nil, "inactive_project" end
+    if not reaper.JS_Window_FindChild or not reaper.JS_Window_FindChildByID
+        or not reaper.JS_Window_IsWindow or not reaper.JS_Window_IsVisible
+        or not reaper.JS_Window_OnCommand then return nil, "missing_provider" end
     local main = reaper.GetMainHwnd()
-    if not main then return end
+    if not main then return nil, "context_closed" end
     local title = reaper.LocalizeString("Media Explorer", "common", 0)
     local window = reaper.JS_Window_FindChild(main, title, true)
-    if window and reaper.JS_Window_IsWindow(window) and reaper.JS_Window_IsVisible(window)
-        and reaper.JS_Window_FindChildByID(window, 1001) then return window end
+    if not window or not reaper.JS_Window_IsWindow(window) or not reaper.JS_Window_IsVisible(window)
+        or not reaper.JS_Window_FindChildByID(window, 1001) then return nil, "context_closed" end
+    if reaper.JS_Window_GetParent then
+        local parent = reaper.JS_Window_GetParent(window)
+        if parent and parent ~= main then return nil, "ambiguous_owner" end
+    end
+    return window
 end
 
-local routes = {[0] = "main", [32060] = "midi_editor", [32061] = "midi_editor", [32063] = "media_explorer"}
-local main_interactions = {
-    [40022] = "opens_dialog", -- File: Save project as...
-    [40025] = "opens_dialog", -- File: Open project
-    [2000] = "prompts_for_input", -- Action: Prompt to continue (only valid within custom actions)
+local alternate_main = {route = "alternate_main", owner_kind = "alternate_main",
+    reason = "unqualified_route", baseline = false}
+local routes = {
+    [0] = {route = "main", owner_kind = "other_section", baseline = true},
+    [32060] = {route = "midi_editor", owner_kind = "other_section", baseline = true},
+    [32061] = {route = "midi_editor", owner_kind = "other_section", baseline = true},
+    [32063] = {route = "media_explorer", owner_kind = "floating_media_explorer", baseline = true},
+    [32062] = {route = "inline_midi", owner_kind = "inline_midi", reason = "unqualified_route",
+        baseline = false, requires_target = true},
+    [32065] = {route = "crossfade", owner_kind = "crossfade", reason = "unqualified_route",
+        baseline = false, requires_target = true},
 }
+for id = 1, 16 do routes[id] = alternate_main end
+routes[100] = alternate_main
+
+local function route_for(section_id)
+    return routes[section_id] or {route = "unsupported", owner_kind = "other_section",
+        reason = "unsupported_context", baseline = false, requires_target = true}
+end
+
+local function remove_context(key)
+    local record = context_by_key[key]
+    if not record then return end
+    context_by_key[key], context_by_token[record.token] = nil, nil
+    for index = #context_order, 1, -1 do
+        if context_order[index] == key then table.remove(context_order, index) end
+    end
+end
+
+local function store_context(key, record)
+    remove_context(key)
+    if #context_order >= max_context_cache then remove_context(table.remove(context_order, 1)) end
+    context_by_key[key], context_by_token[record.token] = record, record
+    context_order[#context_order + 1] = key
+    return record
+end
+
+local function observe_context(key, signature, base)
+    local record = context_by_key[key]
+    if record and record.signature ~= signature then
+        remove_context(key)
+        record = nil
+    end
+    if not record then
+        local token
+        repeat
+            token = "ctx-" .. reaper.genGuid():lower():gsub("[^0-9a-f]", "")
+        until not context_by_token[token]
+        record = {token = token, signature = signature}
+        for field, value in pairs(base) do record[field] = value end
+        store_context(key, record)
+    end
+    return record
+end
+
+local function owner_signature(observed)
+    local owner = observed and observed.owner
+    if observed and observed.signature then return observed.signature end
+    if type(owner) == "string" then return owner end
+    if type(owner) == "table" then
+        local keys = {}
+        for key in pairs(owner) do
+            local kind = type(owner[key])
+            if type(key) == "string" and (kind == "string" or kind == "number" or kind == "boolean") then
+                keys[#keys + 1] = key
+            end
+        end
+        table.sort(keys)
+        local parts = {}
+        for _, key in ipairs(keys) do parts[#parts + 1] = key .. "=" .. tostring(owner[key]) end
+        return table.concat(parts, ";")
+    end
+    return tostring(owner)
+end
+
+local function context_scope(project, section_id, command)
+    return {instance_id = runtime.instance_id, session_id = runtime.session_id,
+        project_id = runtime.project_id(project), section_id = section_id, command_id = command}
+end
+
+local function context_key(scope, expected_take, route)
+    return table.concat({scope.instance_id, scope.session_id, scope.project_id, scope.section_id,
+        scope.command_id, expected_take or "", route}, ":")
+end
+
+local function unavailable_context(scope, definition, reason)
+    return {state = "unavailable", context_revision = json.null,
+        reason = reason or definition.reason or "unsupported_context",
+        owner_kind = definition.owner_kind, scope = scope}
+end
+
+local function probe_context(project, args, section_id, command, definition, expected_take)
+    local scope = context_scope(project, section_id, command)
+    if definition.baseline or not definition.probe then
+        return unavailable_context(scope, definition, definition.reason or "unqualified_route")
+    end
+    local observed
+    if definition.probe then observed = definition.probe(project, section_id, command, args) end
+    if not observed or not observed.ready then
+        return unavailable_context(scope, definition, observed and observed.reason or definition.reason)
+    end
+    local signature = owner_signature(observed)
+    local record = observe_context(context_key(scope, expected_take, definition.route), signature, {
+        instance_id = scope.instance_id, session_id = scope.session_id, project_id = scope.project_id,
+        section_id = section_id, command_id = command, expected_take = expected_take,
+        route = definition.route, owner_kind = definition.owner_kind,
+    })
+    return {state = "ready", context_revision = record.token, reason = json.null,
+        owner_kind = definition.owner_kind, scope = scope}, observed.window, observed
+end
+
+local function require_context(project, args, section_id, command, definition, expected_take)
+    local token = args.expected_context_revision
+    check(type(token) == "string" and #token >= 1 and #token <= 512,
+        "Dispatching this action context requires the expected_context_revision from get_action_state.")
+    local record = context_by_token[token]
+    check(record, "The action context revision is unknown, expired or stale. Read get_action_state again.")
+    local scope = context_scope(project, section_id, command)
+    check(record.instance_id == scope.instance_id and record.session_id == scope.session_id
+        and record.project_id == scope.project_id and record.section_id == section_id
+        and record.command_id == command and record.route == definition.route
+        and record.expected_take == expected_take,
+        "The action context revision belongs to a different instance, session, project, section or command.")
+    local observed = definition.probe and definition.probe(project, section_id, command, args)
+    check(observed and observed.ready, "The action context is no longer available: "
+        .. tostring(observed and observed.reason or definition.reason or "unsupported_context"))
+    check(owner_signature(observed) == record.signature,
+        "The action context owner, mode or target changed. Read get_action_state again.")
+    return observed
+end
+
+-- A qualified route is installed only by the parent after native evidence. The
+-- shipped table above deliberately has no dispatch primitive for new sections.
+function tools.install_context_route(section_id, definition)
+    check(common.integer(section_id, 0, 0xffff), "Invalid context section ID.")
+    check(type(definition) == "table" and type(definition.route) == "string"
+        and type(definition.owner_kind) == "string" and type(definition.probe) == "function"
+        and type(definition.dispatch) == "function" and definition.baseline ~= true,
+        "A qualified context route requires a probe, dispatcher and owner kind.")
+    routes[section_id] = definition
+    return true
+end
 
 local function action(project, args)
     local section_id, section = action_section(args.section)
@@ -257,24 +410,45 @@ local function action(project, args)
     check(common.integer(command, 1, 2147483647), "The action command was not found.")
     local name = reaper.kbd_getTextFromCmd(command, section)
     check(name and name ~= "", "The command was not found in the requested action section.")
-    local route = routes[section_id] or "unsupported"
-    local context_window
-    if route == "midi_editor" then
-        local editor, take = midi_editor(project)
-        local expected = args.expected_take_guid and common.guid(args.expected_take_guid)
-        if editor and reaper.MIDIEditor_GetMode(editor) == (section_id == 32060 and 0 or 1)
-            and (not expected or item.take_guid(take) == expected and take == item.resolve_take(project, expected)) then
-            context_window = editor
+    local definition = route_for(section_id)
+    local expected = args.expected_take_guid and common.guid(args.expected_take_guid)
+    local route, context_window, context, observed
+    if definition.baseline then
+        route = definition.route
+        if route == "midi_editor" then
+            local editor, take = midi_editor(project)
+            if editor and reaper.MIDIEditor_GetMode(editor) == (section_id == 32060 and 0 or 1) then
+                local matches = not expected
+                if expected then
+                    local ok, resolved = pcall(item.resolve_take, project, expected)
+                    matches = ok and resolved == take and item.take_guid(take) == expected
+                end
+                if matches then context_window = editor end
+            end
+        elseif route == "media_explorer" then
+            context_window = media_explorer(project)
         end
     else
-        check(not args.expected_take_guid, "expected_take_guid is only used for MIDI editor actions.")
-        if route == "media_explorer" then context_window = media_explorer(project) end
+        check(not expected or definition.route ~= "unsupported",
+            "expected_take_guid is only used by a take-specific action context.")
+        if args._context_pinned == false then
+            context = unavailable_context(context_scope(project, section_id, command), definition,
+                "unsupported_context")
+            route = "unsupported"
+        else
+            context, context_window, observed = probe_context(project, args, section_id, command, definition, expected)
+            route = context.state == "ready" and definition.route or "unsupported"
+        end
     end
     local interaction = section_id == 0 and main_interactions[command] or "unknown"
-    return {command = command, section = args.section, section_id = section_id, name = common.utf8_string(name),
-        toggle_state = reaper.GetToggleCommandStateEx(section_id, command), dispatch_route = route,
-        interaction = interaction, available_context = route == "main" and interaction ~= "prompts_for_input"
-            or context_window ~= nil}, context_window
+    local entry = {command = command, section = args.section, section_id = section_id,
+        name = common.utf8_string(name), toggle_state = reaper.GetToggleCommandStateEx(section_id, command),
+        dispatch_route = route, interaction = interaction,
+        available_context = definition.baseline
+            and (route == "main" and interaction ~= "prompts_for_input" or context_window ~= nil)
+            or context ~= nil and context.state == "ready"}
+    if context then entry.context = context end
+    return entry, context_window, context, expected
 end
 
 function tools.get_ui_state(project, args)
@@ -307,19 +481,29 @@ end
 
 function tools.run_action(project, args)
     common.check_revision(project, args.expected_revision, true)
-    local entry, window = action(project, args)
+    local entry, window, context, expected = action(project, args)
     local original_project = runtime.project_id(project)
-    if entry.dispatch_route == "main" then
-        check(entry.available_context, "This prompt runs inside a custom action.")
-        reaper.Main_OnCommandEx(entry.command, 0, project)
-    elseif entry.dispatch_route == "midi_editor" then
-        check(window, "Open the matching MIDI editor mode and take in the target project first.")
-        check(reaper.MIDIEditor_OnCommand(window, entry.command), "REAPER did not dispatch the MIDI editor action.")
-    elseif entry.dispatch_route == "media_explorer" then
-        check(window, "Dock and show Media Explorer in the active target project and install js_ReaScriptAPI.")
-        check(reaper.JS_Window_OnCommand(window, entry.command), "REAPER did not dispatch the Media Explorer action.")
+    local definition = route_for(entry.section_id)
+    if definition.baseline then
+        if entry.dispatch_route == "main" then
+            check(entry.available_context, "This prompt runs inside a custom action.")
+            reaper.Main_OnCommandEx(entry.command, 0, project)
+        elseif entry.dispatch_route == "midi_editor" then
+            check(window, "Open the matching MIDI editor mode and take in the target project first.")
+            check(reaper.MIDIEditor_OnCommand(window, entry.command), "REAPER did not dispatch the MIDI editor action.")
+        elseif entry.dispatch_route == "media_explorer" then
+            check(window, "Dock and show Media Explorer in the active target project and install js_ReaScriptAPI.")
+            check(reaper.JS_Window_OnCommand(window, entry.command), "REAPER did not dispatch the Media Explorer action.")
+        else
+            error("The bridge has no dispatch route for this action section.", 0)
+        end
     else
-        error("The bridge has no dispatch route for this action section.", 0)
+        check(entry.available_context and context and context.state == "ready",
+            "The bridge has no qualified dispatch route for this action section: "
+                .. tostring(context and context.reason or definition.reason or "unsupported_context"))
+        local observed = require_context(project, args, entry.section_id, entry.command, definition, expected)
+        check(definition.dispatch(project, entry.command, observed.window, observed),
+            "REAPER did not accept the qualified section dispatch.")
     end
     common.invalidate_revision()
     local open, current = pcall(runtime.project_id, project)

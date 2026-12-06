@@ -1,0 +1,4 @@
+# Installer recovery tests require these exact bytes on every checkout.
+tests/fixtures/install-adversarial/startup/bom-crlf.lua -text whitespace=cr-at-eol
+tests/fixtures/install-adversarial/startup/mixed-newlines.lua -text whitespace=cr-at-eol
+tests/fixtures/install-adversarial/startup/utf16le.lua -text

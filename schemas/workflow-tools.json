@@ -6138,7 +6138,25 @@
         "expected_take_guid": {
           "type": "string",
           "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
-          "description": "Require the open MIDI editor to target this take."
+          "description": "Required take when the section targets a particular MIDI editor or inline take."
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -6190,7 +6208,7 @@
             },
             "available_context": {
               "type": "boolean",
-              "description": "Whether the bridge found the required dispatch context. Media Explorer must be visible and docked in the target instance."
+              "description": "Whether the route can currently prove its required target and UI context."
             },
             "section_id": {
               "type": "integer",
@@ -6202,7 +6220,12 @@
                 "main",
                 "midi_editor",
                 "media_explorer",
-                "unsupported"
+                "unsupported",
+                "inline_midi",
+                "crossfade",
+                "alternate_main",
+                "floating_media_explorer",
+                "qualified_section"
               ]
             },
             "interaction": {
@@ -6212,6 +6235,154 @@
                 "opens_dialog",
                 "prompts_for_input",
                 "unknown"
+              ]
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "ready",
+                    "unavailable"
+                  ]
+                },
+                "context_revision": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "unqualified_route",
+                        "missing_provider",
+                        "inactive_project",
+                        "wrong_take",
+                        "ambiguous_owner",
+                        "context_closed",
+                        "inactive_section",
+                        "missing_focus",
+                        "stale_context",
+                        "unsupported_context"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "owner_kind": {
+                  "enum": [
+                    "inline_midi",
+                    "crossfade",
+                    "alternate_main",
+                    "floating_media_explorer",
+                    "other_section"
+                  ]
+                },
+                "scope": {
+                  "type": "object",
+                  "properties": {
+                    "instance_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "project_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "section_id": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "command_id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": [
+                    "instance_id",
+                    "session_id",
+                    "project_id",
+                    "section_id",
+                    "command_id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "state",
+                "context_revision",
+                "reason",
+                "owner_kind",
+                "scope"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "context_revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "reason": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "state": {
+                        "const": "unavailable"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "context_revision": {
+                        "type": "null"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
               ]
             }
           },
@@ -6225,7 +6396,108 @@
             "dispatch_route",
             "interaction"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "available_context": {
+                    "const": true
+                  },
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "unavailable"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "available_context": {
+                    "const": false
+                  },
+                  "dispatch_route": {
+                    "const": "unsupported"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  },
+                  "available_context": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          ]
         },
         "revision": {
           "type": "string",
@@ -6292,7 +6564,31 @@
         "expected_take_guid": {
           "type": "string",
           "pattern": "^\\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\\}$",
-          "description": "Require the open MIDI editor to target this take."
+          "description": "Required take when the section targets a particular MIDI editor or inline take."
+        },
+        "expected_context_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Required when dispatching through a newly qualified context route. Re-read context immediately before dispatch."
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "instance_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "project_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -6305,6 +6601,28 @@
         "reaper.MIDIEditor_OnCommand",
         "reaper.Main_OnCommandEx",
         "reaper.JS_Window_OnCommand"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "expected_context_revision"
+            ]
+          },
+          "then": {
+            "required": [
+              "target"
+            ],
+            "properties": {
+              "target": {
+                "required": [
+                  "instance_id",
+                  "project_id"
+                ]
+              }
+            }
+          }
+        }
       ]
     },
     "outputSchema": {
@@ -6345,7 +6663,7 @@
             },
             "available_context": {
               "type": "boolean",
-              "description": "Whether the bridge found the required dispatch context. Media Explorer must be visible and docked in the target instance."
+              "description": "Whether the route can currently prove its required target and UI context."
             },
             "section_id": {
               "type": "integer",
@@ -6357,7 +6675,12 @@
                 "main",
                 "midi_editor",
                 "media_explorer",
-                "unsupported"
+                "unsupported",
+                "inline_midi",
+                "crossfade",
+                "alternate_main",
+                "floating_media_explorer",
+                "qualified_section"
               ]
             },
             "interaction": {
@@ -6367,6 +6690,154 @@
                 "opens_dialog",
                 "prompts_for_input",
                 "unknown"
+              ]
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "ready",
+                    "unavailable"
+                  ]
+                },
+                "context_revision": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "unqualified_route",
+                        "missing_provider",
+                        "inactive_project",
+                        "wrong_take",
+                        "ambiguous_owner",
+                        "context_closed",
+                        "inactive_section",
+                        "missing_focus",
+                        "stale_context",
+                        "unsupported_context"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "owner_kind": {
+                  "enum": [
+                    "inline_midi",
+                    "crossfade",
+                    "alternate_main",
+                    "floating_media_explorer",
+                    "other_section"
+                  ]
+                },
+                "scope": {
+                  "type": "object",
+                  "properties": {
+                    "instance_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_-]+$"
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "project_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "section_id": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "command_id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "required": [
+                    "instance_id",
+                    "session_id",
+                    "project_id",
+                    "section_id",
+                    "command_id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "state",
+                "context_revision",
+                "reason",
+                "owner_kind",
+                "scope"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "context_revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "reason": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "state": {
+                        "const": "unavailable"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "context_revision": {
+                        "type": "null"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
               ]
             }
           },
@@ -6380,7 +6851,120 @@
             "dispatch_route",
             "interaction"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "available_context": {
+                    "const": true
+                  },
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "unavailable"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "available_context": {
+                    "const": false
+                  },
+                  "dispatch_route": {
+                    "const": "unsupported"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "context"
+                ],
+                "properties": {
+                  "context": {
+                    "properties": {
+                      "state": {
+                        "const": "ready"
+                      }
+                    },
+                    "required": [
+                      "state"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "dispatch_route": {
+                    "enum": [
+                      "inline_midi",
+                      "crossfade",
+                      "alternate_main",
+                      "floating_media_explorer",
+                      "qualified_section"
+                    ]
+                  },
+                  "available_context": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "available_context": {
+                  "const": true
+                },
+                "dispatch_route": {
+                  "not": {
+                    "const": "unsupported"
+                  }
+                }
+              }
+            }
+          ]
         },
         "dispatched": {
           "type": "boolean"

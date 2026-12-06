@@ -375,9 +375,33 @@ local function edit_step(step, args, project, target)
     return handler(project, args)
 end
 
+local action_sections = {main = 0, midi_editor = 32060, midi_event_list = 32061, media_explorer = 32063}
+
+local function context_route(value)
+    local id = action_sections[value] or value
+    if type(id) ~= "number" or id % 1 ~= 0 then return false end
+    return id ~= 0 and id ~= 32060 and id ~= 32061 and id ~= 32063
+end
+
+local function require_action_target(request)
+    local args = request.arguments
+    if (request.tool == "get_action_state" or request.tool == "run_action")
+        and type(args) == "table" and context_route(args.section) then
+        local pinned = type(request.target) == "table" and type(request.target.instance_id) == "string"
+            and type(request.target.project_id) == "string"
+        if request.tool == "run_action" then
+            check(pinned, "Supply an explicit target.instance_id and target.project_id for a section context route.")
+        else
+            -- An unpinned inspection may report why it is unavailable, but it cannot mint a token.
+            args._context_pinned = pinned
+        end
+    end
+end
+
 local function handle_v013(data)
     ensure_track_runtime()
     local request = read_envelope(data)
+    require_action_target(request)
     if request.tool == "legacy_dispatch" then
         local body = request.arguments.request
         check(type(body) == "string" and (body:match("^get_project_name\n")

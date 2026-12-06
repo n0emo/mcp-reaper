@@ -159,6 +159,45 @@ def exercise(mcp, scratch, instance_id):
     assert "persisted" in (scratch / "Timeline.rpp").read_text(encoding="utf-8")
     expected = {tool["name"] for tool in json.loads((ROOT / "schemas/v013-tools.json").read_text(encoding="utf-8"))}
     assert observed >= expected, sorted(expected - observed)
+    readback = {
+        "project_count": len(call("list_projects")["projects"]),
+        "active_project_id": next(project["project_id"] for project in call("list_projects")["projects"] if project["active"]),
+        "notes": call("get_project_details")["notes"],
+        "project_markers": call("list_project_markers")["total"],
+        "tempo_markers": call("list_tempo_markers")["total"],
+        "selection": call("get_timeline_ranges")["selection"],
+        "loop": call("get_timeline_ranges")["loop"],
+        "ext_state": call("get_project_ext_state", **key).get("value"),
+        "bpm": native("return reaper.Master_GetTempo()")[0],
+        "numerator": native("return reaper.TimeMap_GetTimeSigAtTime(0,0)")[0],
+        "denominator": native("return select(2, reaper.TimeMap_GetTimeSigAtTime(0,0))")[0],
+        "undo_readback": native("return reaper.GetSetProjectNotes(0,false,'')")[0],
+        "revision": call("get_project_details")["revision"],
+    }
+    expected = {"notes": "First line\n二行目", "project_markers": 0,
+                "selection_zero": True, "loop_zero": True,
+                "ext_state": "persisted", "project_count": 1}
+    observed = {"notes": readback["notes"], "project_markers": readback["project_markers"],
+                "selection_zero": readback["selection"] == {"start_seconds": 0, "end_seconds": 0},
+                "loop_zero": readback["loop"] == {"start_seconds": 0, "end_seconds": 0},
+                "ext_state": readback["ext_state"], "project_count": readback["project_count"]}
+    base["emit_workflow_card"](
+        case_id="WF.PROJECT.01", area="projects_timeline", route="domain", status="passed",
+        prerequisites=[
+            base["prerequisite"]("host", "disposable REAPER", "observed", "private -newinst cfgfile host"),
+            base["prerequisite"]("isolation", "private profile/project", "observed", "launcher-owned scratch directory"),
+        ],
+        procedure="Create/open/save/close two fixture tabs, edit notes, tempo, markers, ranges and ext-state, reject stale revisions, undo and redo with a native readback.",
+        observations=[
+            "Two tabs created, saved, closed and reopened; prior active tab restored.",
+            "120->90 BPM, 4/4->3/4, marker/region, selection/loop and ext-state observed through native reads.",
+            "Stale revision and invalid ranges were rejected without mutation; one undo/redo pair matched the native project state.",
+        ],
+        evidence_rows={
+            "native-readback": readback,
+            "readback": base["workflow_readback"](
+                expected, observed, source="native reaper timeline readback"),
+        })
     print("Verified project identity across create/open/save/close, timeline edits, tempo-map conversion, native readback and undo.")
 
 

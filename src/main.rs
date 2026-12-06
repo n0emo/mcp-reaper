@@ -1,6 +1,11 @@
+mod analysis_worker;
+mod artifacts;
 mod bridge;
+mod build_identity;
 mod inventory;
 mod mcp;
+mod process_identity;
+mod schema_materializer;
 mod tools;
 
 use std::env;
@@ -14,12 +19,33 @@ use bridge::Bridge;
 const TIMEOUT_MS: u64 = 3000;
 
 fn main() -> ExitCode {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("build-info")) {
+        print_build_info();
+        return ExitCode::SUCCESS;
+    }
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(analysis_worker::SUBCOMMAND)) {
+        return match analysis_worker::run_from_args(env::args_os().skip(1)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("mcp-reaper: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("mcp-reaper: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn print_build_info() {
+    if let Some(bytes) = build_identity::embedded_identity_bytes() {
+        println!("{}", String::from_utf8_lossy(bytes));
+    } else {
+        println!("{}", build_identity::runtime_info());
     }
 }
 
@@ -36,8 +62,13 @@ fn run() -> Result<(), String> {
                     "Usage: mcp-reaper [--bridge-dir PATH] [--instance ID] [--timeout-ms MS]\n\n\
                      Control REAPER projects, media, FX and background jobs over MCP stdio.\n\
                      The bridge directory defaults to MCP_REAPER_BRIDGE_DIR or ~/.mcp-reaper/bridge.\n\
-                     The response timeout defaults to {TIMEOUT_MS} ms."
+                     The response timeout defaults to {TIMEOUT_MS} ms.\n\
+                     build-info prints the embedded build source identity JSON and exits."
                 );
+                return Ok(());
+            }
+            Some("--build-info") => {
+                print_build_info();
                 return Ok(());
             }
             Some("--version" | "-V") => {

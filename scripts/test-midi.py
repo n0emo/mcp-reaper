@@ -3,6 +3,7 @@
 
 import argparse
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 import os
@@ -391,6 +392,40 @@ def exercise(fixture):
     exercise_channels(fixture)
     exercise_messages(fixture)
     exercise_raw(fixture, take)
+    final = fixture.snapshot()
+    raw = fixture.tool("get_midi_raw")
+    packed = bytes.fromhex(raw["data_hex"])
+    legacy["emit_workflow_card"](
+        case_id="WF.MIDI.01", area="midi", route="domain", status="passed",
+        prerequisites=[
+            legacy["prerequisite"]("host", "disposable REAPER", "observed", "private -newinst cfgfile host"),
+            legacy["prerequisite"]("isolation", "private profile/project", "observed", "launcher-owned scratch directory"),
+        ],
+        procedure="Insert notes, CC, pitch bend, text and SysEx with embedded NUL and same-tick events, change tempo and item offset, read packed MIDI, sort and replace raw bytes, then compare native snapshots before/after and undo.",
+        observations=[
+            "Python independently decoded packed records, absolute ticks, flags and payload bytes.",
+            "Same-tick order and fractional conversions matched take-aware native APIs on both sides of a tempo change.",
+            "A mixed edit was restored by one undo and reapplied by one redo; terminal event and length were retained.",
+            "Rejected malformed or stale packed buffers left the native MIDI byte-identical.",
+        ],
+        evidence_rows={
+            "native-readback": {
+                "raw_sha256": hashlib.sha256(packed).hexdigest(),
+                "raw_bytes": len(packed),
+                "terminal_ppq": unpack_events(packed)[-1].ppq,
+                "counts": list(final.counts),
+                "events": {kind: len(rows) for kind, rows in final.events.items()},
+                "ui_unchanged": final.ui == original.ui,
+            },
+            "readback": legacy["workflow_readback"](
+                {"event_counts": {"note": 4, "channel": 5, "text_sysex": 3},
+                 "terminal_ppq": take["source_end_ppq"]},
+                {"event_counts": {"note": len(final.events["note"]),
+                                  "channel": len(final.events["channel"]),
+                                  "text_sysex": len(final.events["text_sysex"])},
+                 "terminal_ppq": unpack_events(packed)[-1].ppq},
+                source="independent native MIDI snapshot after edits"),
+        })
 
 
 def main():

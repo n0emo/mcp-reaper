@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "description": "Adversarial offline required contexts.",
+  "default_contexts": {
+    "api": [
+      "default"
+    ],
+    "action": [
+      "default"
+    ],
+    "provider": [
+      "default"
+    ],
+    "tool": [
+      "default"
+    ],
+    "workflow": [
+      "default"
+    ],
+    "composition": [
+      "default"
+    ],
+    "preference": [
+      "default"
+    ],
+    "transport": [
+      "default"
+    ]
+  },
+  "rules": [
+    {
+      "id": "actions-alternate-main",
+      "kind": "action",
+      "section_id": 1,
+      "contexts": [
+        "default",
+        "alternate_main"
+      ]
+    }
+  ],
+  "overrides": [],
+  "release": {
+    "tools": [
+      "inspect_tracks"
+    ],
+    "preferences": [
+      {
+        "key": "pref.word",
+        "modes": [
+          "read"
+        ]
+      }
+    ],
+    "workflows": [
+      "WF.TRACK.01"
+    ],
+    "composition": [
+      "COMP.01"
+    ]
+  }
+}

@@ -1,9 +1,17 @@
 local json, check, common, context = ...
 local store = context.store
 local separator = package.config:sub(1, 1)
+local windows = separator == "\\"
 local directory = store.directory .. separator .. "edit-requests"
-local running, directory_ready = {}, false
+local running, cached = {}, {}
+local reserved_outcomes = 0
 local max_outcome_bytes = 1536 * 1024
+local max_journal_file_bytes = 2 * 1024 * 1024
+local max_journal_files = 512
+local max_journal_bytes = 128 * 1024 * 1024
+local terminal_retention_ms = 24 * 60 * 60 * 1000
+local journal_version = 1
+local internal_fields = {"journal_version", "journal_created_unix_ms", "journal_updated_unix_ms", "journal_instance_id"}
 
 local grouped_tools = {
     create_midi_item = "legacy", create_midi_notes = "legacy",
@@ -65,27 +73,59 @@ local effects = {
     set_take_fx_pin = {"plug_in"}, replace_take_fx_chain = {"plug_in"},
 }
 
+local action_sections = {main = 0, midi_editor = 32060, midi_event_list = 32061, media_explorer = 32063}
+
+-- A newly qualified context route requires an explicit instance and project on the
+-- same request. Do not let an unpinned edit borrow the active tab merely to make a
+-- proposed section appear available.
+local function context_route(section)
+    local id = action_sections[section] or section
+    if type(id) ~= "number" or id % 1 ~= 0 then return false end
+    return id ~= 0 and id ~= 32060 and id ~= 32061 and id ~= 32063
+end
+
 local function request_id(value)
     check(type(value) == "string" and #value <= 128 and value:match("^[A-Za-z0-9_-]+$"), "Invalid edit request ID.")
     return value
 end
 
-local function path(id, phase, owner)
-    -- Use the same collision rules on systems with case-insensitive filesystems.
-    local parent = owner and (store.instances_directory .. separator .. owner .. separator .. "edit-requests") or directory
-    return parent .. separator .. "edit-" .. id:lower() .. "." .. phase .. ".json"
+local function journal_directory(owner)
+    return owner and (store.instances_directory .. separator .. owner .. separator .. "edit-requests") or directory
 end
 
-local function read(id, phase, owner)
-    local name = path(id, phase, owner)
-    local record = store.read_record(name)
-    if record then
-        check(record.request_id == id, "This edit request ID collides with another ID; use its original spelling.")
-        return record
+local function filename(id, phase)
+    -- Use the same collision rules on systems with case-insensitive filesystems.
+    return "edit-" .. id:lower() .. "." .. phase .. ".json"
+end
+
+local function path(id, phase, owner)
+    return journal_directory(owner) .. separator .. filename(id, phase)
+end
+
+local function inventory(parent)
+    local state, entries = store.scoped_inventory(parent, max_journal_files)
+    check(state == "readable" or state == "absent",
+        "The edit-request journal quota is full or its inventory could not be verified; no edit was dispatched.")
+    return entries
+end
+
+local function read_entry(parent, name, entry)
+    if not entry or entry.kind ~= "file" or entry.size > max_journal_file_bytes then return nil end
+    return store.read_private_record(parent .. separator .. name, max_journal_file_bytes, entry)
+end
+
+local function read(id, phase, owner, entries)
+    local name = filename(id, phase)
+    local entry = entries[name]
+    if not entry and windows and phase ~= "retiring" then
+        name = name .. ".previous"
+        entry = entries[name]
     end
-    local file, _, code = io.open(name, "rb")
-    if file then file:close() end
-    check(not file and code == 2, "Could not read the edit request journal. It will not be replayed.")
+    if not entry then return nil end
+    local record = read_entry(journal_directory(owner), name, entry)
+    check(record, "Could not read the edit request journal. It will not be replayed.")
+    check(record.request_id == id, "This edit request ID collides with another ID; use its original spelling.")
+    return record
 end
 
 local function same(left, right)
@@ -97,13 +137,128 @@ local function same(left, right)
     return true
 end
 
+local terminal_states = {completed = true, failed = true, partial = true}
+
+local function valid_owner(record, owner)
+    return store.is_id(record.session_id) and store.is_id(record.project_id)
+        and (record.journal_instance_id == nil or record.journal_instance_id == owner)
+end
+
+local function valid_times(record, now)
+    local created, updated = record.journal_created_unix_ms, record.journal_updated_unix_ms
+    return record.journal_version == journal_version and type(created) == "number" and type(updated) == "number"
+        and math.tointeger(created) and math.tointeger(updated)
+        and created > 0 and created <= updated and updated <= now
+end
+
+local function matching(start, result, owner)
+    return start.request_id == result.request_id and valid_owner(start, owner) and valid_owner(result, owner)
+        and json.is_object(start.target) and start.target.instance_id == owner
+        and (not start.target.project_id or start.target.project_id == start.project_id)
+        and start.session_id == result.session_id and start.project_id == result.project_id
+        and start.journal_version == result.journal_version
+        and start.journal_created_unix_ms == result.journal_created_unix_ms
+        and start.journal_updated_unix_ms == start.journal_created_unix_ms
+end
+
+local function retention_header(name, entry)
+    local saved = cached[name]
+    if saved and saved.identity == entry.identity then return saved.record end
+    local record = read_entry(directory, name, entry)
+    local header
+    if record then
+        header = {request_id = record.request_id, state = record.state, session_id = record.session_id,
+            project_id = record.project_id, target = record.target}
+        for _, field in ipairs(internal_fields) do header[field] = record[field] end
+    end
+    cached[name] = {identity = entry.identity, record = header}
+    return header
+end
+
+local function maintain(entries)
+    local count, total_bytes, records = 0, 0, {}
+    for name in pairs(cached) do if not entries[name] then cached[name] = nil end end
+    for name, entry in pairs(entries) do
+        check(entry.kind == "file", "The edit-request journal contains an unsafe entry; no edit was dispatched.")
+        check(entry.size <= max_journal_file_bytes,
+            "The edit-request journal quota is full or an entry exceeds its per-file size limit; no edit was dispatched.")
+        count, total_bytes = count + 1, total_bytes + entry.size
+        local lower, phase, suffix = name:lower():match("^edit%-([a-z0-9_-]+)%.([a-z]+)%.json(.*)$")
+        if lower and #lower <= 128 and (phase == "started" or phase == "outcome" or phase == "retiring") then
+            local pair = records[lower] or {}
+            records[lower] = pair
+            if suffix ~= "" or name ~= filename(lower, phase) then
+                pair.contested = true
+            else
+                local record = retention_header(name, entry)
+                if record and type(record.request_id) == "string" and record.request_id:match("^[A-Za-z0-9_-]+$")
+                    and record.request_id:lower() == lower then
+                    pair[phase] = {record = record, name = name, size = entry.size}
+                else
+                    pair.contested = true
+                end
+            end
+        end
+    end
+    local function remove(row)
+        if not os.remove(directory .. separator .. row.name) then return false end
+        count, total_bytes = count - 1, total_bytes - row.size
+        entries[row.name], cached[row.name] = nil, nil
+        return true
+    end
+    local now = os.time() * 1000
+    local owner = context.instance_id
+    for lower, pair in pairs(records) do
+        local last = pair.retiring or pair.outcome
+        local result = last and last.record
+        if result and not running[lower] and not pair.contested and not (pair.retiring and pair.outcome)
+            and terminal_states[result.state] and valid_owner(result, owner) and valid_times(result, now)
+            and now >= result.journal_updated_unix_ms + terminal_retention_ms
+            and ((pair.started and matching(pair.started.record, result, owner) and valid_times(pair.started.record, now))
+                or (not pair.started and pair.retiring and result.journal_instance_id == owner)) then
+            -- The terminal record remains present as a replay fence even if either
+            -- unlink is interrupted. Never discard an outcome before fencing it.
+            if not pair.retiring and os.rename(path(lower, "outcome"), path(lower, "retiring")) then
+                local new_name = filename(lower, "retiring")
+                entries[new_name], entries[last.name] = entries[last.name], nil
+                last.name, pair.retiring = new_name, last
+            end
+            if pair.retiring and (not pair.started or remove(pair.started)) then remove(pair.retiring) end
+        end
+    end
+    return {files = count, bytes = total_bytes}
+end
+
+local function ensure_admission(entries, started_bytes)
+    local usage = maintain(entries)
+    local needed_bytes = started_bytes + max_outcome_bytes
+    if usage.files + reserved_outcomes + 2 > max_journal_files
+        or usage.bytes + reserved_outcomes * max_outcome_bytes + needed_bytes > max_journal_bytes then
+        error("The edit-request journal quota is full of pinned evidence; no edit was dispatched. "
+            .. "Recover or forget old requests, then retry.", 0)
+    end
+end
+
+local function strip_internal(record)
+    local public = {}
+    for key, value in pairs(record) do public[key] = value end
+    for _, field in ipairs(internal_fields) do public[field] = nil end
+    return public
+end
+
 local function outcome(id, state)
     return {request_id = id, state = state, steps = json.array(), external_effects = json.array()}
 end
 
-local function recover(id, start, owner)
-    local result = read(id, "outcome", owner)
-    if result then return result end
+local function recover(id, start, owner, entries)
+    local result = read(id, "outcome", owner, entries) or read(id, "retiring", owner, entries)
+    owner = owner or context.instance_id
+    check(valid_owner(start, owner) and json.is_object(start.target) and start.target.instance_id == owner,
+        "The edit request journal owner is contested.")
+    if result then
+        check(matching(start, result, owner), "The edit request journal pair is contested. It will not be replayed.")
+        return strip_internal(result)
+    end
     local active = running[id] and start.session_id == context.session_id
     if owner and owner ~= context.instance_id then
         local manifest = store.manifest(owner)
@@ -158,14 +313,16 @@ function handlers.get_edit_request(args, target)
     local owner = args.origin_instance_id
     check(owner == nil or type(owner) == "string" and #owner == 32 and owner:match("^[0-9a-f]+$"),
         "Invalid originating REAPER instance ID.")
-    local start = read(id, "started", owner)
+    local entries = inventory(journal_directory(owner))
+    local start = read(id, "started", owner, entries)
     if not start then
-        check(not read(id, "outcome", owner), "The edit request journal is incomplete.")
+        check(not read(id, "outcome", owner, entries) and not read(id, "retiring", owner, entries),
+            "The edit request journal is incomplete.")
         return outcome(id, "missing")
     end
     check(not target or not target.project_id or target.project_id == start.project_id,
         "The edit request belongs to a different project.")
-    return recover(id, start, owner)
+    return recover(id, start, owner, entries)
 end
 
 local function execute(args, dispatch, project, target, grouped, planned_effects, result)
@@ -249,15 +406,27 @@ function handlers.apply_edit_request(args, target, dispatch)
     local id = request_id(args.request_id)
     check(json.is_array(args.steps), "Expected an array of edit steps.")
     local payload = public_payload(args)
-    local original = read(id, "started")
+    local entries = inventory(directory)
+    local original = read(id, "started", nil, entries)
     if original then
         check(same(original.arguments, payload) and same(original.target, target),
             "This edit request ID has already been used with a different payload or target.")
-        return recover(id, original)
+        return recover(id, original, nil, entries)
     end
-    check(not read(id, "outcome"), "The edit request journal is incomplete. This request will not be replayed.")
+    check(not read(id, "outcome", nil, entries) and not read(id, "retiring", nil, entries),
+        "The edit request journal is incomplete. This request will not be replayed.")
+    local prefix = "edit-" .. id:lower() .. "."
+    for name in pairs(entries) do
+        if name:lower():sub(1, #prefix) == prefix then
+            error("The edit request journal has conflicting evidence. This request will not be replayed.", 0)
+        end
+    end
     local grouped, external = prepare(args)
     local step = args.steps[1]
+    if step.tool == "run_action" and context_route(step.arguments.section) then
+        check(target.project_id ~= nil,
+            "Supply an explicit target.project_id for a section context route.")
+    end
     local project_target = target
     if step.tool == "select_project" then
         check(not target.project_id or target.project_id == step.arguments.project_id, "The edit targets a different project.")
@@ -265,17 +434,27 @@ function handlers.apply_edit_request(args, target, dispatch)
     end
     local project = context.target_project(project_target)
     local fixed_target = {instance_id = context.instance_id, project_id = project.id}
-    if not directory_ready then
-        store.private_directory(directory)
-        directory_ready = true
-    end
-    check(store.publish_record(path(id, "started"), {request_id = id, session_id = context.session_id,
-        project_id = project.id, target = target, arguments = payload, external_effects = external}),
+    local now = os.time() * 1000
+    local started_record = {request_id = id, session_id = context.session_id,
+        project_id = project.id, target = target, arguments = payload, external_effects = external,
+        journal_version = journal_version, journal_created_unix_ms = now, journal_updated_unix_ms = now,
+        journal_instance_id = context.instance_id}
+    local encoded_started, started_bytes = pcall(json.encode, started_record)
+    check(encoded_started and #started_bytes <= max_journal_file_bytes,
+        "The edit request journal exceeds its per-record size limit.")
+    ensure_admission(entries, #started_bytes)
+    store.private_directory(directory)
+    check(store.publish_bytes(path(id, "started"), started_bytes, max_journal_file_bytes, true),
         "Could not publish the edit request before dispatch.")
 
     local result = outcome(id, "failed")
     result.project_id, result.session_id = project.id, context.session_id
-    running[id] = true
+    result.journal_version = journal_version
+    result.journal_instance_id = context.instance_id
+    result.journal_created_unix_ms = now
+    result.journal_updated_unix_ms = now
+    running[id:lower()] = true
+    reserved_outcomes = reserved_outcomes + 1
     local function run()
         execute(args, dispatch, project, fixed_target, grouped, external, result)
     end
@@ -286,26 +465,42 @@ function handlers.apply_edit_request(args, target, dispatch)
     else
         ok, problem = pcall(context.selected, project, run, false)
     end
-    running[id] = nil
     if not ok then
         result.state = #result.steps > 0 and "partial" or "failed"
         result.error = context.diagnostic(problem)
     end
-    if context.project_if_open(project) then result.project_revision = common.project_revision(project.pointer) end
+    local revision_ok, revision = pcall(function()
+        if context.project_if_open(project) then return common.project_revision(project.pointer) end
+    end)
+    if revision_ok then result.project_revision = revision end
+    result.journal_updated_unix_ms = os.time() * 1000
     local encoded, serialized = pcall(json.encode, result)
     if not encoded or #serialized > max_outcome_bytes then
         for _, row in ipairs(result.steps) do row.result = nil end
         result.state = "unknown"
         result.error = "The edit ran but the full result could not be recorded within the journal size limit."
+        encoded, serialized = pcall(json.encode, result)
+        if not encoded or #serialized > max_outcome_bytes then
+            result.steps = json.array()
+            encoded, serialized = pcall(json.encode, result)
+        end
     end
-    if not store.publish_record(path(id, "outcome"), result) then
+    local write_ok, published
+    if encoded then
+        write_ok, published = pcall(store.publish_bytes, path(id, "outcome"), serialized, max_outcome_bytes, true)
+    end
+    running[id:lower()] = nil
+    reserved_outcomes = reserved_outcomes - 1
+    if not write_ok or not published then
         local uncertain = outcome(id, "unknown")
         uncertain.project_id, uncertain.session_id = project.id, context.session_id
         uncertain.external_effects = external
         uncertain.error = "The edit was dispatched, but the bridge could not publish its outcome."
         return uncertain
     end
-    return result
+    return strip_internal(result)
 end
+
+pcall(function() maintain(inventory(directory)) end)
 
 return handlers

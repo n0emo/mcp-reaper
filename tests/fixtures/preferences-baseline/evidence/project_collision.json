@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "project_collision",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:03:00Z",
+  "run_id": "baseline-collision-1",
+  "procedure": {
+    "name": "Verify no project-local collision",
+    "steps": [
+      {
+        "action": "Open a second disposable project",
+        "observation": "Both projects are independent tabs",
+        "at": "2026-12-05T10:03:00Z"
+      },
+      {
+        "action": "Compare both project values with the reviewed baseline",
+        "observation": "Neither project overrides the application value",
+        "at": "2026-12-05T10:03:10Z"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "kind": "collision_absent",
+      "value": true,
+      "at": "2026-12-05T10:03:00Z"
+    },
+    {
+      "kind": "project_values",
+      "value": {
+        "project-1": {
+          "type": "boolean",
+          "value": false
+        },
+        "project-2": {
+          "type": "boolean",
+          "value": false
+        }
+      },
+      "at": "2026-12-05T10:03:10Z"
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "description": "Checked-in required contexts for the capability denominator. A matching family rule adds specialist contexts; entries with no specialist rule keep the default row. Exact overrides replace the family result. The release object is the finite, explicitly listed contract/test inventory used by build-coverage. Keys and contexts are case-sensitive.",
+  "default_contexts": {
+    "api": ["default"],
+    "action": ["default"],
+    "provider": ["default"],
+    "tool": ["default"],
+    "workflow": ["default"],
+    "composition": ["default"],
+    "preference": ["default"],
+    "transport": ["default"]
+  },
+  "rules": [
+    {
+      "id": "actions-alternate-main",
+      "kind": "action",
+      "section_in": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 100],
+      "contexts": ["default", "alternate_main"]
+    },
+    {
+      "id": "actions-midi-editor",
+      "kind": "action",
+      "section_id": 32060,
+      "contexts": ["default", "midi_editor"]
+    },
+    {
+      "id": "actions-midi-event-list",
+      "kind": "action",
+      "section_id": 32061,
+      "contexts": ["default", "midi_event_list"]
+    },
+    {
+      "id": "actions-midi-inline-editor",
+      "kind": "action",
+      "section_id": 32062,
+      "contexts": ["default", "midi_inline_editor", "focus", "lifecycle"]
+    },
+    {
+      "id": "actions-media-explorer",
+      "kind": "action",
+      "section_id": 32063,
+      "contexts": ["default", "media_explorer", "focus", "lifecycle"]
+    },
+    {
+      "id": "actions-crossfade-editor",
+      "kind": "action",
+      "section_id": 32065,
+      "contexts": ["default", "crossfade_editor", "focus"]
+    },
+    {
+      "id": "actions-other-installed-section",
+      "kind": "action",
+      "key_regex": "^[0-9]{5}:",
+      "section_not_in": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 100, 32060, 32061, 32062, 32063, 32065],
+      "contexts": ["default", "installed_section"]
+    },
+    {
+      "id": "apis-gfx",
+      "kind": "api",
+      "key_prefix": "gfx.",
+      "contexts": ["default", "focus", "lifecycle"]
+    },
+    {
+      "id": "apis-provider",
+      "kind": "api",
+      "provider_not": "reaper",
+      "contexts": ["default", "provider", "installed"]
+    },
+    {
+      "id": "apis-array",
+      "kind": "api",
+      "key_prefix": "reaper.array.",
+      "contexts": ["default", "lifecycle"]
+    },
+    {
+      "id": "providers-installed-only",
+      "kind": "provider",
+      "availability": ["installed_only", "manifest_only"],
+      "contexts": ["default", "provider", "installed_but_unavailable"]
+    },
+    {
+      "id": "providers-runtime",
+      "kind": "provider",
+      "availability": "runtime_export",
+      "contexts": ["default", "provider"]
+    },
+    {
+      "id": "workflows-lifecycle",
+      "kind": "workflow",
+      "contexts": ["default", "lifecycle"]
+    },
+    {
+      "id": "composition-paired",
+      "kind": "composition",
+      "contexts": ["default", "lifecycle"]
+    },
+    {
+      "id": "preferences-persist",
+      "kind": "preference",
+      "key_regex": "/persist$",
+      "contexts": ["default", "persistence", "lifecycle"]
+    }
+  ],
+  "overrides": [
+    {
+      "id": "action-main-dispatch",
+      "kind": "action",
+      "section_id": 0,
+      "contexts": ["default"]
+    },
+    {
+      "id": "action-recording-main",
+      "kind": "action",
+      "section_id": 100,
+      "contexts": ["default", "recording", "alternate_main"]
+    }
+  ],
+  "release": {
+    "workflows": [
+      "WF.PROJECT.01",
+      "WF.TRACK.01",
+      "WF.ITEM.01",
+      "WF.MIDI.01",
+      "WF.FX.01",
+      "WF.LIVE.01",
+      "WF.AUDIO.01",
+      "WF.UI.01",
+      "WF.MODAL.01",
+      "WF.CONTROL.01",
+      "WF.COMPOSE.01"
+    ],
+    "composition": [
+      "standalone-native-script",
+      "managed-native-script",
+      "cooperative-job",
+      "native-window-lifecycle",
+      "cancellation-and-reconnect"
+    ]
+  }
+}

@@ -42,7 +42,12 @@ function wire.encode(values, export, is_reference)
             end
             return {type = "bytes", value = hex(value)}
         end
-        if kind == "table" and getmetatable(value) == nil and not is_reference(value) then
+        -- Recognized JSON arrays are ordinary data. They must never be exported as
+        -- permanent native resource handles merely because they use a metatable.
+        local table_value = kind == "table"
+            and (getmetatable(value) == nil or json.is_array(value))
+            and not (is_reference and is_reference(value))
+        if table_value then
             local id = known[value]
             if id then return {type = "ref", id = id} end
             sequence = sequence + 1

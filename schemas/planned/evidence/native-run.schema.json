@@ -88,6 +88,21 @@
     "load_report": {
       "$ref": "profile.schema.json#/$defs/file"
     },
+    "build_identity": {
+      "$ref": "profile.schema.json#/$defs/build"
+    },
+    "attempt": {
+      "enum": ["main", "restart"]
+    },
+    "previous_run_id": {
+      "$ref": "profile.schema.json#/$defs/id"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": { "$ref": "profile.schema.json#/$defs/file" },
+      "maxItems": 4096,
+      "uniqueItems": true
+    },
     "process_scope": {
       "enum": [
         "private_process_group",

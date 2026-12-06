@@ -59,6 +59,25 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "evidence_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "$ref": "profile.schema.json#/$defs/file" },
+          "artifacts": {
+            "type": "array",
+            "items": { "$ref": "profile.schema.json#/$defs/file" },
+            "maxItems": 8192,
+            "uniqueItems": true
+          }
+        },
+        "required": ["file", "artifacts"],
+        "additionalProperties": false
+      },
+      "maxItems": 4096,
+      "uniqueItems": true
+    },
     "target_summary": {
       "type": "object",
       "properties": {
@@ -81,6 +100,9 @@
           },
           "minItems": 0,
           "maxItems": 64
+        },
+        "native_runs": {
+          "$ref": "#/$defs/evidence_groups"
         }
       },
       "required": [
@@ -175,7 +197,7 @@
             ],
             "additionalProperties": false
           },
-          "minItems": 1,
+          "minItems": 0,
           "maxItems": 8192
         },
         "counts": {
@@ -209,6 +231,12 @@
           },
           "minItems": 1,
           "maxItems": 8192
+        },
+        "workflow_observations": {
+          "$ref": "#/$defs/evidence_groups"
+        },
+        "composition_runs": {
+          "$ref": "#/$defs/evidence_groups"
         },
         "discovery": {
           "type": "object",
@@ -275,6 +303,14 @@
             "passed_scenarios"
           ],
           "additionalProperties": false
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "minItems": 0,
+          "maxItems": 4096
         }
       },
       "required": [

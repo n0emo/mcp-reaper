@@ -40,6 +40,10 @@ impl Bridge {
         self
     }
 
+    pub fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
     pub fn list_instances(&self) -> Result<Value, String> {
         let directory = self.root()?;
         let instances = read_instances(directory)?;

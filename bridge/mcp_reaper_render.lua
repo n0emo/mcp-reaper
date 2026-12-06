@@ -4,7 +4,22 @@ local windows = package.config:sub(1, 1) == "\\"
 local separator = windows and "\\" or "/"
 local artifact_ttl = 3600
 local max_artifacts = 32
-local artifacts = {}
+local artifacts = rawget(common, "render_artifacts") or {}
+common.render_artifacts = artifacts
+local render_workers_directory = runtime.directory and (runtime.directory .. separator .. "render-workers-v1") or nil
+
+local function render_owner_path(token)
+    return render_workers_directory .. separator .. token .. ".json"
+end
+
+local function publish_render_owner(token, record)
+    check(runtime.store and type(runtime.store.publish_private_record) == "function",
+        "The private render owner journal is unavailable.")
+    runtime.store.private_directory(render_workers_directory)
+    check(runtime.store.publish_private_record(render_owner_path(token), record),
+        "Could not publish the private render worker owner record.")
+end
+
 local settings = {
     settings_mask = {"RENDER_SETTINGS", 0, 2147483647},
     bounds_flag = {"RENDER_BOUNDSFLAG", 0, 7},
@@ -133,6 +148,84 @@ local function file_size(path)
     return bytes
 end
 
+-- Recover an exact decoded sample-frame count without rounding seconds. This only
+-- accepts formats whose container states the frame count unambiguously.
+local function wave_frame_count(path, expected_rate, expected_channels)
+    local file = io.open(path, "rb")
+    if not file then return nil, "The rendered output cannot be opened." end
+    local function take(offset, count)
+        if not file:seek("set", offset) then return nil end
+        return file:read(count)
+    end
+    local function u16(bytes, offset)
+        if #bytes < offset + 2 then return nil end
+        return string.unpack("<I2", bytes, offset + 1)
+    end
+    local function u32(bytes, offset)
+        if #bytes < offset + 4 then return nil end
+        return string.unpack("<I4", bytes, offset + 1)
+    end
+    local result, failure
+    local header = take(0, 12)
+    if header and (#header == 12) and (header:sub(1, 4) == "RIFF" or header:sub(1, 4) == "RF64") then
+        local riff_size = u32(header, 4)
+        local offset, fmt, fact, data_size, saw_ds64 = 12, nil, nil, nil, header:sub(1, 4) ~= "RF64"
+        if header:sub(1, 4) == "RF64" and not (riff_size == 0xffffffff) then saw_ds64 = true end
+        for _ = 1, 1024 do
+            local chunk = take(offset, 8)
+            if not chunk or #chunk < 8 then break end
+            local id, size = chunk:sub(1, 4), u32(chunk, 4)
+            local body = offset + 8
+            if id == "ds64" and not saw_ds64 then
+                local value = take(body, 16)
+                local rebuilt = value and u32(value, 8)
+                if rebuilt then data_size, saw_ds64 = rebuilt, true end
+            elseif id == "fmt " and size and size >= 16 and size <= 4096 then
+                local value = take(body, size)
+                local format, channels, rate, block = value and u16(value, 0), value and u16(value, 2),
+                    value and u32(value, 4), value and u16(value, 12)
+                if format == 0xfffe and value and size >= 40 then format = u16(value, 24) end
+                if format and channels and rate and block then
+                    fmt = {format = format, channels = channels, rate = rate, block = block}
+                end
+            elseif id == "fact" and size and size >= 4 and size <= 4096 then
+                local value = take(body, 4)
+                fact = value and u32(value, 0)
+            elseif id == "data" and size then
+                if header:sub(1, 4) == "RF64" and size == 0xffffffff then
+                    if not data_size then break end
+                else
+                    data_size = size
+                end
+                break
+            end
+            if not size then break end
+            offset = body + size + (size % 2)
+            if offset > 16 * 1024 * 1024 then break end
+        end
+        if fmt and data_size then
+            local frames = fact
+            if not frames then
+                if fmt.block and fmt.block > 0 and data_size % fmt.block == 0 then
+                    frames = math.floor(data_size / fmt.block)
+                end
+            end
+            if frames and common.integer(frames, 0, 9007199254740991)
+                and fmt.channels == expected_channels and fmt.rate == expected_rate then
+                result = frames
+            else
+                failure = "The rendered WAVE frame count is unavailable."
+            end
+        else
+            failure = "The rendered output is not a readable WAVE container."
+        end
+    else
+        failure = "Only WAVE render outputs provide an exact decoded frame count."
+    end
+    file:close()
+    return result, failure
+end
+
 local function install_dir()
     local base = reaper.GetExePath()
     local candidates = windows and {base .. "\\reaper.exe"}
@@ -167,23 +260,73 @@ local function powershell_quote(value)
     return "'" .. value:gsub("'", "''") .. "'"
 end
 
-local function worker_script(executable, ini, resources, profile, snapshot, staged, stage_dir, target, status, cancel, log,
-        deadline)
-    local args = {executable, ini, resources, profile, snapshot, staged, stage_dir, target, status, cancel, log,
-        tostring(deadline)}
+local function worker_binding(owner)
+    local lines = {"version=2"}
+    for _, key in ipairs({"token", "instance_id", "session_id", "project_id", "job_id"}) do
+        local value = owner[key]
+        check(type(value) == "string" and #value <= 128 and value:match("^[%w_{}%-]+$"),
+            "Invalid managed render worker identity.")
+        lines[#lines + 1] = key .. "=" .. value
+    end
+    return table.concat(lines, "\n") .. "\n"
+end
+
+local function decode_settlement(body, binding)
+    if not body or body:sub(1, #binding) ~= binding then return nil end
+    local code, digest = body:sub(#binding + 1):match("^exit_code=(%-?%d+)\nsha256=([0-9a-f]*)\n$")
+    local exit_code = tonumber(code)
+    if not exit_code or not common.integer(exit_code, -2147483648, 2147483647)
+        or tostring(exit_code) ~= code then return nil end
+    if (exit_code == 0 and #digest ~= 64) or (exit_code ~= 0 and digest ~= "") then return nil end
+    return exit_code, digest
+end
+
+local function worker_script(executable, ini, resources, profile, snapshot, staged, target, status, cancel, log,
+        lock, deadline, owner)
+    local args = {executable, ini, resources, profile, snapshot, staged, target, status, cancel, log, lock,
+        tostring(deadline), worker_binding(owner)}
     if windows then
         for index, value in ipairs(args) do args[index] = powershell_quote(value) end
-        return "\239\187\191" .. "$exe,$ini,$resources,$profile,$snapshot,$stage,$stageDir,$target,$statusFile,$cancel,$log,$deadline = "
+        return "\239\187\191" .. "$exe,$ini,$resources,$profile,$snapshot,$stage,$target,$statusFile,$cancel,$log,$lock,$deadline,$binding = "
             .. table.concat(args, ",") .. [[
 
 if ($args[0] -eq 'publish') {
     try { [IO.File]::Move($stage, $target); exit 0 } catch { exit 1 }
 }
+$ErrorActionPreference = 'Stop'
+$binding = $binding.Replace("`r`n", "`n")
+function Publish-Record($path, $body) {
+    $stream = [IO.File]::Open(($path + ".tmp"), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        $bytes = [Text.Encoding]::ASCII.GetBytes($binding + $body)
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+    # This two-argument overload is available in Windows PowerShell 5.1.
+    # The temporary and destination are siblings, and an existing destination wins.
+    [IO.File]::Move(($path + ".tmp"), $path)
+}
+function Remove-Profile($directory) {
+    foreach ($entry in Get-ChildItem -LiteralPath $directory -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName) }
+            else { [IO.File]::Delete($entry.FullName) }
+        } elseif ($entry.PSIsContainer) { Remove-Profile $entry.FullName }
+        else { [IO.File]::Delete($entry.FullName) }
+    }
+    [IO.Directory]::Delete($directory)
+}
 $code = 1
 $digest = ""
+$process = $null
+$launchAttempted = $false
+$exited = $false
+$lockPublished = $false
+$profileCreated = $false
 try {
     if (Test-Path -LiteralPath $cancel) { throw "Render cancelled." }
-    [IO.Directory]::CreateDirectory($profile) | Out-Null
+    if (Test-Path -LiteralPath $profile) { throw "Render profile already exists." }
+    New-Item -ItemType Directory -Path $profile | Out-Null
+    $profileCreated = $true
     $workerIni = Join-Path $profile "reaper.ini"
     Copy-Item -LiteralPath $ini -Destination $workerIni -ErrorAction Stop
     Get-ChildItem -LiteralPath $resources -File |
@@ -198,38 +341,46 @@ try {
     }
     $env:MCP_REAPER_BRIDGE_DIR = Join-Path $profile 'bridge'
     $arguments = '-newinst -nosplash -ignoreerrors -cfgfile "' + $workerIni + '" -renderproject "' + $snapshot + '"'
+    $launchAttempted = $true
     $process = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -RedirectStandardOutput $log -RedirectStandardError ($log + ".err")
+    # Keep the handle to this exact child across failures and PID reuse.
+    $null = $process.Handle
+    $started = $process.StartTime.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", [Globalization.CultureInfo]::InvariantCulture)
+    Publish-Record $lock "pid=$($process.Id)`nstart=$started`nkind=windows-start`n"
+    $lockPublished = $true
     while (-not $process.WaitForExit(100)) {
         if ((Test-Path -LiteralPath $cancel) -or ([DateTimeOffset]::UtcNow).ToUnixTimeSeconds() -ge ([long]$deadline)) {
-            & taskkill.exe /PID $process.Id /T /F | Out-Null
-            if (-not $process.WaitForExit(3000)) { $process.Kill(); $process.WaitForExit(3000) | Out-Null }
             throw "Render cancelled."
         }
     }
+    $exited = $true
     $code = $process.ExitCode
-    if ($code -eq 0 -and (Test-Path -LiteralPath $stage -PathType Leaf)) {
-        $digest = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash
+    if ($code -eq 0) {
+        $digest = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 } catch {
-    $_ | Out-File -LiteralPath ($log + ".err") -Append
+    $failure = $_
     $code = 1
-} finally {
-    foreach ($name in 'Effects','Presets','Data','UserPlugins') {
-        $junction = Join-Path $profile $name
-        if (Test-Path -LiteralPath $junction) { [IO.Directory]::Delete($junction) }
+    $digest = ""
+    if ($null -ne $process -and -not $exited) {
+        try { if (-not $process.HasExited) { $process.Kill() } } catch {}
+        try { $exited = $process.WaitForExit(3000) } catch {}
     }
-    Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue
+    try { $failure | Out-File -LiteralPath ($log + ".err") -Append } catch {}
 }
-[IO.File]::WriteAllText(($statusFile + ".tmp"), ("$code" + "`n" + $digest + "`n"))
-[IO.File]::Move(($statusFile + ".tmp"), $statusFile)
-if (Test-Path -LiteralPath ($cancel + ".abandon")) {
-    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $snapshot,$statusFile,$cancel,($cancel+".abandon"),$log,($log+".err"),$PSCommandPath -Force -ErrorAction SilentlyContinue
+if ($launchAttempted -and (-not $exited -or -not $lockPublished)) { exit 1 }
+if ($profileCreated) {
+    try {
+        $entry = Get-Item -LiteralPath $profile -Force
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Render profile identity changed." }
+        Remove-Profile $profile
+    } catch { exit 1 }
 }
+Publish-Record $statusFile "exit_code=$code`nsha256=$digest`n"
 ]]
     end
-    local names = {"exe", "ini", "resources", "profile", "snapshot", "stage", "stage_dir", "target", "status_file",
-        "cancel", "log", "deadline"}
+    local names = {"exe", "ini", "resources", "profile", "snapshot", "stage", "target", "status_file",
+        "cancel", "log", "lock", "deadline", "binding"}
     for index, value in ipairs(args) do args[index] = names[index] .. "=" .. shell_quote(value) end
     return table.concat(args, "\n") .. [[
 
@@ -237,10 +388,20 @@ if [ "$1" = publish ]; then
     # The single-target link utility fails atomically if the destination already exists.
     exec link "$stage" "$target"
 fi
-status=1
+code=1
 digest=
 umask 077
-if [ ! -e "$cancel" ] && mkdir "$profile" && cp -- "$ini" "$profile/reaper.ini"; then
+publish_record() {
+    path=$1
+    shift
+    (set -C; { printf '%s' "$binding" && printf '%s\n' "$@"; } >"$path.tmp") &&
+        link "$path.tmp" "$path"
+}
+profile_created=no
+if [ ! -e "$cancel" ] && mkdir "$profile"; then
+    profile_created=yes
+fi
+if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     for cache in "$resources"/reaper-vstplugins*.ini "$resources"/reaper-clap*.ini \
             "$resources"/reaper-fxoptions.ini "$resources"/reaper-install-rev.txt; do
         if [ -f "$cache" ]; then cp -- "$cache" "$profile/"; fi
@@ -257,20 +418,45 @@ if [ ! -e "$cancel" ] && mkdir "$profile" && cp -- "$ini" "$profile/reaper.ini";
         "$exe" -newinst -nosplash -ignoreerrors -cfgfile "$profile/reaper.ini" -renderproject "$snapshot" >"$log" 2>&1 &
     fi
     pid=$!
+    started=$(LC_ALL=C TZ=UTC /bin/ps -p "$pid" -o lstart= 2>/dev/null)
+    lock_published=no
+    if [ -n "$started" ] && publish_record "$lock" "pid=$pid" "start=$started" "kind=posix-ps-start"; then
+        lock_published=yes
+    fi
     while kill -0 "$pid" 2>/dev/null; do
-        if [ -f "$cancel" ] || [ "$(date +%s)" -ge "$deadline" ]; then
-            if [ "$grouped" = yes ]; then kill -TERM -"$pid" 2>/dev/null; else kill -TERM "$pid" 2>/dev/null; fi
-            sleep 0.25
-            if kill -0 "$pid" 2>/dev/null; then
-                if [ "$grouped" = yes ]; then kill -KILL -"$pid" 2>/dev/null; else kill -KILL "$pid" 2>/dev/null; fi
+        if [ "$lock_published" = no ] || [ -f "$cancel" ] || [ "$(date +%s)" -ge "$deadline" ]; then
+            # Signal only the direct child with the observed start identity.
+            current=$(LC_ALL=C TZ=UTC /bin/ps -p "$pid" -o lstart= 2>/dev/null)
+            if [ -z "$started" ] || [ "$current" != "$started" ]; then
+                if kill -0 "$pid" 2>/dev/null; then exit 1; fi
+                break
             fi
+            group=$(LC_ALL=C /bin/ps -p "$pid" -o pgid= 2>/dev/null | tr -d ' ')
+            signal_pid=$pid
+            if [ "$grouped" = yes ] && [ "$group" = "$pid" ]; then signal_pid=-$pid; fi
+            kill -TERM -- "$signal_pid" 2>/dev/null || kill -TERM "$signal_pid" 2>/dev/null
+            sleep 0.25
+            current=$(LC_ALL=C TZ=UTC /bin/ps -p "$pid" -o lstart= 2>/dev/null)
+            if [ "$current" = "$started" ]; then
+                kill -KILL -- "$signal_pid" 2>/dev/null || kill -KILL "$signal_pid" 2>/dev/null
+            fi
+            attempts=0
+            while kill -0 "$pid" 2>/dev/null; do
+                [ "$attempts" -lt 30 ] || exit 1
+                attempts=$((attempts + 1))
+                sleep 0.1
+            done
             break
         fi
         sleep 0.1
     done
     wait "$pid"
-    status=$?
-    if [ "$status" -eq 0 ] && [ -f "$stage" ] && [ ! -e "$cancel" ]; then
+    code=$?
+    # An unrecognized wait target is not an exit confirmation.
+    [ "$code" -ne 127 ] || exit 1
+    [ "$lock_published" = yes ] || exit 1
+    if [ -e "$cancel" ]; then code=1; fi
+    if [ "$code" -eq 0 ] && [ -f "$stage" ]; then
         if command -v sha256sum >/dev/null 2>&1; then
             digest=$(sha256sum <"$stage")
         elif command -v shasum >/dev/null 2>&1; then
@@ -278,13 +464,11 @@ if [ ! -e "$cancel" ] && mkdir "$profile" && cp -- "$ini" "$profile/reaper.ini";
         fi
     fi
 fi
-rm -rf -- "$profile"
-printf '%s\n%s\n' "$status" "${digest%% *}" >"$status_file.tmp"
-mv -f -- "$status_file.tmp" "$status_file"
-if [ -f "$cancel.abandon" ]; then
-    rm -rf -- "$stage_dir"
-    rm -f -- "$snapshot" "$status_file" "$cancel" "$cancel.abandon" "$log" "$0"
-fi
+if [ "$profile_created" = yes ]; then rm -rf -- "$profile" || exit 1; fi
+digest=${digest%% *}
+if [ "$code" -eq 0 ] && [ "${#digest}" -ne 64 ]; then code=1; digest=; fi
+# The launcher leaves the lock in place and publishes the proof as its last write.
+publish_record "$status_file" "exit_code=$code" "sha256=$digest"
 ]]
 end
 
@@ -369,6 +553,8 @@ local function verify_output(path, digest)
     metadata.bytes = bytes
     check(digest and #digest == 64, "The render worker could not compute a SHA-256 digest.")
     metadata.sha256 = digest:lower()
+    local frames, failure = wave_frame_count(path, metadata.sample_rate, metadata.channels)
+    metadata.frame_count, metadata.frame_count_unavailable = frames, failure
     return metadata
 end
 
@@ -377,10 +563,18 @@ local function add_artifact(project, path, metadata)
     metadata.artifact_id, metadata.path = id, path
     metadata.expires_unix = os.time() + artifact_ttl
     prune_artifacts()
-    artifacts[id] = {project_id = runtime.project_id(project), path = path, bytes = metadata.bytes,
+    artifacts[id] = {artifact_id = id, project_id = runtime.project_id(project), path = path,
+        bytes = metadata.bytes, sha256 = metadata.sha256, format = metadata.format,
+        sample_rate = metadata.sample_rate, channels = metadata.channels,
+        frame_count = metadata.frame_count, length_seconds = metadata.length_seconds,
         expires_unix = metadata.expires_unix}
     return metadata
 end
+
+-- Internal producer seam for offline tests and artifact export. The bridge
+-- dispatches only named entries from the returned tools table.
+common.render_add_artifact = add_artifact
+common.render_worker_script = worker_script
 
 function tools.start_render(project, args)
     common.check_revision(project, args.expected_revision, true)
@@ -397,54 +591,96 @@ function tools.start_render(project, args)
         local snapshot = parent .. "." .. token .. ".rpp"
         local base = runtime.directory .. separator .. token
         local launcher, status, cancel, log = base .. (windows and ".ps1" or ".sh"), base .. ".done", base .. ".cancel", base .. ".log"
+        local lock = base .. ".lock"
         local profile = base .. ".profile"
         local directory, basename = target:match("^(.*[/\\])([^/\\]+)$")
         check(directory and basename and not target:find('["\r\n]'), "Unsupported native render path.")
         local stage_dir = directory .. "." .. token
         local staged = stage_dir .. separator .. basename
         check(not launcher:find('["\r\n]'), "Bridge directory contains a character unsupported by the render launcher.")
-        local launched, exited = false, false
+        local job = mcp.artifact_job and mcp.artifact_job.record
+        local project_id = runtime.project_id(project)
+        check(job and job.job_id and job.instance_id == runtime.instance_id
+            and job.session_id == runtime.session_id and job.project_id == project_id,
+            "The render worker requires an active job in its own project and session.")
+        local owner = {
+            version = 2, token = token, instance_id = runtime.instance_id,
+            session_id = runtime.session_id, project_id = project_id,
+            job_id = job.job_id, created_unix_ms = os.time() * 1000,
+            state = "prepared",
+            known_files = json.array({token .. (windows and ".ps1" or ".sh"), token .. ".done",
+                token .. ".done.tmp", token .. ".cancel", token .. ".cancel.abandon", token .. ".log",
+                token .. ".log.err", token .. ".lock", token .. ".lock.tmp", token .. ".profile"}),
+        }
+        local binding = worker_binding(owner)
+        local function read_settlement()
+            return decode_settlement(read(status, #binding + 128), binding)
+        end
+        local function mark_owner(state, extra)
+            owner.state, owner.updated_unix_ms = state, os.time() * 1000
+            for key, value in pairs(extra or {}) do owner[key] = value end
+            publish_render_owner(token, owner)
+        end
+        local function owner_exists()
+            local known = {launcher, status, status .. ".tmp", cancel, cancel .. ".abandon", log, log .. ".err",
+                lock, lock .. ".tmp", profile}
+            for _, path in ipairs(known) do
+                if reaper.file_exists(path) then return true end
+            end
+            return false
+        end
+        mark_owner("prepared")
+        local launch_attempted = false
+        local function settle()
+            mark_owner("settled", {worker_stopped = true, status_seen = true,
+                worker_exit_unix_ms = os.time() * 1000})
+        end
         mcp.finally(function()
-            if launched and not exited and not reaper.file_exists(status) then
-                write(cancel, "cancel")
-                write(cancel .. ".abandon", "abandon")
-                if not reaper.file_exists(status) then return end
+            if launch_attempted then
+                if not read_settlement() then
+                    write(cancel, "cancel")
+                    return
+                end
+                if owner.state ~= "settled" then settle() end
             end
             for _, path in ipairs({snapshot, snapshot .. ".stage", launcher, status, status .. ".tmp", cancel,
                 cancel .. ".abandon",
-                log, log .. ".err", staged, staged .. ".reapeaks", stage_dir}) do os.remove(path) end
+                log, log .. ".err", lock, lock .. ".tmp", staged, staged .. ".reapeaks", stage_dir}) do os.remove(path) end
+            if not owner_exists() then os.remove(render_owner_path(token)) end
         end)
         check(reaper.RecursiveCreateDirectory(stage_dir, 0) > 0, "Could not create a private render staging directory.")
         reaper.Main_SaveProjectEx(project, snapshot, 0)
         check(file_size(snapshot), "REAPER could not save the render project snapshot.")
         stage_snapshot(snapshot, staged, stage_dir)
-        write(launcher, worker_script(executable, ini, resources, profile, snapshot, staged, stage_dir, target, status, cancel,
-            log, os.time() + math.ceil(duration) + 10))
+        write(launcher, worker_script(executable, ini, resources, profile, snapshot, staged, target, status, cancel,
+            log, lock, os.time() + math.ceil(duration) + 10, owner))
         local command = windows and 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' or '/bin/sh "'
         command = command .. launcher .. '"'
+        mark_owner("launching")
+        -- A failed/throwing ExecProcess can be ambiguous once asked to launch.
+        launch_attempted = true
         local started = reaper.ExecProcess(command, -1)
         check(started ~= nil and started ~= "", "REAPER could not start the render worker.")
-        launched = true
-        local finished, cancel_time
+        mark_owner("running", {launched_unix_ms = os.time() * 1000})
+        local code, digest, cancel_time
         repeat
             mcp.sleep(0.1, nil, cancel_time and "Waiting for the render worker to stop" or "Rendering in a separate REAPER process")
             if mcp.cancelled() and not cancel_time then
                 write(cancel, "cancel")
                 cancel_time = reaper.time_precise()
             end
-            finished = read(status, 256)
-            check(finished or not cancel_time or reaper.time_precise() - cancel_time < 10,
+            code, digest = read_settlement()
+            check(code or not cancel_time or reaper.time_precise() - cancel_time < 10,
                 "The render worker did not confirm cancellation within ten seconds.")
-        until finished
-        exited = true
+        until code
+        settle()
         if mcp.cancelled() then return end
-        local code, digest = finished:match("^(%-?%d+)[\r\n]+(%x*)")
-        if tonumber(code) ~= 0 then
+        if code ~= 0 then
             for _, path in ipairs({log, log .. ".err"}) do
                 local diagnostic = read(path, 4096)
                 if diagnostic and diagnostic ~= "" then mcp.log(common.utf8_string(diagnostic)) end
             end
-            error("The native REAPER render worker failed with status " .. (code or "unknown") .. ".", 0)
+            error("The native REAPER render worker failed with status " .. code .. ".", 0)
         end
         local metadata = verify_output(staged, digest)
         local published = reaper.ExecProcess(command .. " publish", 2000)

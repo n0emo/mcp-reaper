@@ -69,6 +69,13 @@
               "minLength": 1,
               "maxLength": 512
             },
+            "deadline_seconds": {
+              "description": "Optional job deadline in seconds.",
+              "exclusiveMinimum": 0,
+              "maximum": 600,
+              "type": "number",
+              "x-unit": "seconds"
+            },
             "source": {
               "oneOf": [
                 {

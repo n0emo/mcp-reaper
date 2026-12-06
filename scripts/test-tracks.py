@@ -33,6 +33,39 @@ def exercise(mcp, reaper, scratch, seed):
     run_cases(mcp, reaper, scratch, seed)
     exercise_identity(mcp, reaper, scratch, seed)
     exercise_lua(mcp, reaper, scratch)
+    snapshot = native(scratch, reaper)
+    legacy["emit_workflow_card"](
+        case_id="WF.TRACK.01", area="tracks_mixing", route="domain", status="passed",
+        prerequisites=[
+            legacy["prerequisite"]("host", "disposable REAPER", "observed", "private -newinst cfgfile host"),
+            legacy["prerequisite"]("isolation", "private profile/project", "observed", "launcher-owned scratch directory"),
+        ],
+        procedure="Build a folder with two children, group/reorder, create a send/receive, set gain/pan/mute/solo and channel counts, inspect FX and automation, then undo/redo against native reads.",
+        observations=[
+            "Native track GUID tree, order and folder depth matched the MCP result.",
+            "Send/receive direction and track channel count were read independently in the host.",
+            "Gain, pan, mute and solo edits were observed before and after one undo and redo.",
+            "FX chain, parameters, pins and envelope points were read independently and restored.",
+        ],
+        evidence_rows={
+            "native-readback": {"tracks": snapshot["tracks"], "seeded_track": seed},
+            "readback": legacy["workflow_readback"](
+                {"track_count": 1, "seed_track_guid": seed},
+                {"track_count": len(snapshot["tracks"]),
+                 "seed_track_guid": next((row["guid"] for row in snapshot["tracks"]
+                                          if row["guid"] == seed), None)},
+                source="native track_probe snapshot"),
+        })
+    if not os.environ.get("MCP_REAPER_HARDWARE_OUTPUT"):
+        legacy["emit_workflow_card"](
+            case_id="WF.TRACK.01", area="tracks_mixing", route="manual", status="blocked",
+            run_suffix="hardware",
+            prerequisites=[legacy["prerequisite"](
+                "audio_device", "named physical output interface with isolated loopback/meter", "missing",
+                "No MCP_REAPER_HARDWARE_OUTPUT device was declared for this run.")],
+            procedure="Route a fixture signal to a named physical output, capture the isolated loopback and compare level/pan with other outputs silent.",
+            reason="The hardware-output subcase requires a physical interface, loopback and operator.",
+            observations=[], evidence_rows={})
 
 
 def run_cases(mcp, reaper, scratch, seed):

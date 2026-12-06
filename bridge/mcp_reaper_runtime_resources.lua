@@ -2,6 +2,7 @@ local json, check, common, context = ...
 local resources = {}
 local entries, by_project, owned_values = {}, {}, {}
 local count, max_resources, max_fx = 0, 512, 4096
+local observations = {owned = 0, disposed = 0, destroy_errors = 0, borrowed = 0, expired = 0, rejected = 0}
 local fx_values = setmetatable({}, {__mode = "k"})
 local fx_marker = {__metatable = "MCP REAPER FX reference"}
 local kinds = {
@@ -104,16 +105,22 @@ end
 local function dispose(entry)
     local handle = entry.handle
     if entries[handle.id] ~= entry then return end
+    -- Remove the registry entry before invoking a native destructor. A process crash
+    -- or a throwing finalizer therefore leaves an unknown cleanup, never a retry.
     entries[handle.id], count = nil, count - 1
     local related = by_project[handle.project_id]
     if related and entry.value ~= nil then
         related[entry.value] = nil
         if next(related) == nil then by_project[handle.project_id] = nil end
     end
+    observations.disposed = observations.disposed + 1
     if entry.destructor then
         owned_values[entry.value] = nil
         local ok, problem = pcall(entry.destructor, entry.value)
-        if not ok then return context.diagnostic(problem) end
+        if not ok then
+            observations.destroy_errors = observations.destroy_errors + 1
+            return context.diagnostic(problem)
+        end
     end
 end
 
@@ -147,6 +154,7 @@ local function still_valid(entry, proactive)
         local ok, current, extra = pcall(valid, entry, project, proactive)
         if ok and current then return true, extra end
     end
+    observations.expired = observations.expired + 1
     local problem = dispose(entry)
     if problem then context.report_cleanup(problem) end
     return false
@@ -218,6 +226,7 @@ function resources.export(project, value, created)
 end
 
 function resources.own(project, value, destructor, validator, scope, job_owned, provider_kind)
+    check(value ~= nil, "mcp.own requires a resource value.")
     check(type(destructor) == "function", "mcp.own requires a finalizer function.")
     check(validator == nil or type(validator) == "function", "Resource validator must be a function.")
     check(not fx_values[value], "The REAPER project owns this resource.")
@@ -230,18 +239,25 @@ function resources.own(project, value, destructor, validator, scope, job_owned, 
     entry.destructor, entry.validator, entry.job_owned = destructor, validator, job_owned
     local ok, registered = pcall(add, project, entry, scope)
     if not ok then
+        observations.rejected = observations.rejected + 1
         local cleaned, cleanup_error = pcall(destructor, value)
-        if not cleaned then context.report_cleanup(context.diagnostic(cleanup_error)) end
+        if not cleaned then
+            observations.destroy_errors = observations.destroy_errors + 1
+            context.report_cleanup(context.diagnostic(cleanup_error))
+        end
         error(registered, 0)
     end
     owned_values[value] = registered
+    observations.owned = observations.owned + 1
     return value, registered
 end
 
 function resources.provider_owned(project, value, kind)
     local entry = owned_values[value]
-    check(entry and entry.handle.project_id == project.id and entry.kind == kind and still_valid(entry),
+    check(entry and entry.handle.session_id == context.session_id
+        and entry.handle.project_id == project.id and entry.kind == kind,
         "Use a live " .. kind .. " handle created by call_api in the target project.")
+    check(still_valid(entry), "The " .. kind .. " handle has expired.")
     return entry
 end
 
@@ -253,10 +269,18 @@ function resources.borrow(project, value, validator)
     check(not fx_values[value] and (not entry or not entry.validator), "Lua resource already has a validator.")
     if not entry then
         entry = add(project, classify(project, value))
+        observations.borrowed = observations.borrowed + 1
     end
     entry.validator = validator
     check(still_valid(entry), "Lua resource has expired.")
     return value
+end
+
+function resources.stats()
+    local result = {}
+    for key, value in pairs(observations) do result[key] = value end
+    result.live = count
+    return result
 end
 
 local function lookup(project, handle)

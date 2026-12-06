@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "description": "Adversarial offline required contexts.",
+  "default_contexts": {
+    "api": [
+      "default"
+    ],
+    "action": [
+      "default"
+    ],
+    "provider": [
+      "default"
+    ],
+    "tool": [
+      "default"
+    ],
+    "workflow": [
+      "default"
+    ],
+    "composition": [
+      "default"
+    ],
+    "preference": [
+      "default"
+    ],
+    "transport": [
+      "default"
+    ]
+  },
+  "rules": [],
+  "overrides": [],
+  "release": {
+    "tools": [],
+    "preferences": [],
+    "workflows": [],
+    "composition": []
+  }
+}

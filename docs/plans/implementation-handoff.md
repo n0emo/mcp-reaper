@@ -1,5 +1,9 @@
 # Implementation handoff for the REAPER roadmap
 
+> **Implemented surfaces:** The current offline-validated artifact and preference interfaces are documented in the
+> [artifact tool guide](../artifact-tools.md) and [preference tool guide](../preference-tools.md). The packets below
+> remain review and native-qualification gates; this note does not mark a packet, provider, platform or workflow accepted.
+
 Start with one ID in the [work packets](../../schemas/planned/work-packets.json). Each packet has a source anchor, dependencies, minimum capability, exact implementation paths, contracts, failure cases and acceptance commands. Find all entries with an empty `depends_on` list to see the initial queue. Use the packet's domain plan for the sequence of operations, units, limits, readback and cleanup rules.
 
 | Domain | Initial packets | Follow-on work |

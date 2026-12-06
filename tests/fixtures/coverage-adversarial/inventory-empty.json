@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "inventory": {
+    "revision": "{AAAAAAAA-0000-0000-0000-000000000003}",
+    "previous_revision": null,
+    "captured_unix_ms": 1767268800000,
+    "reaper_build": "7.86/fixture",
+    "platform": "Linux x86_64",
+    "architecture": "x86_64",
+    "lua_version": "Lua 5.4",
+    "bridge_version": "0.1.5",
+    "counts": {
+      "apis": 0,
+      "actions": 0,
+      "extensions": 0
+    }
+  },
+  "catalogs": {
+    "apis": {},
+    "actions": {},
+    "extensions": {}
+  },
+  "qualification": {
+    "revision": "{AAAAAAAA-0000-0000-0000-000000000003}",
+    "reaper_build": "7.86/fixture",
+    "platform": "Linux x86_64",
+    "architecture": "x86_64",
+    "lua_version": "Lua 5.4",
+    "bridge_version": "0.1.5",
+    "counts": {
+      "apis": 0,
+      "actions": 0,
+      "extensions": 0
+    },
+    "providers": [],
+    "manifests": [],
+    "manifest_errors": []
+  },
+  "help": null
+}

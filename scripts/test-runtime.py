@@ -7,8 +7,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -17,6 +20,80 @@ ROOT = Path(__file__).resolve().parents[1]
 common_spec = importlib.util.spec_from_file_location("reaper_test_common", ROOT / "scripts/test-reaper.py")
 common = importlib.util.module_from_spec(common_spec)
 common_spec.loader.exec_module(common)
+STARTUP_CONTROL_LIMIT = 16384
+BRIDGE_ID = re.compile(r"[0-9a-f]{32}\Z")
+
+
+def _module(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def prepare_worker_source(resource, executable, *, bridge_dir=None, version=None, target=None,
+                          source_commit=None, source_root=None, install_id=None):
+    """Importable equivalent of the production private-worker provisioning helper.
+
+    Delegates to ``install_bridge.provision_private_worker``; it never writes the
+    repository bridge or a user-global resource directory.
+    """
+    resource = Path(resource)
+    resource.mkdir(mode=0o700, parents=True, exist_ok=True)
+    bridge_dir = Path(bridge_dir) if bridge_dir else ROOT / "bridge"
+    installer = _module(ROOT / "scripts/install-bridge.py", "mcp_reaper_install_bridge")
+    if version is None:
+        text = (bridge_dir / "mcp_reaper_runtime_store.lua").read_text(encoding="utf-8")
+        match = re.search(r'bridge_version\s*=\s*"([^"]+)"', text)
+        if not match:
+            raise RuntimeError("Could not read the bridge version for private provisioning.")
+        version = match.group(1)
+    target = target or common.host_target()
+    if target not in installer.TARGETS:
+        raise RuntimeError(f"No installer target for this host: {target!r}")
+    if source_commit is None:
+        identity = installer.extract_build_identity(
+            Path(executable).read_bytes(), expected_version=version,
+            expected_target=target)
+        source_commit = (identity.get("source") or {}).get("base_commit")
+        # Embedded base_commit may be null for a dirty/no-Git worktree. It is a
+        # legacy assertion value, never a replacement for source.sha256.
+    result = installer.provision_private_worker(
+        resource, bridge_dir, executable, target=target, version=version,
+        source_commit_value=source_commit, source_root=source_root, install_id=install_id)
+    module_dir = Path(result["source_directory"])
+    manifest = Path(result["manifest"])
+    worker = module_dir / "bin" / "mcp-reaper"
+    if not (module_dir / "mcp_reaper_bridge.lua").is_file() or not manifest.is_file():
+        raise RuntimeError("Production installer did not place the bridge and worker manifest.")
+    result.update({"module_dir": module_dir, "worker": worker, "manifest": manifest,
+                   "receipt": Path(result["receipt"]) if result.get("receipt") else None,
+                   "version": version, "target": target,
+                   "source_commit": source_commit})
+    return result
+
+
+def read_build_identity(binary, *, version=None, target=None):
+    """Read the embedded build identity statically; never execute an unverified binary."""
+    installer = _module(ROOT / "scripts/install-bridge.py", "mcp_reaper_install_bridge")
+    path = Path(binary)
+    data = path.read_bytes()
+    identity = installer.extract_build_identity(
+        data, expected_version=version, expected_target=target)
+    return {
+        "binary_sha256": common.sha256_bytes(data),
+        "binary_bytes": len(data),
+        "embedded_build_identity": identity,
+        "base_commit": (identity.get("source") or {}).get("base_commit"),
+    }
+
+
+def provision_private_bridge(resource, *, binary, bridge_dir=None, version=None, target=None,
+                             source_commit=None, source_root=None):
+    """Compatibility alias used by the isolation launcher and tests."""
+    return prepare_worker_source(resource, binary, bridge_dir=bridge_dir, version=version,
+                                 target=target, source_commit=source_commit,
+                                 source_root=source_root)
 
 
 def until(check, timeout=common.WAIT_SECONDS):
@@ -29,63 +106,374 @@ def until(check, timeout=common.WAIT_SECONDS):
     raise AssertionError(f"Condition did not pass within {timeout}s: {check}")
 
 
+class Host:
+    """One launcher-owned REAPER process and the private profile it must stay inside."""
+
+    def __init__(self, process, ready, scratch, profile, project, spool, log, startup_log,
+                 startup_error, phases, profile_sha256, preserved, resource_path,
+                 startup_lua, identity, startup_deadline):
+        self.process = process
+        self.ready = ready
+        self.scratch = scratch
+        self.profile = profile
+        self.project = project
+        self.spool = spool
+        self.log = log
+        self.startup_log = startup_log
+        self.startup_error = startup_error
+        self.phases = phases
+        self.profile_sha256 = profile_sha256
+        self.preserved = preserved
+        # REAPER derives the resource directory from the -cfgfile directory.
+        self.resource_path = resource_path
+        self.startup_lua = startup_lua
+        self.identity = identity
+        self.startup_deadline = startup_deadline
+
+    def profile_unchanged(self):
+        return self.preserved and self.profile.is_file() and common.sha256_file(self.profile) == self.profile_sha256
+
+    def ini_identity(self):
+        if not self.profile.is_file():
+            return None
+        return {"path": self.profile.name, "sha256": common.sha256_file(self.profile),
+                "bytes": self.profile.stat().st_size}
+
+    def stop(self, grace_seconds=2.0):
+        return self.process.terminate(grace_seconds=grace_seconds)
+
+
+def seed_private_profile(resource):
+    """Create the disposable INI without copying any state from another profile."""
+    settings = "[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n"
+    if sys.platform == "darwin":
+        settings += "audiocfgopen=0\ncoreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\n"
+    elif sys.platform.startswith("linux"):
+        settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
+                     "linux_audio_nch_in=2\nlinux_audio_nch_out=2\n")
+    profile = resource / "reaper.ini"
+    profile.write_text(settings, encoding="utf-8")
+    return profile
+
+
+def read_private_control(path, limit=STARTUP_CONTROL_LIMIT):
+    """Read one bounded, atomic-visible control file from the private launch/spool."""
+    if path.is_symlink():
+        raise RuntimeError(f"Unexpected linked control file {path.name}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise RuntimeError(f"Invalid control file {path.name}")
+        data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise RuntimeError(f"Oversized control file {path.name}")
+        return data
+
+
+def read_control_object(data):
+    value = json.loads(data)
+    if not isinstance(value, dict):
+        raise RuntimeError("The startup handshake record must be an object")
+    return value
+
+
+def publish_private_control(path, data):
+    pending = path.with_suffix(".tmp")
+    descriptor = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(data)
+    os.replace(pending, path)
+
+
+def private_launch_directory(path):
+    directory = Path(path)
+    if directory.is_symlink():
+        raise RuntimeError(f"Private launch directory cannot be a symbolic link: {directory.name}")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if os.name == "posix" and directory.stat().st_mode & 0o077:
+        raise RuntimeError(f"Private launch directory must have mode 0700: {directory.name}")
+    return directory.resolve(strict=True)
+
+
+def canonical_match(observed, expected, label):
+    if isinstance(observed, str) and Path(observed).is_absolute():
+        try:
+            if Path(observed).resolve(strict=True) == expected:
+                return
+        except (OSError, RuntimeError, ValueError):
+            pass
+    raise RuntimeError(f"The active REAPER {label} does not match the owned launch")
+
+
+def checked_project_scope(reply, instance_id, session_id, project):
+    if reply.get("instance_id") != instance_id or reply.get("session_id") != session_id:
+        raise RuntimeError("Startup project response belongs to a different bridge session")
+    active = [entry for entry in reply["projects"] if entry.get("active") is True]
+    if len(active) != 1 or not BRIDGE_ID.fullmatch(active[0].get("project_id") or ""):
+        raise RuntimeError("Startup bridge did not report a unique active project ID")
+    canonical_match(active[0].get("path"), project, "bridge project")
+    return active[0]["project_id"]
+
+
+def is_live_startup_child(process):
+    """Verify the retained leader; short-lived helpers need not survive a process-table scan."""
+    if process.poll() is not None:
+        return False
+    if os.name == "nt":
+        return process.scope == "windows_job_object"
+    if process.scope != "private_process_group":
+        return False
+    try:
+        return os.getpgid(process.pid) == process.pgid and os.getsid(process.pid) == process.session_id
+    except (OSError, AttributeError):
+        return False
+
+
+def startup_process_identity(process, manifest, deadline):
+    """Cross-check the bridge's own process start record against the retained child."""
+    if not is_live_startup_child(process):
+        raise RuntimeError("The startup host is no longer the owned child")
+    if os.name == "nt":
+        # The in-host PID was checked against Popen before bridge startup.
+        # Match it again using the creation handle, not a new PID lookup.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetProcessId.argtypes = [wintypes.HANDLE]
+        kernel.GetProcessId.restype = wintypes.DWORD
+        kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4)]
+        kernel.GetProcessTimes.restype = wintypes.BOOL
+        handle = wintypes.HANDLE(int(process._handle))
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if kernel.GetProcessId(handle) != process.pid or not kernel.GetProcessTimes(
+                handle, *(ctypes.byref(stamp) for stamp in times)):
+            raise RuntimeError("The Windows startup child creation handle could not be verified")
+        created = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+        return {"process_id": process.pid, "process_start": str(created),
+                "process_start_kind": "windows-creation-handle"}
+    if manifest.get("process_id") != str(process.pid):
+        raise RuntimeError("Startup bridge process does not match the owned child")
+    if manifest.get("process_start_kind") == "linux-proc-start":
+        data = read_private_control(Path(f"/proc/{process.pid}/stat"), 4096)
+        started = data.decode().rpartition(") ")[2].split()[19] if data else None
+    elif manifest.get("process_start_kind") == "posix-ps-start" and os.name == "posix":
+        result = subprocess.run(
+            ["/bin/ps", "-p", str(process.pid), "-o", "lstart="], capture_output=True,
+            text=True, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+            timeout=max(0.001, min(5, deadline - time.monotonic())), check=False)
+        started = result.stdout.strip() if result.returncode == 0 else None
+    else:
+        started = None
+    if not started or manifest.get("process_start") != started:
+        raise RuntimeError("Startup bridge process start does not match the owned child")
+    return {"process_id": process.pid, "process_start": started,
+            "process_start_kind": manifest["process_start_kind"]}
+
+
+def verify_startup(scratch, resource, profile, project, spool, process, nonce, phases,
+                   deadline, startup_timeout):
+    """Authorize fixture edits only after in-host observations agree with this launch."""
+    signed_error_prefix = (nonce + "\n").encode()
+
+    def wait_for(filename):
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError(f"REAPER exited with status {process.returncode}")
+            error = read_private_control(scratch / "startup-error", limit=65536)
+            if error and error.startswith(signed_error_prefix):
+                raise RuntimeError(error[len(signed_error_prefix):].decode("utf-8", "replace"))
+            data = read_private_control(filename)
+            if data is not None:
+                return data
+            time.sleep(0.02)
+        raise RuntimeError(
+            f"REAPER did not write ready within {startup_timeout} seconds (waiting for {filename.name})")
+
+    observed = read_control_object(wait_for(scratch / "host-identity.json"))
+    approval = {"nonce": nonce, "process_id": str(process.pid)}
+    if any(observed.get(key) != value for key, value in approval.items()) or not is_live_startup_child(process):
+        raise RuntimeError("The in-host identity does not match the owned launch")
+    for label, expected in (("resource", resource), ("ini", profile), ("project", project)):
+        canonical_match(observed.get(label), expected, label)
+    publish_private_control(scratch / "host-approval.json", json.dumps(approval).encode())
+
+    bridge = read_control_object(wait_for(scratch / "host-bridge.json"))
+    if any(bridge.get(key) != value for key, value in approval.items()):
+        raise RuntimeError("The bridge handshake does not match the owned launch")
+    instance, session = bridge.get("instance_id") or "", bridge.get("session_id") or ""
+    if not BRIDGE_ID.fullmatch(instance) or not BRIDGE_ID.fullmatch(session):
+        raise RuntimeError("Missing or invalid startup bridge instance/session")
+    registry = spool / "instances"
+    instance_dir = registry / instance
+    if registry.is_symlink() or instance_dir.is_symlink():
+        raise RuntimeError("Startup bridge registry is outside the private spool")
+    manifest_path = registry / f"{instance}.json"
+    manifest = read_control_object(wait_for(manifest_path))
+    if (manifest.get("instance_id"), manifest.get("session_id")) != (instance, session):
+        raise RuntimeError("Startup bridge manifest does not match its handshake")
+    process_identity = startup_process_identity(process, manifest, deadline)
+
+    # This read-only bridge request does not need a specific MCP executable:
+    # launch_host also serves native suites that are passed their binary later.
+    # Scope and generation are checked both here and again by the in-host probe.
+    base = instance_dir / f"v2-{os.getpid()}-{time.time_ns()}-0"
+    request = base.with_suffix(".req")
+    response = base.with_suffix(".res")
+    envelope = {"tool": "list_projects", "arguments": {}, "target": {"instance_id": instance}}
+    publish_private_control(request, f"v013_json\n{json.dumps(envelope)}\n".encode())
+    try:
+        prefix, _, body = wait_for(response).partition(b"\n")
+        if prefix != b"ok":
+            raise RuntimeError("Startup bridge rejected the read-only project handshake")
+        project_id = checked_project_scope(read_control_object(body), instance, session, project)
+    finally:
+        request.unlink(missing_ok=True)
+        base.with_suffix(".run").unlink(missing_ok=True)
+        response.unlink(missing_ok=True)
+    approval.update(instance_id=instance, session_id=session, project_id=project_id)
+    if time.monotonic() >= deadline or not is_live_startup_child(process):
+        raise RuntimeError("Owned REAPER launch was no longer verified before fixture approval")
+    publish_private_control(scratch / "fixture-approval.json", json.dumps(approval).encode())
+
+    ready = read_control_object(wait_for(scratch / "ready"))
+    if (any(ready.get(key) != value for key, value in approval.items())
+            or not isinstance(ready.get("track_guid"), str) or not ready["track_guid"]
+            or not is_live_startup_child(process)
+            or read_private_control(scratch / "probe-started") != nonce.encode()):
+        raise RuntimeError("The ready record does not match the verified fixture target")
+    phases.record("profile_loaded", f"verified cfgfile {profile.name}")
+    phases.record("probe_started", "verified private bridge and fixture target")
+    phases.record("bridge_registered", f"verified bridge {instance} session {session}")
+    identity = {**process_identity, "instance_id": instance, "session_id": session,
+                "project_id": project_id, "ini": str(profile), "resource": str(resource),
+                "project": str(project)}
+    return ready["track_guid"], identity
+
+
 @contextmanager
-def start_host(reaper, scratch, spool, user_plugins=(), *, reuse_profile=False):
-    scratch.mkdir(mode=0o700, exist_ok=reuse_profile)
-    profile = common.prepare_profile(scratch)
-    if user_plugins and not reuse_profile:
-        plugins = scratch / "UserPlugins"
-        plugins.mkdir(mode=0o700)
+def launch_host(reaper, scratch, spool, user_plugins=(), *, preserve_profile=False, reuse_profile=False,
+                fixtures=(), env_extra=None, grace_seconds=2.0, phase_log=None,
+                startup_timeout=common.WAIT_SECONDS, resource_path=None, startup_lua=None,
+                bridge_source=None):
+    """Launch a disposable REAPER inside a private profile and own its process group.
+
+    ``preserve_profile``/``reuse_profile`` reopen an existing verified ``reaper.ini`` without
+    reseeding it; callers that need a restart must use this path and compare the file digest.
+    """
+    scratch = private_launch_directory(scratch)
+    spool = Path(spool).resolve()
+    preserve = preserve_profile or reuse_profile
+    resource = private_launch_directory(resource_path) if resource_path is not None else scratch
+    profile = resource / "reaper.ini"
+    project = scratch / f"{scratch.name}.rpp"
+    if profile.is_symlink() or project.is_symlink():
+        raise RuntimeError("The private launch INI and project must not be links")
+    phases = phase_log or common.PhaseLog()
+    if phase_log is None:
+        phases.record("prepare", f"private resource {resource.name}")
+    if preserve and profile.is_file():
+        profile_sha256 = common.sha256_file(profile)
+    else:
+        profile = seed_private_profile(resource)
+        profile_sha256 = common.sha256_file(profile) if profile.is_file() else None
+    if user_plugins and not preserve:
+        plugins = resource / "UserPlugins"
+        plugins.mkdir(mode=0o700, exist_ok=True)
         for plugin in user_plugins:
             shutil.copy2(plugin, plugins / plugin.name)
-    project = scratch / f"{scratch.name}.rpp"
-    project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
+    startup_lua_path = None
+    if startup_lua is not None:
+        script_directory = resource / "Scripts"
+        script_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        startup_lua_path = script_directory / "__startup.lua"
+        if isinstance(startup_lua, bytes):
+            startup_lua_path.write_bytes(startup_lua)
+        else:
+            startup_lua_path.write_text(startup_lua, encoding="utf-8")
+    if not (preserve and project.is_file()):
+        project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
     startup = scratch / "start-bridge.lua"
     startup_error = scratch / "startup-error"
-    readiness = scratch / "ready"
-    readiness.unlink(missing_ok=True)
-    startup_error.unlink(missing_ok=True)
-    paths = ", ".join(json.dumps(str(path), ensure_ascii=False) for path in (
-        ROOT / "bridge/mcp_reaper_bridge.lua", ROOT / "tests/fixtures/reaper_probe.lua"))
-    startup.write_text(f"""
-        for _, script in ipairs({{{paths}}}) do
-            local ok, problem = xpcall(dofile, debug.traceback, script)
-            if not ok then
-                local report = assert(io.open({json.dumps(str(startup_error), ensure_ascii=False)}, "w"))
-                report:write(problem)
-                report:close()
-                return
-            end
-        end
-    """, encoding="utf-8")
-    env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(spool), "MCP_REAPER_PROBE_DIR": str(scratch)}
+    for name in ("ready", "probe-started", "bootstrap-started", "startup-error", "host-identity.json",
+                 "host-approval.json", "host-bridge.json", "fixture-approval.json"):
+        marker = scratch / name
+        marker.unlink(missing_ok=True)
+        marker.with_name(name + ".tmp").unlink(missing_ok=True)
+    for name in ("host-approval.tmp", "fixture-approval.tmp"):
+        (scratch / name).unlink(missing_ok=True)
+    if bridge_source is None:
+        bridge_entry = ROOT / "bridge/mcp_reaper_bridge.lua"
+    else:
+        bridge_source = Path(bridge_source)
+        bridge_entry = (bridge_source / "mcp_reaper_bridge.lua"
+                        if bridge_source.is_dir() else bridge_source)
+        # Only an installed/copied source inside this launcher-owned resource is valid.
+        bridge_entry.resolve().relative_to(resource.resolve())
+    if not bridge_entry.is_file():
+        raise RuntimeError(f"Private bridge entry is missing: {bridge_entry}")
+    nonce = os.urandom(16).hex()
+    def literal(path):
+        return json.dumps(str(path), ensure_ascii=False)
+
+    fixtures_arg = ", ".join(literal(Path(path).resolve()) for path in fixtures)
+    startup.write_text(f"""\
+assert(loadfile({literal(ROOT / "tests/fixtures/reaper_probe.lua")})){{
+    nonce = {literal(nonce)}, spool = {literal(spool)},
+    json = {literal(ROOT / "bridge/mcp_reaper_json.lua")}, bridge = {literal(bridge_entry)},
+    fixtures = {{{fixtures_arg}}}
+}}
+""", encoding="utf-8")
+    env = {**os.environ, **(env_extra or {}), "MCP_REAPER_BRIDGE_DIR": str(spool),
+           "MCP_REAPER_PROBE_DIR": str(scratch)}
     startup_log = scratch / "startup.log"
     startup_log.unlink(missing_ok=True)
-    args = [reaper, "-newinst", "-nosplash", "-ignoreerrors", "-splashlog", startup_log, "-cfgfile", profile, project, startup]
+    args = [reaper, "-newinst", "-nosplash", "-ignoreerrors", "-splashlog", startup_log,
+            "-cfgfile", profile, project, startup]
     log = scratch / "reaper.log"
     try:
+        deadline = time.monotonic() + startup_timeout
         with log.open("wb") as output, common.run_process(args, cwd=scratch, env=env,
-                                                           stdout=output, stderr=subprocess.STDOUT) as process:
-            guid = common.wait_for_file(readiness, process)
-            yield process, guid
-    except Exception:
-        if startup_error.exists():
-            print(startup_error.read_text(encoding="utf-8", errors="replace"))
-        if startup_log.exists():
-            print("\n".join(startup_log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]))
-        if log.exists():
-            print(log.read_text(encoding="utf-8", errors="replace"))
+                                                           stdout=output, stderr=subprocess.STDOUT,
+                                                           label="reaper",
+                                                           grace_seconds=grace_seconds) as process:
+            phases.record("spawn", f"pid {process.pid} scope {process.scope or 'single_process'}")
+            guid, identity = verify_startup(scratch, resource, profile, project, spool, process,
+                                            nonce, phases, deadline, startup_timeout)
+            yield Host(process, guid, scratch, profile, project, spool, log, startup_log,
+                       startup_error, phases, profile_sha256, preserve, resource, startup_lua_path,
+                       identity, deadline)
+    except Exception as error:
+        # Expose the launcher-owned child so an aborted suite can still record cleanup.
+        error.owned_process = locals().get("process")
         raise
 
 
 @contextmanager
-def client(binary, spool, arguments=()):
+def start_host(reaper, scratch, spool, user_plugins=(), *, reuse_profile=False, **options):
+    """Compatibility wrapper: yield ``(owned_process, ready_value)`` from :func:`launch_host`."""
+    with launch_host(reaper, scratch, spool, user_plugins, reuse_profile=reuse_profile, **options) as host:
+        yield host.process, host.ready
+
+
+@contextmanager
+def client(binary, spool, arguments=(), *, startup_deadline=None):
     with common.run_process([binary, "--bridge-dir", spool, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             encoding="utf-8") as process:
         mcp = common.Mcp(process)
+        remaining = None if startup_deadline is None else startup_deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
+            raise RuntimeError("The startup deadline expired before MCP initialization")
         mcp.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                "clientInfo": {"name": "runtime-test", "version": "1"}})
-        mcp.send({"method": "notifications/initialized"})
+                                "clientInfo": {"name": "runtime-test", "version": "1"}},
+                 timeout=remaining)
+        mcp.send({"method": "notifications/initialized"}, deadline=startup_deadline)
         yield mcp
 
 
@@ -96,6 +484,20 @@ def instances(mcp):
 def only_instance(mcp, excluded=()):
     surviving = {key: value for key, value in instances(mcp).items() if key not in excluded}
     return next(iter(surviving.values())) if len(surviving) == 1 else None
+
+
+def verified_mcp_target(mcp, host):
+    """Recheck the pre-edit startup handshake through the shipped MCP routes."""
+    instance, session = host.identity["instance_id"], host.identity["session_id"]
+    target = {"instance_id": instance}
+    entry = instances(mcp).get(instance)
+    if not entry or entry["session_id"] != session:
+        raise RuntimeError("MCP did not resolve the verified startup bridge session")
+    reply = mcp.tool("list_projects", {"target": target})
+    project_id = checked_project_scope(reply, instance, session, host.project)
+    if project_id != host.identity["project_id"] or not is_live_startup_child(host.process):
+        raise RuntimeError("MCP startup target no longer matches the owned launch")
+    return entry, {**target, "project_id": project_id}
 
 
 def value(kind, payload):
@@ -311,6 +713,19 @@ def exercise_jobs(binary, spool, project):
         owned_result = until(lambda: job_status(reconnected, project, owned_id, "failed"))
         assert owned_result["log_truncated"] and "job-owned resource" in owned_result["error"], owned_result
         assert "values" not in owned_result, owned_result
+        artifact_id = "art1_" + "a" * 32
+        marker_id = launch_job(reconnected, project, """
+            local confirmation = mcp.register_artifact(args[1], 'binary')
+            assert(confirmation.registered and confirmation.version == 1)
+            return true
+        """, args=[value("string", artifact_id)])
+        marker = until(lambda: job_status(reconnected, project, marker_id, "completed", "failed"))
+        assert marker["state"] == "completed" and "artifact_producer" not in marker, marker
+        raw_journal = json.loads((Path(spool) / "instances" / project["instance_id"] / "jobs"
+                                  / f"{marker_id}.json").read_text(encoding="utf-8"))
+        assert raw_journal["artifact_producer"] == {
+            "version": 1, "kind": "binary", "artifact_ids": [artifact_id]}, raw_journal
+        reconnected.tool("forget_job", {"target": project, "job_id": marker_id}, error=True)
         jobs = reconnected.tool("list_jobs", {"target": project})["jobs"]
         assert {job["job_id"] for job in jobs} >= {identifier, completed_id, expired_id, failed_id}, jobs
         reconnected.tool("forget_job", {"target": project, "job_id": completed_id})
@@ -344,25 +759,26 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-runtime-") as temporary:
         scratch = Path(temporary)
         spool = scratch / "bridge"
-        with start_host(reaper, scratch / "first", spool) as (first_process, track_guid):
+        with launch_host(reaper, scratch / "first", spool) as first_host:
             with client(binary, spool) as mcp:
-                first = until(lambda: only_instance(mcp))
-                project = exercise_identity(mcp, first, track_guid)
+                first, startup_project = verified_mcp_target(mcp, first_host)
+                project = exercise_identity(mcp, first, first_host.ready)
+                assert project == startup_project
                 exercise_values(mcp, project)
-                exercise_resources(mcp, project, track_guid)
+                exercise_resources(mcp, project, first_host.ready)
                 old_handle, = execute(mcp, project, "return function() return 'old session' end")["values"]
             lost = exercise_jobs(binary, spool, project)
-            with start_host(reaper, scratch / "second", spool) as (_, second_track_guid):
+            with launch_host(reaper, scratch / "second", spool) as second_host:
                 with client(binary, spool) as mcp:
-                    second = until(lambda: only_instance(mcp, {first['instance_id']}))
+                    second, _ = verified_mcp_target(mcp, second_host)
                     second_target = {"instance_id": second["instance_id"]}
                     assert second["session_id"] != first["session_id"], (first, second)
                     mcp.tool("inspect_tracks", {}, error=True)
                     second_tracks = mcp.tool("inspect_tracks", {"target": second_target})["tracks"]
-                    assert [row["track_guid"] for row in second_tracks] == [second_track_guid], second_tracks
+                    assert [row["track_guid"] for row in second_tracks] == [second_host.ready], second_tracks
                     assert mcp.tool("get_project_name", {"target": project})["name"] == "first.rpp"
-                    first_process.kill()
-                    first_process.wait(timeout=5)
+                    first_host.process.kill()
+                    first_host.process.wait(timeout=5)
                     recovered = mcp.tool("get_job", {"target": second_target, "job_id": lost})["job"]
                     if os.path.isfile("/proc/self/stat"):
                         assert recovered["state"] == "lost", recovered

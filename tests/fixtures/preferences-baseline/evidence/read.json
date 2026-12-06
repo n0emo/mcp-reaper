@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "read",
+  "key": "fixture.runtime",
+  "native_name": "TEST_ONLY_bool",
+  "provider": "core",
+  "provider_version": "fixture-7.86",
+  "profile_id": "fixture-profile",
+  "inventory_revision": "fixture-inventory",
+  "observer": "fixture-operator",
+  "observed_at": "2026-12-05T10:01:00Z",
+  "run_id": "baseline-read-1",
+  "procedure": {
+    "name": "Read the exact reviewed baseline",
+    "steps": [
+      {
+        "action": "Read the registered key with the production getter",
+        "observation": "The getter succeeds",
+        "at": "2026-12-05T10:01:00Z"
+      },
+      {
+        "action": "Compare typed and raw text with the reviewed baseline",
+        "observation": "The typed value is boolean false and raw text is 0",
+        "at": "2026-12-05T10:01:10Z"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "kind": "success",
+      "value": true,
+      "at": "2026-12-05T10:01:00Z"
+    },
+    {
+      "kind": "raw_text",
+      "value": "0",
+      "at": "2026-12-05T10:01:00Z"
+    },
+    {
+      "kind": "typed_value",
+      "value": {
+        "type": "boolean",
+        "value": false
+      },
+      "at": "2026-12-05T10:01:10Z"
+    }
+  ]
+}

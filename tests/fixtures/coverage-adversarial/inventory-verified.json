@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "inventory": {
+    "revision": "{AAAAAAAA-0000-0000-0000-000000000002}",
+    "previous_revision": null,
+    "captured_unix_ms": 1767268800000,
+    "reaper_build": "7.86/fixture",
+    "platform": "Linux x86_64",
+    "architecture": "x86_64",
+    "lua_version": "Lua 5.4",
+    "bridge_version": "0.1.5",
+    "counts": {
+      "apis": 1,
+      "actions": 0,
+      "extensions": 0
+    }
+  },
+  "catalogs": {
+    "apis": {
+      "reaper.GetAppVersion": {
+        "namespace": "reaper",
+        "name": "GetAppVersion",
+        "provider": "reaper",
+        "signature": "string reaper.GetAppVersion()",
+        "provenance": {
+          "source": "runtime",
+          "reaper_build": "7.86/fixture",
+          "help_build": null,
+          "digest": null,
+          "help_path": null
+        },
+        "available": true,
+        "callable": true,
+        "call_limitation": null,
+        "arguments": null,
+        "returns": null,
+        "parameters": [],
+        "results": [],
+        "object": "application",
+        "operation": "read",
+        "contexts": [
+          "default"
+        ],
+        "deprecated": null,
+        "examples": [],
+        "signature_discrepancies": [],
+        "adapter": null
+      }
+    },
+    "actions": {},
+    "extensions": {}
+  },
+  "qualification": {
+    "revision": "{AAAAAAAA-0000-0000-0000-000000000002}",
+    "reaper_build": "7.86/fixture",
+    "platform": "Linux x86_64",
+    "architecture": "x86_64",
+    "lua_version": "Lua 5.4",
+    "bridge_version": "0.1.5",
+    "counts": {
+      "apis": 1,
+      "actions": 0,
+      "extensions": 0
+    },
+    "providers": [],
+    "manifests": [],
+    "manifest_errors": []
+  },
+  "help": null
+}

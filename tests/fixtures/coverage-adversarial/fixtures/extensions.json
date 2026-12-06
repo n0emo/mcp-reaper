@@ -1,0 +1,7 @@
+{
+  "fixture": "extensions",
+  "project": "fixture.rpp",
+  "providers": [
+    "sws"
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "python_observer": "tests/fixtures/mcp-clients/python/observer.py",
+  "python_runner": "tests/fixtures/mcp-clients/python/runner.py",
+  "typescript_runner": "tests/fixtures/mcp-clients/typescript/runner.mjs",
+  "pins": {
+    "python": "1.30.0",
+    "typescript": "1.32.2"
+  },
+  "cases": [
+    {
+      "name": "correlated_ping_response_is_not_a_cancellation_reply",
+      "test_ids": [987654321],
+      "expected_ids": [100],
+      "events": [
+        {"kind": "response", "id": 100}
+      ],
+      "reply_observed": false,
+      "required_ping_correlated": true
+    },
+    {
+      "name": "unsolicited_unknown_cancellation_reply",
+      "test_ids": [987654321],
+      "expected_ids": [100],
+      "events": [
+        {"kind": "response", "id": 100},
+        {"kind": "response", "id": 987654321}
+      ],
+      "reply_observed": true
+    },
+    {
+      "name": "duplicate_unknown_cancellation_reply",
+      "test_ids": [987654321],
+      "expected_ids": [100],
+      "events": [
+        {"kind": "response", "id": 100},
+        {"kind": "response", "id": 987654321},
+        {"kind": "response", "id": 987654321}
+      ],
+      "reply_observed": true
+    },
+    {
+      "name": "completed_cancellation_reply",
+      "test_ids": [1],
+      "expected_ids": [100],
+      "events": [
+        {"kind": "response", "id": 100},
+        {"kind": "response", "id": 1}
+      ],
+      "reply_observed": true
+    },
+    {
+      "name": "unsolicited_error_for_cancellation_id",
+      "test_ids": [2],
+      "expected_ids": [100],
+      "events": [
+        {"kind": "response", "id": 100},
+        {"kind": "error", "id": 2}
+      ],
+      "reply_observed": true
+    }
+  ]
+}

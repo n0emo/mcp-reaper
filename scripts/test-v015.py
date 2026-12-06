@@ -148,7 +148,7 @@ def api(mcp, target, name, *args, error=False):
         return result["values"]
 
 
-def exercise_adapters(mcp, target, track, scratch, expected_providers):
+def exercise_adapters(mcp, target, track, scratch, expected_providers, instance):
     file = scratch / "signal.wav"
     with wave.open(str(file), "wb") as waveform:
         waveform.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
@@ -180,6 +180,49 @@ def exercise_adapters(mcp, target, track, scratch, expected_providers):
                                      "expected_revision": revision(mcp, target)})
         api(mcp, target, "GetAudioAccessorStartTime", accessor, error=True)
         mcp.tool("release_resource", {"target": target, "handle": buffer["value"]})
+
+    # A preflight failure must make zero calls to the native data operation, and a
+    # successful owned constructor must acquire exactly one destructor call.
+    execute(mcp, target, """
+        local original = reaper.GetAudioAccessorSamples
+        local calls = 0
+        reaper.__mcp_original_samples = original
+        reaper.GetAudioAccessorSamples = function(...)
+            calls = calls + 1
+            reaper.SetExtState('mcp-v015-test', 'sample-calls', tostring(calls), false)
+            return original(...)
+        end
+        local destroy, destroyed = reaper.DestroyAudioAccessor, 0
+        reaper.__mcp_original_destroy = destroy
+        reaper.DestroyAudioAccessor = function(...)
+            destroyed = destroyed + 1
+            reaper.SetExtState('mcp-v015-test', 'destroy-calls', tostring(destroyed), false)
+            return destroy(...)
+        end
+        reaper.SetExtState('mcp-v015-test', 'sample-calls', '0', false)
+        reaper.SetExtState('mcp-v015-test', 'destroy-calls', '0', false)
+    """)
+    owner = mcp.tool("resolve_resource", {"target": target, "kind": "track", "guid": track})["resource"]["handle"]
+    checked, = api(mcp, target, "CreateTrackAudioAccessor", value("handle", owner))
+    buffer, = api(mcp, target, "new_array", value("integer", "16"))
+    start = value("float", struct.pack(">d", 0.05).hex())
+    oversized = [checked, 44100, 1, start, 262144, buffer]
+    api(mcp, target, "GetAudioAccessorSamples", *oversized, error=True)
+    assert execute(mcp, target, "return reaper.GetExtState('mcp-v015-test', 'sample-calls')") == [
+        value("string", "0")]
+    accepted = [checked, 44100, 1, start, 16, buffer]
+    assert api(mcp, target, "GetAudioAccessorSamples", *accepted) == [value("integer", "1")]
+    assert execute(mcp, target, "return reaper.GetExtState('mcp-v015-test', 'sample-calls')") == [
+        value("string", "1")]
+    mcp.tool("release_resource", {"target": target, "handle": checked["value"]})
+    mcp.tool("release_resource", {"target": target, "handle": checked["value"]}, error=True)
+    assert execute(mcp, target, "return reaper.GetExtState('mcp-v015-test', 'destroy-calls')") == [
+        value("string", "1")]
+    execute(mcp, target, """
+        reaper.GetAudioAccessorSamples = reaper.__mcp_original_samples
+        reaper.DestroyAudioAccessor = reaper.__mcp_original_destroy
+        reaper.__mcp_original_samples, reaper.__mcp_original_destroy = nil, nil
+    """)
     if execute(mcp, target, "return reaper.APIExists('SNM_CreateFastString')") == [value("boolean", True)]:
         handle, = api(mcp, target, "SNM_CreateFastString", "before")
         assert handle["value"]["kind"] == "sws.fast_string", handle
@@ -207,7 +250,13 @@ def exercise_adapters(mcp, target, track, scratch, expected_providers):
 
         observed = runtime.until(terminal)
         assert observed["state"] == "completed", observed
-        print("Verified native ReaImGui size callback invocation and detach.")
+        journal = Path(instance["spool_directory"]) / "callback-observations" / (identifier + ".json")
+        assert journal.is_file(), journal
+        events = [row["event"] for row in json.loads(journal.read_text(encoding="utf-8"))["events"]]
+        assert events[0] == "constructed" and "registered" in events and "invoked" in events, events
+        assert "detached_once" in events and "quiescent_after_detach" in events, events
+        assert "completed" in events and events[-1] in ("completed", "exit_guard"), events
+        print("Verified native ReaImGui size callback registration, invocation, detach and quiescence.")
 
 
 def exercise_actions(mcp, target, track, scratch, expected_providers):
@@ -244,8 +293,19 @@ def exercise_actions(mcp, target, track, scratch, expected_providers):
     """)
     if inline["type"] == "integer" and int(inline["value"]) > 0:
         inline = {"target": target, "section": 32062, "command": int(inline["value"])}
-        assert mcp.tool("get_action_state", inline)["action"]["dispatch_route"] == "unsupported"
+        rejected = mcp.tool("get_action_state", inline)["action"]
+        assert rejected["dispatch_route"] == "unsupported" and not rejected["available_context"], rejected
+        assert rejected["context"]["state"] == "unavailable"
+        assert rejected["context"]["reason"] == "unqualified_route"
+        assert rejected["context"]["context_revision"] is None
         mcp.tool("run_action", {**inline, "expected_revision": revision(mcp, target)}, error=True)
+        unpinned = mcp.tool("get_action_state", {"section": 32062, "command": int(inline["value"])})["action"]
+        assert not unpinned["available_context"] and unpinned["context"]["context_revision"] is None, unpinned
+        no_project = mcp.tool("get_action_state", {"target": {"instance_id": target["instance_id"]},
+                                                   "section": 32062, "command": int(inline["value"])})["action"]
+        assert not no_project["available_context"] and no_project["context"]["context_revision"] is None, no_project
+        mcp.tool("run_action", {"section": 32062, "command": int(inline["value"]),
+                               "expected_revision": revision(mcp, target)}, error=True)
 
     explorer = {"target": target, "section": "media_explorer", "command": 42026}
     before = mcp.tool("get_action_state", explorer)["action"]
@@ -331,7 +391,7 @@ def main():
                 target = {**instance, "project_id": project["project_id"]}
                 grouped, completed = exercise_edits(mcp, target, track)
                 exercise_timeout(binary, spool, target)
-                exercise_adapters(mcp, target, track, scratch, expected_providers)
+                exercise_adapters(mcp, target, track, scratch, expected_providers, first)
                 exercise_actions(mcp, target, track, scratch, expected_providers)
                 exercise_reload(mcp, target, first, scratch, grouped, completed, spool)
     print("Verified journaled edit recovery, grouped undo, native sample buffers and section-specific MIDI actions.")

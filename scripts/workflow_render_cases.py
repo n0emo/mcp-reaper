@@ -8,6 +8,11 @@ import struct
 import time
 
 
+RENDER_CROSSINGS = 220
+# Counting positive-going transitions over a half-second slice can miss one at an endpoint.
+RENDER_CROSSINGS_TOLERANCE = 1
+
+
 def decode(node):
     """Decode the subset of wire v1 used by analysis metrics and artifact metadata."""
     kind = node["type"]
@@ -43,7 +48,7 @@ def completed(mcp, host, job_id):
 
 
 def wave_samples(data):
-    """Read the rendered mono RIFF/WAVE PCM or float samples independently of REAPER."""
+    """Decode RIFF/WAVE PCM or float samples and the actual container geometry."""
     assert data[:4] == b"RIFF" and data[8:12] == b"WAVE", data[:16]
     chunks = {}
     offset = 12
@@ -53,16 +58,20 @@ def wave_samples(data):
         offset += 8 + size + size % 2
     fmt = chunks[b"fmt "]
     format_id, channels, rate, _, _, bits = struct.unpack_from("<HHIIHH", fmt)
-    assert rate == 44100 and channels == 1, (rate, channels)
+    assert rate > 0 and channels > 0, (rate, channels)
     if format_id == 0xFFFE:
         format_id, = struct.unpack_from("<H", fmt, 24)
     wave = chunks[b"data"]
     if format_id == 3:
-        return [v for v, in struct.iter_unpack({32: "<f", 64: "<d"}[bits], wave)]
-    assert format_id == 1 and bits in (16, 24, 32), fmt
-    width = bits // 8
-    return [int.from_bytes(wave[i:i+width], byteorder="little", signed=True) / (1 << (bits - 1))
-            for i in range(0, len(wave), width)]
+        samples = [v for v, in struct.iter_unpack({32: "<f", 64: "<d"}[bits], wave)]
+    else:
+        assert format_id == 1 and bits in (16, 24, 32), fmt
+        width = bits // 8
+        assert len(wave) % width == 0, "Incomplete PCM sample"
+        samples = [int.from_bytes(wave[i:i+width], byteorder="little", signed=True) / (1 << (bits - 1))
+                   for i in range(0, len(wave), width)]
+    assert len(samples) % channels == 0, "Incomplete WAV frame"
+    return samples, rate, channels
 
 
 def exercise_render_analysis(mcp, reaper, scratch, track_guid, take_guid):
@@ -119,7 +128,15 @@ def exercise_render_analysis(mcp, reaper, scratch, track_guid, take_guid):
     interrupted = wait_job(mcp, reaper, interrupted_id, lambda record: record["state"] == "failed")
     assert "revision" in interrupted["error"] and not interrupted.get("cleanup_error"), interrupted
 
-    exercise_render(mcp, reaper, scratch)
+    render = exercise_render(mcp, reaper, scratch)
+    return {
+        "analysis": {"frames": analysis["frames"], "channels": analysis["channels"],
+                     "bins": len(spans), "signal_stage": analysis["signal_stage"],
+                     "metric": {key: metric[key] for key in ("peak", "rms", "dc_offset", "clipped_samples")}},
+        "multichannel": {"frames": multichannel["frames"], "channels": multichannel["channels"],
+                         "bins": multichannel["bins"]},
+        "render": render,
+    }
 
 
 def live_render_worker(scratch):
@@ -184,12 +201,13 @@ def exercise_render(mcp, reaper, scratch):
     assert artifact["bytes"] == len(data) and artifact["path"] == str(path), artifact
     assert artifact["channels"] == 1 and artifact["sample_rate"] == 44100 and abs(artifact["length_seconds"] - 1) < 0.0001
     assert artifact["sha256"] == hashlib.sha256(data).hexdigest()
-    samples = wave_samples(data)
-    assert len(samples) == 44100, len(samples)
+    samples, rate, channels = wave_samples(data)
+    frames = len(samples) // channels
+    assert (frames, rate, channels) == (44100, 44100, 1), (frames, rate, channels)
     middle = samples[11025:33075]
     peak = max(map(abs, middle))
     crossings = sum(a <= 0 < b for a, b in zip(middle, middle[1:]))
-    assert 0.04 < peak < 0.8 and abs(crossings - 220) <= 1, (peak, crossings)
+    assert 0.04 < peak < 0.8 and abs(crossings - RENDER_CROSSINGS) <= RENDER_CROSSINGS_TOLERANCE, (peak, crossings)
     capture = bytearray()
     while len(capture) < len(data):
         row = mcp.tool("read_render_artifact", {"artifact_id": artifact["artifact_id"],
@@ -235,3 +253,7 @@ def exercise_render(mcp, reaper, scratch):
             raise AssertionError(f"Native render process group {worker_group} survived confirmed cancellation")
     assert not (output / "cancelled.wav").exists(), "Cancelled render published a partial output"
     print("Verified pre-FX samples, peak/RMS/waveform bins, render SHA-256, independent WAV decoding, chunk reads and cancellation.")
+    return {"artifact_id": artifact["artifact_id"], "sha256": artifact["sha256"], "bytes": len(data),
+             "frames": frames, "sample_rate_hz": rate, "channels": channels,
+             "peak": peak, "zero_crossings": crossings,
+            "reassembled_bytes": len(capture), "cancelled_output_absent": True}
