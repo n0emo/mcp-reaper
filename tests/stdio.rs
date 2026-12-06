@@ -12,6 +12,9 @@ const TRACK_GUID: &str = "{D49FCA96-4D05-4EDF-9811-48B52D059C16}";
 const ITEM_GUID: &str = "{A4911C1C-7BF8-489C-B1E4-D8ACE7820321}";
 const TAKE_GUID: &str = "{31B38869-A542-4621-BFDB-278A9C5E6CCA}";
 const REVISION: &str = "midi-revision-1";
+const TOOL_TEXT_LIMIT: usize = 131_072;
+const EDIT_OUTCOME_UNCERTAIN: &str =
+    " The edit may have been applied. Check the project before retrying.";
 
 #[test]
 fn lists_tools_and_round_trips_inspection_and_edits() {
@@ -3456,6 +3459,491 @@ fn targeted_reads_do_not_reconcile_another_project() {
     assert!(!fixture.staged_directory.join("record.json").exists());
 }
 
+#[test]
+fn bounds_bridge_failure_text_to_the_published_diagnostic_limit() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        move || {
+            send_bridge_response(
+                &spool,
+                "get_project_name\n",
+                &format!("error\n{}", "x".repeat(TOOL_TEXT_LIMIT + 1024)),
+            );
+        }
+    });
+    let replies = run_server(
+        &spool,
+        "3000",
+        &[tool_call(1, "get_project_name", &json!({}))],
+    );
+    worker.join().unwrap();
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["content"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        TOOL_TEXT_LIMIT
+    );
+    assert!(result.get("structuredContent").is_none());
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn rejects_a_crlf_bridge_reply_without_relaxing_binary_line_framing() {
+    // The real Lua bridge opens the reply in binary mode and writes `ok\n`.
+    // A CRLF status line means a text-mode writer, which must not be accepted
+    // by trimming it: that would change the published bridge wire contract.
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        move || send_bridge_response(&spool, "get_project_name\n", "ok\r\nName\r\n")
+    });
+    let replies = run_server(
+        &spool,
+        "3000",
+        &[tool_call(1, "get_project_name", &json!({}))],
+    );
+    worker.join().unwrap();
+    let result = &replies[0]["result"];
+    assert_eq!(result["isError"], true);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("invalid bridge response"), "{text}");
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn cleans_an_unpublished_bridge_reply_after_a_timeout() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        move || {
+            let started = Instant::now();
+            loop {
+                if let Ok(files) = fs::read_dir(&spool) {
+                    for file in files {
+                        let path = file.unwrap().path();
+                        if path.extension().is_some_and(|ext| ext == "req") {
+                            fs::write(path.with_extension("reply"), b"partial").unwrap();
+                            return;
+                        }
+                    }
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(3),
+                    "missing request"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    });
+    let replies = run_server(
+        &spool,
+        "500",
+        &[tool_call(1, "get_project_name", &json!({}))],
+    );
+    worker.join().unwrap();
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(
+        fs::read_dir(spool).unwrap().next().is_none(),
+        "the client abandoned an unpublished bridge reply in its spool"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn instance_registry_prefers_the_primary_manifest_and_uses_a_replace_backup() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    private_directory(&spool);
+    private_directory(&spool.join("instances"));
+    let heartbeat = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let manifest = |id: &str, heartbeat: u64| {
+        json!({
+            "instance_id": id, "session_id": format!("session-{id}"),
+            "heartbeat_unix_ms": heartbeat, "reaper_version": "7.86",
+            "bridge_version": "0.1.5"
+        })
+    };
+    // The newer stopped manifest wins over its still-live previous copy.
+    fs::write(
+        spool.join("instances/primary.json"),
+        manifest("primary", 0).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        spool.join("instances/primary.json.previous"),
+        manifest("primary", heartbeat).to_string(),
+    )
+    .unwrap();
+    // A Windows atomic replace briefly exposes only the backup manifest.
+    let destination = spool.join("instances/fallback");
+    private_directory(&destination);
+    fs::write(
+        spool.join("instances/fallback.json.previous"),
+        manifest("fallback", heartbeat).to_string(),
+    )
+    .unwrap();
+    for (id, primary) in [
+        ("bad-json", "{".to_owned()),
+        ("wrong-id", manifest("other", heartbeat).to_string()),
+    ] {
+        fs::write(spool.join("instances").join(format!("{id}.json")), primary).unwrap();
+        fs::write(
+            spool.join("instances").join(format!("{id}.json.previous")),
+            manifest(id, heartbeat).to_string(),
+        )
+        .unwrap();
+    }
+    let locked_primary = spool.join("instances/locked.json");
+    fs::write(&locked_primary, manifest("locked", heartbeat).to_string()).unwrap();
+    fs::write(
+        spool.join("instances/locked.json.previous"),
+        manifest("locked", heartbeat).to_string(),
+    )
+    .unwrap();
+    use std::os::windows::fs::OpenOptionsExt;
+    let _locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(locked_primary)
+        .unwrap();
+    let worker = thread::spawn({
+        let destination = destination.clone();
+        move || {
+            let request = format!(
+                "v013_json\n{}\n",
+                json!({
+                    "tool": "legacy_dispatch",
+                    "arguments": {"request": "get_project_name\n"},
+                    "target": {"instance_id": "fallback"}
+                })
+            );
+            reply_to_request(&destination, &request, "Backup.rpp\n");
+        }
+    });
+    let replies = run_server(
+        &spool,
+        "3000",
+        &[
+            tool_call(1, "list_instances", &json!({})),
+            tool_call(
+                2,
+                "get_project_name",
+                &json!({"target": {"instance_id": "fallback"}}),
+            ),
+        ],
+    );
+    worker.join().unwrap();
+    let discovery = &replies[0]["result"]["structuredContent"];
+    let instances = discovery["instances"].as_array().unwrap();
+    assert_eq!(instances.len(), 2, "{discovery}");
+    assert_eq!(instances[0]["instance_id"], "fallback");
+    assert_eq!(instances[0]["available"], true);
+    assert_eq!(instances[1]["instance_id"], "primary");
+    assert_eq!(instances[1]["available"], false);
+    assert_eq!(discovery["selected_instance_id"], "fallback");
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["name"],
+        "Backup.rpp\n"
+    );
+    assert!(fs::read_dir(&destination).unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn instance_registry_requires_the_unix_primary_even_with_a_fresh_backup() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    private_directory(&spool);
+    let instances = spool.join("instances");
+    private_directory(&instances);
+    let heartbeat = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    fs::write(
+        instances.join("backup.json.previous"),
+        json!({
+            "instance_id": "backup", "session_id": "session", "heartbeat_unix_ms": heartbeat,
+            "reaper_version": "7.86", "bridge_version": "0.1.5"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let replies = run_server(
+        &spool,
+        "1000",
+        &[tool_call(1, "list_instances", &json!({}))],
+    );
+    assert_eq!(
+        replies[0]["result"]["structuredContent"]["instances"],
+        json!([])
+    );
+}
+
+#[test]
+fn validates_legacy_outputs_and_preserves_post_dispatch_uncertainty() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let notes_arguments = json!({
+        "item_guid": ITEM_GUID,
+        "notes": [{
+            "pitch": 60, "velocity": 99, "channel": 1,
+            "start_beat": 0, "duration_beats": 0.5
+        }]
+    });
+    let notes_request = format!("create_midi_notes\n{ITEM_GUID}\n60\t99\t1\t0e0\t5e-1\n");
+    let mut oversized_invalid = serde_json::Map::new();
+    oversized_invalid.insert("item_guid".into(), json!(ITEM_GUID));
+    oversized_invalid.insert("inserted_count".into(), json!(1));
+    oversized_invalid.insert("k".repeat(TOOL_TEXT_LIMIT + 2048), json!(true));
+    let oversized_invalid = Value::Object(oversized_invalid).to_string();
+    let worker = thread::spawn({
+        let spool = spool.clone();
+        move || {
+            reply_to_request(&spool, "inspect_tracks\n", "not-json");
+            reply_to_request(&spool, "inspect_tracks\n", "[]");
+            reply_to_request(
+                &spool,
+                "inspect_tracks\n",
+                &json!({"tracks": "not-an-array"}).to_string(),
+            );
+            reply_to_request(
+                &spool,
+                &format!("create_midi_item\n{TRACK_GUID}\t0\t1\n"),
+                "not-json",
+            );
+            reply_to_request(
+                &spool,
+                &notes_request,
+                &json!({"item_guid": ITEM_GUID, "inserted_count": 0}).to_string(),
+            );
+            reply_to_request(&spool, &notes_request, &oversized_invalid);
+            reply_to_request(
+                &spool,
+                &notes_request,
+                &json!({"item_guid": ITEM_GUID, "inserted_count": 1}).to_string(),
+            );
+            reply_to_request(&spool, "get_project_name\n", "{not-json}\n");
+        }
+    });
+    let replies = run_server(
+        &spool,
+        "3000",
+        &[
+            tool_call(1, "inspect_tracks", &json!({})),
+            tool_call(2, "inspect_tracks", &json!({})),
+            tool_call(3, "inspect_tracks", &json!({})),
+            tool_call(
+                4,
+                "create_midi_item",
+                &json!({"track_guid": TRACK_GUID, "start_seconds": 0, "length_seconds": 1}),
+            ),
+            tool_call(5, "create_midi_notes", &notes_arguments),
+            tool_call(6, "create_midi_notes", &notes_arguments),
+            tool_call(7, "create_midi_notes", &notes_arguments),
+            tool_call(8, "get_project_name", &json!({})),
+        ],
+    );
+    worker.join().unwrap();
+    let text = |index: usize| {
+        replies[index]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+    };
+
+    for index in [0, 1] {
+        assert_eq!(replies[index]["result"]["isError"], true);
+        assert!(
+            text(index).contains("Invalid JSON object from the REAPER bridge."),
+            "{index}: {}",
+            text(index)
+        );
+        assert!(!text(index).contains("The edit may have been applied"));
+        assert!(replies[index]["result"].get("structuredContent").is_none());
+    }
+
+    assert_eq!(replies[2]["result"]["isError"], true);
+    assert!(
+        text(2).contains("Invalid result from the REAPER bridge"),
+        "{}",
+        text(2)
+    );
+    assert!(!text(2).contains("The edit may have been applied"));
+    assert!(replies[2]["result"].get("structuredContent").is_none());
+
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert!(
+        text(3).contains("Invalid JSON object from the REAPER bridge."),
+        "{}",
+        text(3)
+    );
+    assert!(text(3).ends_with(EDIT_OUTCOME_UNCERTAIN), "{}", text(3));
+    assert_eq!(text(3).matches(EDIT_OUTCOME_UNCERTAIN).count(), 1);
+    assert!(replies[3]["result"].get("structuredContent").is_none());
+
+    assert_eq!(replies[4]["result"]["isError"], true);
+    assert!(
+        text(4).contains("Invalid result from the REAPER bridge"),
+        "{}",
+        text(4)
+    );
+    assert!(text(4).ends_with(EDIT_OUTCOME_UNCERTAIN), "{}", text(4));
+    assert_eq!(text(4).matches(EDIT_OUTCOME_UNCERTAIN).count(), 1);
+    assert!(replies[4]["result"].get("structuredContent").is_none());
+
+    assert_eq!(replies[5]["result"]["isError"], true);
+    assert_eq!(text(5).chars().count(), TOOL_TEXT_LIMIT);
+    assert!(text(5).ends_with(EDIT_OUTCOME_UNCERTAIN), "{}", text(5));
+    assert_eq!(text(5).matches(EDIT_OUTCOME_UNCERTAIN).count(), 1);
+    assert!(replies[5]["result"].get("structuredContent").is_none());
+
+    assert!(
+        replies[6]["result"].get("isError").is_none(),
+        "{:?}",
+        replies[6]
+    );
+    assert_eq!(
+        replies[6]["result"]["structuredContent"],
+        json!({"item_guid": ITEM_GUID, "inserted_count": 1})
+    );
+    assert!(
+        replies[7]["result"].get("isError").is_none(),
+        "{:?}",
+        replies[7]
+    );
+    assert_eq!(
+        replies[7]["result"]["structuredContent"]["name"], "{not-json}\n",
+        "legacy project-name responses remain plain text"
+    );
+    assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[cfg(windows)]
+fn windows_acl(path: &Path, arguments: &[&str]) -> Vec<u8> {
+    let output = Command::new("icacls")
+        .arg(path)
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+#[cfg(windows)]
+#[test]
+fn fresh_windows_bridge_spool_creates_private_intermediate_directories() {
+    let temp = TemporaryDirectory::new();
+    windows_acl(&temp.0, &["/grant", "*S-1-1-0:(OI)(CI)RX"]);
+    let intermediate = temp.0.join("new-home");
+    let spool = intermediate.join("bridge");
+    assert!(!intermediate.exists());
+
+    let list = tool_call(1, "list_instances", &json!({}));
+    let fresh = run_server(&spool, "1000", std::slice::from_ref(&list));
+    assert_eq!(
+        fresh[0]["result"]["structuredContent"]["instances"],
+        json!([])
+    );
+    assert!(spool.is_dir());
+    // Both newly created directories validate as private even though their
+    // ancestor explicitly grants inheritance to Everyone.
+    let parent = run_server(&intermediate, "1000", &[list]);
+    assert_eq!(
+        parent[0]["result"]["structuredContent"]["instances"],
+        json!([])
+    );
+    let inherited = spool.join("inherited");
+    fs::create_dir(&inherited).unwrap();
+    let child = run_server(
+        &inherited,
+        "1000",
+        &[tool_call(1, "list_instances", &json!({}))],
+    );
+    assert_eq!(
+        child[0]["result"]["structuredContent"]["instances"],
+        json!([])
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn unsafe_windows_bridge_spool_is_rejected_without_rewriting_acl() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("already-present");
+    fs::create_dir(&spool).unwrap();
+    fs::write(spool.join("sentinel"), b"keep original bytes").unwrap();
+    windows_acl(&spool, &["/grant", "*S-1-1-0:(OI)(CI)RX"]);
+    let original = windows_acl(&spool, &[]);
+
+    let replies = run_server(
+        &spool,
+        "100",
+        &[
+            tool_call(1, "list_instances", &json!({})),
+            tool_call(2, "get_project_name", &json!({})),
+        ],
+    );
+    for reply in &replies {
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "{reply}");
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("private ACL"),
+            "{reply}"
+        );
+    }
+    assert_eq!(windows_acl(&spool, &[]), original);
+    assert_eq!(
+        fs::read(spool.join("sentinel")).unwrap(),
+        b"keep original bytes"
+    );
+    assert_eq!(fs::read_dir(&spool).unwrap().count(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn core_first_windows_spool_creation_does_not_follow_an_intermediate_junction() {
+    let temp = TemporaryDirectory::new();
+    let destination = temp.0.join("outside");
+    fs::create_dir(&destination).unwrap();
+    let junction = temp.0.join("junction");
+    let status = Command::new("cmd")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&destination)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let replies = run_server(
+        &junction.join("missing").join("bridge"),
+        "1000",
+        &[tool_call(1, "list_instances", &json!({}))],
+    );
+    fs::remove_dir(&junction).unwrap();
+    assert_eq!(replies[0]["result"]["isError"], true, "{replies:?}");
+    assert!(!destination.join("missing").exists());
+}
+
 fn private_directory(path: &Path) {
     fs::create_dir(path).unwrap();
     #[cfg(unix)]
@@ -3558,7 +4046,17 @@ impl TemporaryDirectory {
             "mcp-reaper-test-{}-{nonce}-{id}",
             std::process::id()
         ));
+        #[cfg(not(windows))]
         fs::create_dir(&path).unwrap();
+        #[cfg(windows)]
+        {
+            let replies = run_server(&path, "1000", &[tool_call(1, "list_instances", &json!({}))]);
+            assert_eq!(
+                replies[0]["result"]["structuredContent"]["instances"],
+                json!([])
+            );
+            assert!(path.is_dir());
+        }
         Self(path)
     }
 }

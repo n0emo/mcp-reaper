@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 import traceback
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,7 +127,34 @@ def _wait_file(path, timeout=5.0):
     _assert(_wait_until(lambda: Path(path).exists(), timeout), f"fake child did not create {path}")
 
 
+def _python_executable():
+    """Use the base interpreter on Windows so the owned PID is not a venv shim."""
+    if os.name == "nt":
+        return getattr(sys, "_base_executable", None) or sys.executable
+    return sys.executable
+
+
 def _pid_alive(pid):
+    if os.name == "nt":
+        # os.kill(pid, 0) terminates a process on Windows instead of probing it.
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+            kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+            handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: exists
+            try:
+                return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+            finally:
+                kernel32.CloseHandle(handle)
+        except (AttributeError, OSError):
+            return False
     try:
         os.kill(pid, 0)
         return True
@@ -174,7 +202,8 @@ class Case:
 
     def launch_fake(self, name, *arguments):
         directory = self.directory(name)
-        command = [sys.executable, str(FAKE_CHILD), "hold", "--dir", str(directory), *arguments]
+        command = [_python_executable(), str(FAKE_CHILD), "hold", "--dir", str(directory),
+                   *arguments]
         manager = self.h.common.run_process(
             command,
             stdout=subprocess.DEVNULL,
@@ -188,7 +217,8 @@ class Case:
 
     def launch_decoy(self, name, *arguments):
         directory = self.directory(name)
-        command = [sys.executable, str(FAKE_CHILD), "hold", "--dir", str(directory), *arguments]
+        command = [_python_executable(), str(FAKE_CHILD), "hold", "--dir", str(directory),
+                   *arguments]
         options = {
             "stdin": subprocess.DEVNULL,
             "stdout": subprocess.DEVNULL,
@@ -867,7 +897,11 @@ def owned_process_deadline_and_grace(case):
     _assert(value is not None and elapsed < 1.5, (value, elapsed))
     natural = owned.terminate(grace_seconds=0.5)
     _assert(natural["cleanup"] == "confirmed", natural)
-    _assert(natural["term_sent"] is False and natural["kill_sent"] is False, natural)
+    if owned.scope == "windows_job_object":
+        # Job objects have no TERM/KILL grace sequence; cleanup is atomic.
+        _assert(natural["scope"] == "windows_job_object", natural)
+    else:
+        _assert(natural["term_sent"] is False and natural["kill_sent"] is False, natural)
     _assert(natural["exit_code"] == 0, natural)
 
     graceful, _ = case.launch_fake("graceful")
@@ -884,9 +918,13 @@ def owned_process_deadline_and_grace(case):
     disposition = graceful.terminate(grace_seconds=1.0)
     total = time.monotonic() - started
     _assert(disposition["cleanup"] == "confirmed", disposition)
-    _assert(disposition["term_sent"] is True, disposition)
-    _assert(disposition["kill_sent"] is False, disposition)
-    _assert(disposition["exit_code"] == 0, disposition)
+    if graceful.scope == "windows_job_object":
+        _assert(disposition["term_sent"] or disposition["kill_sent"], disposition)
+        _assert(disposition["exit_code"] != 0, disposition)
+    else:
+        _assert(disposition["term_sent"] is True, disposition)
+        _assert(disposition["kill_sent"] is False, disposition)
+        _assert(disposition["exit_code"] == 0, disposition)
     _assert(total >= 0.09, total)
     _assert(disposition["elapsed_ms"] <= 1500, disposition)
     _assert(term_started >= started, "termination timing was not monotonic")
@@ -906,12 +944,59 @@ def owned_process_deadline_and_grace(case):
     disposition = monotonic.terminate(grace_seconds=0.15)
     total = time.monotonic() - started
     _assert(disposition["cleanup"] == "confirmed", disposition)
-    _assert(disposition["kill_sent"] is True, disposition)
+    if monotonic.scope == "windows_job_object":
+        _assert(disposition["term_sent"] or disposition["kill_sent"], disposition)
+    else:
+        _assert(disposition["kill_sent"] is True, disposition)
     _assert(disposition["exit_code"] != 0, disposition)
     _assert(watchdog_elapsed >= 0.10, watchdog_elapsed)
     # The 250 ms spent after readiness must not count against the watchdog.
-    _assert(total >= 0.20, total)
+    if monotonic.scope == "windows_job_object":
+        # A job object terminates immediately; only the watchdog interval and
+        # call overhead remain.
+        _assert(total >= 0.10, total)
+    else:
+        _assert(total >= 0.20, total)
     _assert(total <= 2.0, total)
+
+
+@test
+def windows_shim_descendant_cannot_start_before_job_assignment(case):
+    if os.name != "nt":
+        raise SkipTest("Windows job-object launch ordering")
+
+    directory = case.directory("fast-shim")
+    shim = directory / "spawn.cmd"
+    shim.write_text(
+        '@"%ISOLATION_TEST_PYTHON%" "%ISOLATION_TEST_CHILD%" '
+        'hold --dir "%ISOLATION_TEST_DIRECTORY%" --exit-after 8\n',
+        encoding="ascii",
+    )
+    env = {**os.environ, "ISOLATION_TEST_PYTHON": _python_executable(),
+           "ISOLATION_TEST_CHILD": str(FAKE_CHILD), "ISOLATION_TEST_DIRECTORY": str(directory)}
+    ready = directory / "ready"
+    common = case.h.common
+    assign_job = common._windows_job
+    ran_before_assignment = False
+
+    def delay_assignment(process):
+        nonlocal ran_before_assignment
+        # Widen the original race without holding the child back. A running cmd
+        # can launch its Python child here; a suspended cmd cannot run at all.
+        ran_before_assignment = _wait_until(ready.is_file, 2.0)
+        return assign_job(process)
+
+    with mock.patch.object(common, "_windows_job", delay_assignment), common.run_process(
+            [os.environ["COMSPEC"], "/d", "/v:off", "/c", str(shim)], env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, grace_seconds=1.0) as owned:
+        _wait_file(ready)
+        child_pid = int((directory / "pid").read_text(encoding="utf-8"))
+        _assert(child_pid != owned.pid and _pid_alive(child_pid), (child_pid, owned.pid))
+    _assert(owned.disposition["scope"] == "windows_job_object", owned.disposition)
+    _assert(owned.disposition["cleanup"] == "confirmed", owned.disposition)
+    _assert(not ran_before_assignment, "Windows command shim spawned a descendant before job assignment")
+    _assert(not _pid_alive(child_pid),
+            f"shim descendant {child_pid} survived job termination")
 
 
 @test
@@ -933,8 +1018,11 @@ def still_owned_group_kill_only(case):
     decoy, decoy_directory = case.launch_decoy("decoy")
     disposition = owned.terminate(grace_seconds=0.15)
     _assert(disposition["cleanup"] == "confirmed", disposition)
-    _assert(disposition["term_sent"] is True, disposition)
-    _assert(disposition["kill_sent"] is True, disposition)
+    if owned.scope == "windows_job_object":
+        _assert(disposition["term_sent"] or disposition["kill_sent"], disposition)
+    else:
+        _assert(disposition["term_sent"] is True, disposition)
+        _assert(disposition["kill_sent"] is True, disposition)
     _assert(disposition["exit_code"] != 0, disposition)
     _assert(owned.verify_owned() is False, "terminated child still verifies as owned")
     if os.name == "posix":
@@ -944,6 +1032,9 @@ def still_owned_group_kill_only(case):
                 not _pid_alive(descendant),
                 f"still-owned descendant {descendant} survived the group kill",
             )
+    else:
+        _assert(all(not _pid_alive(pid) for pid in descendants),
+                f"still-owned descendants {descendants} survived the job object termination")
     _assert(decoy.poll() is None, "decoy outside the owned group was terminated")
     _assert(not (decoy_directory / "term").exists(), "decoy received a termination signal")
 
@@ -1000,8 +1091,11 @@ def rejects_arbitrary_pid_name_title_and_spool(case):
     _assert(stale.verify_owned() is False, "exited child still verifies as owned")
     stale_disposition = stale.terminate(grace_seconds=0.1)
     _assert(stale_disposition["cleanup"] == "confirmed", stale_disposition)
-    _assert(stale_disposition["term_sent"] is False, stale_disposition)
-    _assert(stale_disposition["kill_sent"] is False, stale_disposition)
+    if stale.scope == "windows_job_object":
+        _assert(stale_disposition["scope"] == "windows_job_object", stale_disposition)
+    else:
+        _assert(stale_disposition["term_sent"] is False, stale_disposition)
+        _assert(stale_disposition["kill_sent"] is False, stale_disposition)
 
     time.sleep(0.2)
     _assert(decoy.poll() is None, "foreign process was terminated by a rejected selector")

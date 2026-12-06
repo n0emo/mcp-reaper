@@ -4,7 +4,9 @@
 --   1. bridge module directory (source, read-only)
 --   2. installed private module directory (Scripts/mcp-reaper)
 --   3. private resource directory
---   4. optional "preloaded" or "fallback" probe of a running bridge
+--   4. optional "preloaded", "fallback", or "supervisor" probe
+--   5. independent launch owner JSON for "supervisor"
+-- Windows callers supply a private NATIVE_PROVISIONING_STATUS_DIR.
 --
 -- The REAPER API surface is fake only at the boundary.  Manifest, receipt,
 -- executable, ownership, size, architecture and digest checks all read the
@@ -28,19 +30,6 @@ local function read_once(path)
     return data
 end
 
-local function quote(path)
-    return "'" .. path:gsub("'", "'\\''") .. "'"
-end
-
-local function canonical_directory(path)
-    local pipe = io.popen("cd " .. quote(path) .. " && pwd -P 2>/dev/null", "r")
-    if not pipe then return nil end
-    local value = pipe:read("*l")
-    pipe:close()
-    if not value or value == "" then return nil end
-    return value
-end
-
 local function exists(path)
     local file = io.open(path, "rb")
     if not file then return false end
@@ -60,20 +49,25 @@ check(store_source, "installed runtime store module is unavailable")
 local bridge_version = store_source:match('bridge_version%s*=%s*"([^"]+)"')
 check(bridge_version, "installed bridge version is unavailable")
 
--- Mirror the real REAPER boundary: GetResourcePath returns the canonical private
--- resource directory, and source_directory is the canonical installed module path.
-local fake_resource = canonical_directory(resource_dir)
-check(fake_resource, "canonical private resource directory is unavailable")
-local fake_module = canonical_directory(module_dir)
-check(fake_module, "canonical private module directory is unavailable")
+-- The native Python caller supplies the canonical resource and module paths.
+local windows = package.config:sub(1, 1) == "\\"
 
 -- Only the REAPER I/O boundary is fake.  file_exists is backed by the real file
 -- read; GetOS/GetResourcePath return the fixture boundary values.
 reaper = {
     file_exists = exists,
     GetOS = function() return os.getenv("NATIVE_PROVISIONING_FAKE_OS") or "macOS-arm64" end,
-    GetResourcePath = function() return fake_resource end,
+    GetResourcePath = function() return resource_dir end,
 }
+
+if windows then
+    reaper.ExecProcess = function(command)
+        local pipe = assert(io.popen('"' .. command .. '"', "r"))
+        local result = pipe:read("*a")
+        local ok = pipe:close()
+        return (ok and "0\n" or "1\n") .. result
+    end
+end
 
 local common = {
     integer = function(value, minimum, maximum)
@@ -91,13 +85,26 @@ local store = {
     bridge_version = bridge_version,
     artifact_worker_protocol = 1,
     read_record = read_record,
-    artifact_workers_directory = module_dir .. "artifact-workers-v1",
+    artifact_workers_directory = module_dir .. "/artifact-workers-v1",
 }
+
+if windows then
+    store.windows = dofile(bridge_dir .. "/mcp_reaper_windows.lua")
+    store.directory = assert(os.getenv("NATIVE_PROVISIONING_STATUS_DIR"))
+    store.root = os.getenv("NATIVE_PROVISIONING_SPOOL_ROOT") or store.directory
+    store.worker_directory = function() return assert(os.getenv("NATIVE_PROVISIONING_JOB_DIR")) end
+    store.publish_bytes = function(path, bytes, limit)
+        if #bytes > limit then return false end
+        local stream = assert(io.open(path, "wb"))
+        local wrote = stream:write(bytes)
+        return stream:close() and wrote ~= nil
+    end
+end
 
 local context = {
     store = store,
     runtime = {},
-    source_directory = fake_module,
+    source_directory = module_dir,
     target_project = function() return {pointer = "private-project"} end,
     workflow_handler = function(name)
         check(name == "start_audio_analysis", "unexpected legacy workflow")
@@ -111,6 +118,12 @@ local context = {
 
 local analysis = assert(loadfile(bridge_dir .. "/mcp_reaper_analysis_worker.lua"))(
     json, check, common, context)
+if probe == "supervisor" then
+    local owner = json.decode(assert(arg[5]))
+    local command, path = analysis._windows_supervisor_command(owner)
+    print(json.encode({command = command, script = path}))
+    return
+end
 local status = analysis._worker_status()
 local fallback = false
 if probe == "fallback" then

@@ -109,6 +109,10 @@ Generic client configuration:
 On Windows, use an absolute path to `mcp-reaper.exe` and escape backslashes in
 JSON. Your client's configuration format may differ.
 
+REAPER itself does not need to be on `PATH` when running the integration tests;
+pass its full path with `--reaper`. See [Windows validation](docs/windows-validation.md)
+for isolated test commands and qualification boundaries.
+
 ## Tools
 
 | Tool | Purpose |
@@ -243,8 +247,10 @@ result shape when the helper is absent, mismatched, or a legacy binary lacks emb
 install provisions no worker by default; `--companion` is the explicit opt-in. No environment variable overrides
 the verified worker path.
 
-The private store and worker require POSIX filesystem/locking support. Windows returns `unavailable` or
-`worker_unavailable`; it is not qualified as a secure artifact target. See the
+The private store and worker have POSIX and native Windows filesystem/locking backends.
+Windows support is under validation and is not a full native-workflow qualification.
+Windows maintenance conservatively pins non-empty job, request, worker and other
+non-artifact metadata rather than deleting it without subsystem-specific proofs. See the
 [artifact tool guide](docs/artifact-tools.md) and [schemas/artifact-tools.json](schemas/artifact-tools.json).
 
 ### Application preferences
@@ -375,6 +381,9 @@ Install the complete new bridge directory when upgrading; older bridge scripts c
 
 ## Development
 
+See the [unreleased change summary](docs/releases/unreleased.md) for all changes
+since v0.1.5, including the committed foundations and current Windows work.
+
 For future contributions, the [implementation handoff](docs/plans/implementation-handoff.md) maps the remaining roadmap to proposed contracts and acceptance tests. Released tool schemas live directly under `schemas/`.
 
 Install stable Rust and [just](https://github.com/casey/just), then run:
@@ -409,8 +418,8 @@ source tree. That directory is ignored by Git and is not part of a source commit
 
 The current changes are unreleased. Offline acceptance is not native qualification:
 review and test each Windows/Linux host separately, retaining its exact build,
-profile and negative results. The generalized artifact store and analysis worker
-remain explicitly unavailable on Windows; cross-compilation does not qualify them.
+profile and negative results. The Windows artifact store and analysis worker require
+their own filesystem and live-host workflow evidence; cross-compilation does not qualify them.
 
 Install the executable into Cargo's binary directory with:
 

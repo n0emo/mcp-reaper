@@ -3,6 +3,16 @@ local store = {}
 local separator = package.config:sub(1, 1)
 local windows = separator == "\\"
 local max_record_bytes = 2 * 1024 * 1024
+local win
+local windows_cleanup
+local fast_client, fast_inventory, fast_read_private_bytes, fast_ensure_directory
+local fast_suspend = false
+if windows then
+    local directory = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+    win = dofile(directory .. "mcp_reaper_windows.lua")
+    windows_cleanup = dofile(directory .. "mcp_reaper_windows_cleanup.lua")
+    store.windows = win
+end
 
 local function path_join(parent, name)
     if parent:sub(-1) == separator then return parent .. name end
@@ -11,6 +21,17 @@ end
 
 local function quote(path)
     return "'" .. path:gsub("'", "'\\''") .. "'"
+end
+
+-- PowerShell is already required for private record metadata and Windows
+-- worker setup. Encode scripts as base64 so paths never pass through a command
+-- line parser.
+local function powershell_script(script)
+    local pipe = win.capture(script)
+    if not pipe then return nil, false end
+    local value = pipe:read("*a")
+    local ok, _, code = pipe:close()
+    return value, ok == true or code == 0
 end
 
 local function private_file(path)
@@ -23,14 +44,69 @@ end
 -- Create the private temporary file with mode 0600 before any content is
 -- written, rather than relying on a post-write chmod.
 local function private_create(path)
-    if windows then return true end
+    if windows then
+        -- Create the file with its own protected current-user/SYSTEM DACL at
+        -- creation. This small script avoids parsing the large C# helper for
+        -- every journal publication while preserving the strict child ACL.
+        return win.run("$path=" .. win.literal(path) .. "\n" .. [=[
+$ErrorActionPreference='Stop'
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl=New-Object System.Security.AccessControl.FileSecurity
+$acl.SetOwner($user)
+$acl.SetAccessRuleProtection($true,$false)
+foreach ($sid in @($user,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))) {
+  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','Allow')))
+}
+$file=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$acl)
+$file.Dispose()
+]=])
+    end
     local ok = os.execute("umask 077; : 2>/dev/null > " .. quote(path))
     return ok == true or ok == 0
 end
 
-local function private_directory(path)
+local function windows_directory(path, exclusive)
+    -- One-time bootstrap check/creation of the private spool directory.
+    -- Steady-state verified fast-mode operations do not shell out.
+    local script = "$ErrorActionPreference='Stop'\ntry {\n"
+        .. win.files .. "\n"
+        .. "$files = New-Object McpWindowsFiles\n"
+        .. "try {\n"
+        .. "  $null = $files.EnsurePrivateDirectory(" .. win.literal(path) .. ","
+        .. win.literal(root) .. ",$" .. tostring(exclusive == true) .. ")\n"
+        .. "  [Console]::WriteLine('ok')\n"
+        .. "} finally { $files.Dispose() }\n"
+        .. "} catch {\n"
+        .. "  [Console]::WriteLine('error:' + $_.Exception.Message)\n"
+        .. "  exit 1\n"
+        .. "}"
+    local pipe, start_err = win.capture(script)
+    if not pipe then
+        return false, "the Windows metadata helper could not start: " .. tostring(start_err or "unknown")
+    end
+    local output = pipe:read("*a") or ""
+    local ok, _, code = pipe:close()
+    if (ok == true or code == 0) and output:match("^ok%s*$") then
+        return true
+    end
+    local detail = output:match("error:([^\r\n]+)") or output:match("([^\r\n]+)")
+    if detail and detail ~= "" then
+        return false, detail
+    end
+    return false, "the Windows metadata helper failed (exit " .. tostring(code or ok) .. ")"
+end
+
+local function private_directory(path, owner)
+    if fast_client and fast_client() then
+        check(fast_ensure_directory(path, "ensure", owner),
+            "The bridge spool directory is not a supported native fast-mode destination: "
+            .. tostring(store.last_fast_error or path))
+        return
+    end
     if windows then
-        reaper.RecursiveCreateDirectory(path, 0)
+        local ok, reason = windows_directory(path, false)
+        check(ok, "The bridge spool must be a private directory: " .. path
+            .. (reason and (": " .. reason) or ""))
         return
     end
     local quoted = quote(path)
@@ -40,6 +116,19 @@ local function private_directory(path)
     check(os.execute("umask 077; mkdir -p -- " .. quoted
         .. " && test -n \"$(find " .. quoted .. permitted .. ")\""),
         "The bridge spool must be a private directory: " .. path)
+end
+
+function store.exclusive_directory(path, owner)
+    if fast_client and fast_client() then
+        return fast_ensure_directory(path, "create_new", owner)
+    end
+    if windows then
+        local native = path:gsub("/", "\\")
+        local status = os.execute('cmd.exe /D /C mkdir "' .. native:gsub('"', '""') .. '" >NUL 2>NUL')
+        return status == true or status == 0
+    end
+    local status = os.execute("umask 077; /bin/mkdir -- " .. quote(path) .. " 2>/dev/null")
+    return status == true or status == 0
 end
 
 if not (windows and (root:match("^%a:[/\\]") or root:match("^[/\\][/\\]")) or not windows and root:sub(1, 1) == "/") then
@@ -55,9 +144,11 @@ local instances = path_join(root, "instances")
 local directory = path_join(instances, instance_id)
 local jobs_directory = path_join(directory, "jobs")
 if not existing then
-    private_directory(root)
-    private_directory(instances)
-    private_directory(directory)
+    if not windows then
+        private_directory(root)
+        private_directory(instances)
+        private_directory(directory)
+    end
     private_directory(jobs_directory)
 end
 store.directory = directory
@@ -66,6 +157,7 @@ store.instances_directory = instances
 store.instance_id = instance_id
 store.session_id = session_id
 store.artifacts_directory = path_join(directory, "artifacts-v1")
+private_directory(store.artifacts_directory)
 store.artifact_workers_directory = path_join(directory, "artifact-workers-v1")
 store.retired_generations_directory = path_join(directory, "retired-generations-v1")
 store.bridge_version = "0.1.5"
@@ -306,21 +398,6 @@ local function unhex(value)
     return (value:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end))
 end
 
-local function base64(value)
-    local digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    local encoded = {}
-    for i = 1, #value, 3 do
-        local a, b, c = value:byte(i, i + 2)
-        local n = (a << 16) | ((b or 0) << 8) | (c or 0)
-        local function digit(shift)
-            local j = ((n >> shift) & 63) + 1
-            return digits:sub(j, j)
-        end
-        encoded[#encoded + 1] = digit(18) .. digit(12) .. (b and digit(6) or "=") .. (c and digit(0) or "=")
-    end
-    return table.concat(encoded)
-end
-
 local function metadata_pipe(path, operation, limit, expected)
     local prefix = root:sub(-1) == separator and root or root .. separator
     if path:sub(1, #prefix) ~= prefix then return nil end
@@ -331,13 +408,13 @@ local function metadata_pipe(path, operation, limit, expected)
         if part == "." or part == ".." or part:find("[:%z]") then return nil end
     end
     if windows then
-        local function ps(value) return "'" .. value:gsub("'", "''") .. "'" end
-        local script = "$root=" .. ps(root) .. "\n$relative=" .. ps(relative)
-            .. "\n$operation=" .. ps(operation) .. "\n$expected=" .. ps(expected or "")
-            .. "\n$limit=" .. tostring(limit) .. "\n" .. powershell_metadata
-        return io.popen('powershell.exe -NoProfile -NonInteractive -Command "'
-            .. "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
-            .. base64(script) .. "'))))" .. '" 2>NUL', "r")
+        local script = "$root=" .. win.literal(root) .. "\n$relative=" .. win.literal(relative)
+            .. "\n$operation=" .. win.literal(operation) .. "\n$expected=" .. win.literal(expected or "")
+            .. "\n$limit=" .. tostring(limit) .. "\n" .. win.files
+            .. "\n$files=New-Object McpWindowsFiles\ntry {"
+            .. "$out=$files.Metadata($root,$relative,$operation,[int]$limit,$expected);"
+            .. "if ($null -ne $out) { [Console]::Write($out) } } finally { $files.Dispose() }"
+        return win.capture(script)
     end
     return io.popen("/usr/bin/perl -e " .. quote(posix_metadata) .. " -- " .. quote(root) .. " "
         .. quote(relative) .. " " .. operation .. " " .. tostring(limit) .. " " .. quote(expected or "")
@@ -350,6 +427,7 @@ local function pipe_ok(pipe)
 end
 
 function store.scoped_inventory(path, limit)
+    if fast_client and fast_client() then return fast_inventory(path, limit) end
     local pipe = metadata_pipe(path, "inventory", limit)
     if not pipe then return "unreadable" end
     local state, entries, count = pipe:read("*l"), {}, 0
@@ -367,6 +445,13 @@ function store.scoped_inventory(path, limit)
 end
 
 local function read_private_bytes(path, limit, expected, operation)
+    if fast_client and fast_client() then
+        -- Lock probing is the only operation that needs the POSIX helper's
+        -- kernel-lock branch; on Windows fast mode worker locks are probed by
+        -- settle_worker instead.
+        if operation == "lock" then return nil, "unreadable" end
+        return fast_read_private_bytes(path, limit, expected)
+    end
     local pipe = metadata_pipe(path, operation or "read", limit, expected)
     if not pipe then return nil, "unreadable" end
     local state = pipe:read("*l")
@@ -390,7 +475,8 @@ end
 
 local function known_artifact_entry(name)
     if name == "record.json" or name == "record.json.tmp" or name == "staged.json"
-        or name == "reservation.json" or name == "payload" or name == "payload.part" then
+        or name == "reservation.json" or name == "payload" or name == "payload.part"
+        or name == ".render-copy.ps1" then
         return true
     end
     local control, temporary = name:match("^(.-%.json)%.([0-9a-f]+)%.tmp$")
@@ -503,8 +589,795 @@ local function manifest_path(owner)
     return path_join(instances, owner .. ".json")
 end
 
+-- Native fast mode -----------------------------------------------------------
+--
+-- After the verified bridge-fs helper is attached, every store operation that
+-- can be expressed by the closed reference set goes through the pinned slot
+-- protocol. Paths are mapped to typed references here; no caller-supplied path
+-- string crosses the native wire. Unknown steady-state destinations fail
+-- closed instead of falling back to a blocking PowerShell process. A small
+-- set of Lua-owned private control files (render-copy controls and native
+-- script wrappers) are written directly because the native contract marks them
+-- read-only, and the bridge discovery inventory tree predates that contract.
+local fast_tree_names = {
+    ["jobs"] = true, ["artifacts-v1"] = true, ["artifact-workers-v1"] = true,
+    ["artifact-requests-v1"] = true, ["edit-requests"] = true, ["native-scripts"] = true,
+    ["callback-observations"] = true, ["render-workers-v1"] = true,
+    ["retired-generations-v1"] = true,
+}
+local fast_worker_controls = {
+    ["request.json"] = "request", ["ready.json"] = "ready", ["sealed.json"] = "sealed",
+    ["progress.json"] = "progress", ["cancel.json"] = "cancel", ["finished.json"] = "finished",
+    ["error.json"] = "error", ["worker-cleanup.json"] = "worker_cleanup", ["worker.exit"] = "worker_exit",
+}
+local fast_artifact_names = {
+    ["record.json"] = "record", ["record.json.tmp"] = "record_temp",
+    ["staged.json"] = "staged", ["reservation.json"] = "reservation",
+    ["payload"] = "payload", ["payload.part"] = "payload_part",
+    [".render-copy-active"] = "render_copy_active",
+    [".render-copy.ps1"] = "render_copy_script",
+}
+local fast_artifact_owners, fast_worker_owners = {}, {}
+
+local function under(base, filename)
+    if type(filename) ~= "string" or #filename <= #base then return nil end
+    if filename:sub(1, #base):lower() ~= base:lower() then return nil end
+    if filename:sub(#base + 1, #base + 1) ~= separator then return nil end
+    return filename:sub(#base + 2)
+end
+
+function fast_client()
+    if not windows then return nil end
+    local client = store.bridge_fs
+    if type(client) == "table" and type(client.attached) == "function"
+        and (client:attached() or client.closed == true) then return client end
+end
+
+function store.fast_mode()
+    return fast_client() ~= nil
+end
+
+function store.fast_attached()
+    return fast_client() ~= nil
+end
+
+function store.degraded_mode()
+    if not windows then return false end
+    local client = store.bridge_fs
+    return not (type(client) == "table" and type(client.enabled) == "function" and client:enabled())
+end
+
+function store.mode()
+    if not windows then return "native" end
+    local client = store.bridge_fs
+    if type(client) ~= "table" or type(client.enabled) ~= "function" or not client:enabled() then
+        return "degraded"
+    end
+    if client.closed then return "lost" end
+    return client:attached() and "fast" or "starting"
+end
+
+local function valid_owner(owner)
+    return type(owner) == "table" and is_id(owner.instance_id)
+        and owner.instance_id == instance_id and is_id(owner.session_id)
+        and owner.session_id == session_id and is_id(owner.project_id)
+        and type(owner.job_id) == "string" and #owner.job_id == 65
+        and owner.job_id:sub(1, 33) == instance_id .. "-"
+        and not owner.job_id:sub(34):find("[^0-9a-f]")
+end
+
+local function derived_owner(key)
+    if not is_id(key) then return nil end
+    return {instance_id = instance_id, session_id = session_id,
+        project_id = key, job_id = instance_id .. "-" .. key}
+end
+
+local function owner_from_record(value)
+    if type(value) ~= "table" then return nil end
+    if json.is_object(value.owner) then
+        if valid_owner(value.owner) then return value.owner end
+    end
+    if valid_owner(value) then
+        return {instance_id = value.instance_id, session_id = value.session_id,
+            project_id = value.project_id, job_id = value.job_id}
+    end
+    local record_instance = value.instance_id or value.journal_instance_id
+    if record_instance == instance_id and value.session_id == session_id
+        and is_id(value.project_id) then
+        -- Edit, artifact-request and native-script journals are project-scoped,
+        -- not job-owned. The native write contract still requires a full owner,
+        -- so use the deterministic project-bound owner key; it never aliases a
+        -- managed job record.
+        if type(value.job_id) == "string" and valid_owner(value) then
+            return {instance_id = value.instance_id, session_id = value.session_id,
+                project_id = value.project_id, job_id = value.job_id}
+        end
+        return derived_owner(value.project_id)
+    end
+end
+
+local function parse_json(source)
+    if type(source) ~= "string" then return nil end
+    local ok, value = pcall(json.decode, source)
+    if ok and json.is_object(value) then return value end
+end
+
+local function fast_local_json(filename, limit)
+    local file = io.open(filename, "rb")
+    if not file then return nil end
+    local body = file:read((limit or 65536) + 1)
+    file:close()
+    if not body or #body > (limit or 65536) then return nil end
+    return parse_json(body)
+end
+
+local function remember_owner(key, value)
+    local owner = owner_from_record(value)
+    if owner then fast_artifact_owners[key] = owner end
+    return owner
+end
+
+local function fast_file_ref(filename)
+    local rel = under(directory, filename)
+    if not rel then
+        local name = under(instances, filename)
+        if name and name:match("^[0-9a-f]+%.json$") then
+            return {kind = "instance_manifest", instance_id = name:sub(1, 32)}
+        end
+        return nil
+    end
+    rel = rel:gsub("\\", "/")
+    local job, backup = rel:match("^jobs/([0-9a-f]+%-[0-9a-f]+)%.json(%.previous)$")
+    if job then return {kind = "job_record", job_id = job, backup = backup ~= ""} end
+    job = rel:match("^jobs/([0-9a-f]+%-[0-9a-f]+)%.json$")
+    if job then return {kind = "job_record", job_id = job} end
+    job = rel:match("^jobs/([0-9a-f]+%-[0-9a-f]+)%.mcp%-artifact%.json$")
+    if job then return {kind = "job_sidecar", job_id = job} end
+    local id, name = rel:match("^artifacts%-v1/(art1_[0-9a-f]+)/(.+)$")
+    if id then
+        local named = fast_artifact_names[name]
+        if named then
+            return {kind = "artifact_file", artifact_id = id, name = named}, {artifact_id = id, name = name}
+        end
+        return nil
+    end
+    local request = rel:match("^artifact%-requests%-v1/([0-9a-f]+)%.json$")
+    if request then return {kind = "artifact_request", request_id = request} end
+    local edit, phase, edit_backup = rel:match("^edit%-requests/edit%-([A-Za-z0-9_%-]+)%.([a-z]+)%.json(%.previous)$")
+    if not edit then
+        edit, phase = rel:match("^edit%-requests/edit%-([A-Za-z0-9_%-]+)%.([a-z]+)%.json$")
+        edit_backup = ""
+    end
+    if edit and (phase == "started" or phase == "outcome" or phase == "retiring") then
+        return {kind = "edit_request", request_id = edit, phase = phase, backup = edit_backup ~= ""}
+    end
+    local script, script_backup = rel:match("^native%-scripts/([0-9a-f]+%-[0-9a-f]+)%.json(%.previous)$")
+    if script then return {kind = "native_script", script_id = script, backup = true} end
+    script = rel:match("^native%-scripts/([0-9a-f]+%-[0-9a-f]+)%.json$")
+    if script then return {kind = "native_script", script_id = script} end
+    script, script_backup = rel:match("^callback%-observations/([0-9a-f]+%-[0-9a-f]+)%.json(%.previous)$")
+    if script then return {kind = "native_callback", script_id = script, backup = true} end
+    script = rel:match("^callback%-observations/([0-9a-f]+%-[0-9a-f]+)%.json$")
+    if script then return {kind = "native_callback", script_id = script} end
+    local worker, worker_name = rel:match("^artifact%-workers%-v1/([0-9a-f]+%-[0-9a-f]+)/(.+)$")
+    if worker then
+        local control = fast_worker_controls[worker_name]
+        if control then return {kind = "worker_control", job_id = worker, name = control} end
+        local block, extension = worker_name:match("^block%-(%d+)%.([a-z]+)$")
+        if block and extension == "part" then
+            return {kind = "worker_pcm_block", job_id = worker, block = tonumber(block)}
+        end
+        return nil
+    end
+    local token = rel:match("^render%-workers%-v1/(mcp%-render%-[0-9a-f]+)%.json$")
+    if token then return {kind = "render_worker", token = token} end
+    script = rel:match("^retired%-generations%-v1/([0-9a-f]+)%.json$")
+    if script then return {kind = "retired_generation", session_id = script} end
+    return nil
+end
+
+local function fast_foreign_read_ref(filename)
+    local rel = under(instances, filename)
+    if not rel then return nil end
+    rel = rel:gsub("\\", "/")
+    local instance, rest = rel:match("^([0-9a-f]+)/(.+)$")
+    if not instance or #instance ~= 32 or instance == instance_id then return nil end
+    local function job_ref(job, backup)
+        return {kind = "job_record", job_id = job, instance_id = instance,
+            backup = backup ~= ""}
+    end
+    local job, backup = rest:match("^jobs/([0-9a-f]+%-[0-9a-f]+)%.json(%.previous)$")
+    if job and job:sub(1, 33) == instance .. "-" then return job_ref(job, backup) end
+    job = rest:match("^jobs/([0-9a-f]+%-[0-9a-f]+)%.json$")
+    if job and job:sub(1, 33) == instance .. "-" then return job_ref(job, "") end
+    job = rest:match("^jobs/([0-9a-f]+%-[0-9a-f]+)%.mcp%-artifact%.json$")
+    if job and job:sub(1, 33) == instance .. "-" then
+        return {kind = "job_sidecar", job_id = job, instance_id = instance}
+    end
+    local script, script_backup = rest:match("^native%-scripts/([0-9a-f]+%-[0-9a-f]+)%.json(%.previous)$")
+    if script and script:sub(1, 33) == instance .. "-" then
+        return {kind = "native_script", script_id = script, instance_id = instance, backup = true}
+    end
+    script = rest:match("^native%-scripts/([0-9a-f]+%-[0-9a-f]+)%.json$")
+    if script and script:sub(1, 33) == instance .. "-" then
+        return {kind = "native_script", script_id = script, instance_id = instance}
+    end
+    script, script_backup = rest:match("^callback%-observations/([0-9a-f]+%-[0-9a-f]+)%.json(%.previous)$")
+    if script and script:sub(1, 33) == instance .. "-" then
+        return {kind = "native_callback", script_id = script, instance_id = instance, backup = true}
+    end
+    script = rest:match("^callback%-observations/([0-9a-f]+%-[0-9a-f]+)%.json$")
+    if script and script:sub(1, 33) == instance .. "-" then
+        return {kind = "native_callback", script_id = script, instance_id = instance}
+    end
+    return nil
+end
+
+local function fast_read_file_ref(filename)
+    local ref, extra = fast_file_ref(filename)
+    if ref then return ref, extra end
+    return fast_foreign_read_ref(filename)
+end
+
+local function fast_special_path(filename)
+    local rel = under(directory, filename)
+    if rel then
+        rel = rel:gsub("\\", "/")
+        local id, name = rel:match("^artifacts%-v1/(art1_[0-9a-f]+)/(.+)$")
+        if id and (name == ".render-copy-active" or name == ".render-copy.ps1"
+            or name:match("^staged%.json%.[0-9a-f]+%.tmp$")
+            or name:match("^reservation%.json%.[0-9a-f]+%.tmp$")) then
+            return {read = true, write = true, artifact_id = id}
+        end
+        if rel:match("^native%-scripts/[0-9a-f]+%-[0-9a-f]+%.lua$") then
+            return {read = true, write = true}
+        end
+        if rel:match("^artifact%-workers%-v1/[0-9a-f]+%-[0-9a-f]+/worker%.ps1$")
+            or rel:match("^artifact%-workers%-v1/[0-9a-f]+%-[0-9a-f]+/worker%.sh$")
+            or rel:match("^artifact%-workers%-v1/[0-9a-f]+%-[0-9a-f]+/worker%.exit$")
+            or rel:match("^artifact%-workers%-v1/[0-9a-f]+%-[0-9a-f]+/worker%.exit%.part$") then
+            return {read = true, write = true}
+        end
+        if rel == "worker-inspect.ps1" then return {read = true, write = true} end
+    end
+    local inventory_root = path_join(root, "inventory")
+    local inventory_rel = under(inventory_root, filename)
+    if inventory_rel then
+        for part in inventory_rel:gmatch("[^\\/]+") do
+            if part == "." or part == ".." or part:find("[:%z]") then return nil end
+        end
+        return {read = true, write = true, inventory = true}
+    end
+    return nil
+end
+
+local function fast_directory_ref(filename, owner, mode)
+    local rel = under(directory, filename)
+    if rel then
+        rel = rel:gsub("\\", "/")
+        local first, rest = rel:match("^([^/]+)/(.+)$")
+        if not first then first, rest = rel, "" end
+        if fast_tree_names[first] and rest == "" then
+            return {kind = "tree", tree = first}, nil
+        end
+        if first == "artifacts-v1" then
+            local id = rest:match("^(art1_[0-9a-f]+)$")
+            if id then
+                return {kind = "artifact_dir", artifact_id = id},
+                    owner or derived_owner(id:sub(6))
+            end
+        elseif first == "artifact-workers-v1" then
+            local job = rest:match("^[0-9a-f]+%-([0-9a-f]+)$")
+            if job and ("artifact-workers-v1/" .. rest) == rel then
+                return {kind = "worker_dir", job_id = rest},
+                    owner or derived_owner(job)
+            end
+        end
+    end
+    if under(path_join(root, "inventory"), filename) then
+        return {direct = true}
+    end
+    return nil
+end
+
+local function fast_unhex(value)
+    if type(value) ~= "string" or #value % 2 ~= 0 or value:find("[^0-9a-f]") then return nil end
+    return (value:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end))
+end
+
+local function fast_await(client, operation, fields, options)
+    local ok, response = pcall(client.await, client, operation, fields, options)
+    if not ok then
+        store.last_fast_error = tostring(response)
+        return nil, tostring(response)
+    end
+    return response
+end
+
+local function fast_read_batch(client, ref_, offset, maximum, expected, inventory_limit)
+    local response, failure = fast_await(client, "read_batch", {
+        refs = json.array({{ref = ref_, offset = offset or 0, max_bytes = maximum,
+            expected_identity = expected}}), inventory_limit = inventory_limit or 1,
+    }, {timeout_ms = 5000, retries = 1})
+    if not response then return nil, "unreadable", failure end
+    local row = response.result and response.result.reads and response.result.reads[1]
+    if type(row) ~= "table" then return nil, "unreadable", response.error end
+    if row.status == "absent" then return nil, "absent" end
+    if row.status ~= "ok" then return nil, "unreadable", row.error end
+    return row, "readable"
+end
+
+local function fast_read_ref(ref_, limit, expected)
+    local client = fast_client()
+    if not client then return nil, "unreadable" end
+    limit = limit or max_record_bytes
+    if type(limit) ~= "number" or limit < 0 then return nil, "unreadable" end
+    local chunks, offset, identity, size = {}, 0, nil, nil
+    local chunk_limit = 256 * 1024
+    local first = true
+    while true do
+        local maximum = math.min(chunk_limit, (limit + 1) - offset)
+        if maximum < 1 then maximum = 1 end
+        local row, state, problem = fast_read_batch(client, ref_, offset, maximum,
+            first and expected or identity)
+        if not row then return nil, state, problem end
+        if type(row.size) ~= "number" or type(row.offset) ~= "number"
+            or type(row.identity) ~= "string" then return nil, "unreadable" end
+        if row.offset ~= offset then return nil, "unreadable" end
+        if size == nil then
+            size = row.size
+            identity = row.identity
+            if size > limit then return nil, "unreadable" end
+        elseif size ~= row.size or identity ~= row.identity then
+            return nil, "unreadable"
+        end
+        local bytes = fast_unhex(row.bytes_hex)
+        if not bytes then return nil, "unreadable" end
+        local wanted = math.min(size - offset, maximum)
+        if #bytes ~= wanted then return nil, "unreadable" end
+        if #bytes > 0 then chunks[#chunks + 1] = bytes end
+        offset = offset + #bytes
+        first = false
+        if offset >= size then break end
+        if offset > limit then return nil, "unreadable" end
+    end
+    return table.concat(chunks), "readable", {identity = identity, size = size}
+end
+
+local function fast_direct_read(filename, limit)
+    local file, _, code = io.open(filename, "rb")
+    if not file then return nil, code == 2 and "absent" or "unreadable" end
+    local size = file:seek("end")
+    if not size or size > (limit or max_record_bytes) then file:close(); return nil, "unreadable" end
+    file:seek("set", 0)
+    local bytes = size > 0 and file:read(size) or ""
+    file:close()
+    if type(bytes) ~= "string" or #bytes ~= size then return nil, "unreadable" end
+    return bytes, "readable"
+end
+
+local function fast_direct_write(filename, source, limit)
+    if type(source) ~= "string" or #source > (limit or max_record_bytes) then return false end
+    local temporary = filename .. "." .. session_id .. ".tmp"
+    os.remove(temporary)
+    local file, failure = io.open(temporary, "wb")
+    if not file then return false, failure end
+    local written = file:write(source)
+    local closed = file:close()
+    if not (written and closed) then os.remove(temporary); return false end
+    if not os.rename(temporary, filename) then
+        -- Private render/control files may already exist on a retry. Replacing
+        -- that exact derived name is bounded to the validated artifact path.
+        os.remove(filename)
+        if not os.rename(temporary, filename) then os.remove(temporary); return false end
+    end
+    return true
+end
+
+local function fast_artifact_owner(id)
+    local cached = fast_artifact_owners[id]
+    if cached then return cached end
+    local base = {
+        {kind = "artifact_file", artifact_id = id, name = "reservation"},
+        {kind = "artifact_file", artifact_id = id, name = "staged"},
+        {kind = "artifact_file", artifact_id = id, name = "record"},
+    }
+    for _, ref_ in ipairs(base) do
+        local bytes = fast_read_ref(ref_, 64 * 1024)
+        local value = bytes and parse_json(bytes)
+        local owner = value and owner_from_record(value)
+        if not owner and value and json.is_object(value.artifact) then
+            owner = owner_from_record(value.artifact)
+        end
+        if owner then fast_artifact_owners[id] = owner; return owner end
+    end
+end
+
+local function fast_worker_owner(job)
+    local cached = fast_worker_owners[job]
+    if cached then return cached end
+    for _, name in ipairs({"request", "worker_cleanup"}) do
+        local bytes = fast_read_ref({kind = "worker_control", job_id = job, name = name}, 16 * 1024)
+        local value = bytes and parse_json(bytes)
+        local owner = value and owner_from_record(value)
+        if owner then fast_worker_owners[job] = owner; return owner end
+    end
+end
+
+local function fast_owner_for(ref_, value, explicit)
+    if valid_owner(explicit) then return explicit end
+    local owner = owner_from_record(value)
+    if owner then return owner end
+    if type(ref_) == "table" then
+        if ref_.kind == "artifact_file" then return fast_artifact_owner(ref_.artifact_id) end
+        if ref_.kind == "worker_control" or ref_.kind == "worker_pcm_block" then
+            return fast_worker_owner(ref_.job_id)
+        end
+        if ref_.kind == "job_record" or ref_.kind == "job_sidecar" then
+            local id = ref_.job_id
+            local project = type(id) == "string" and id:match("%-(%x+)$")
+            if project then return derived_owner(project) end
+        end
+        if ref_.kind == "artifact_request" then
+            local bytes = fast_read_ref(ref_, 16 * 1024)
+            local record = bytes and parse_json(bytes)
+            local found = record and owner_from_record(record)
+            if found then return found end
+        end
+        if ref_.kind == "edit_request" or ref_.kind == "native_script"
+            or ref_.kind == "native_callback" then
+            local bytes = fast_read_ref(ref_, 16 * 1024)
+            local record = bytes and parse_json(bytes)
+            local found = record and owner_from_record(record)
+            if found then return found end
+            if ref_.kind == "native_callback" and record and is_id(record.project_id) then
+                local script = fast_read_ref({kind = "native_script", script_id = ref_.script_id}, 16 * 1024)
+                local parent = script and parse_json(script)
+                found = parent and owner_from_record(parent)
+                if found then return found end
+                if ref_.script_id:sub(1, 33) == instance_id .. "-" then
+                    return derived_owner(record.project_id)
+                end
+            end
+        end
+    end
+end
+
+local function fast_stream_write(client, ref_, owner, source, mode, expected)
+    local stream_id = client:new_id()
+    local options = {timeout_ms = 8000, retries = 1}
+    local response, failure = fast_await(client, "stream", {
+        stream_id = stream_id, action = "create", mode = mode or "replace",
+        ref = ref_, owner = owner, expected_identity = expected,
+    }, options)
+    if not response or response.status ~= "applied" then
+        return false, failure or (response and response.error and response.error.message)
+    end
+    local offset = 0
+    while offset < #source do
+        local block = source:sub(offset + 1, math.min(#source, offset + 65536))
+        response, failure = fast_await(client, "stream", {
+            stream_id = stream_id, action = "append", ref = ref_, owner = owner,
+            offset = offset, data_hex = (block:gsub("(.)", function(pair)
+                return ("%02x"):format(pair:byte())
+            end)),
+        }, options)
+        if not response or response.status ~= "applied" then
+            fast_await(client, "stream", {stream_id = stream_id, action = "abort",
+                ref = ref_, owner = owner}, options)
+            return false, failure or (response and response.error and response.error.message)
+        end
+        offset = offset + #block
+    end
+    response, failure = fast_await(client, "stream", {
+        stream_id = stream_id, action = "seal", ref = ref_, owner = owner,
+        expected_bytes = #source,
+    }, options)
+    if not response or response.status ~= "applied"
+        or not (response.result and response.result.durable == true) then
+        fast_await(client, "stream", {stream_id = stream_id, action = "abort",
+            ref = ref_, owner = owner}, options)
+        return false, failure or (response and response.error and response.error.message)
+    end
+    return true
+end
+
+local function fast_write_bytes(filename, source, limit, mode, owner)
+    if type(source) ~= "string" or #source > (limit or max_record_bytes) then return false end
+    local special = fast_special_path(filename)
+    if special then
+        if special.inventory then
+            -- Discovery inventories are not part of the native closed tree; keep
+            -- the existing bounded private-spool publication in fast mode.
+            return fast_direct_write(filename, source, limit)
+        end
+        if special.write then return fast_direct_write(filename, source, limit) end
+    end
+    local client = fast_client()
+    if not client then return false end
+    local ref_, extra = fast_file_ref(filename)
+    if not ref_ then return false end
+    local value = parse_json(source)
+    if ref_.kind == "artifact_file" and extra and extra.artifact_id then
+        remember_owner(extra.artifact_id, value)
+    end
+    owner = fast_owner_for(ref_, value, owner)
+    if not owner then return false end
+    mode = mode or "replace"
+    if #source > 256 * 1024 then
+        return fast_stream_write(client, ref_, owner, source, mode)
+    end
+    local hex = source:gsub("(.)", function(pair) return ("%02x"):format(pair:byte()) end)
+    local response, failure = fast_await(client, "write_batch", {
+        owner = owner,
+        entries = json.array({{ref = ref_, mode = mode, data_hex = hex}}),
+    }, {timeout_ms = 8000, retries = 1})
+    if not response then return false, failure end
+    local row = response.result and response.result.writes and response.result.writes[1]
+    if response.status == "applied" and type(row) == "table" and row.status == "applied"
+        and row.durable == true then return true end
+    local problem = row and row.error and row.error.message
+        or response.error and response.error.message or response.status
+    store.last_fast_error = problem
+    return false, problem
+end
+
+function fast_inventory(filename, limit)
+    local client = fast_client()
+    if not client then return "unreadable" end
+    limit = math.min(limit or 512, 512)
+    local ref_
+    if filename:lower() == instances:lower() then
+        ref_ = {kind = "inventory", tree = "instances"}
+    end
+    local rel = under(directory, filename)
+    if rel then
+        rel = rel:gsub("\\", "/")
+        local first, rest = rel:match("^([^/]+)/(.+)$")
+        if not first then first, rest = rel, "" end
+        if fast_tree_names[first] then
+            ref_ = {kind = "inventory", tree = first}
+            if first == "artifacts-v1" and rest ~= "" and rest:match("^art1_[0-9a-f]+$") then
+                ref_.artifact_id = rest
+            elseif first == "artifact-workers-v1" and rest ~= "" then
+                ref_.job_id = rest
+            elseif rest ~= "" then
+                return "unreadable"
+            end
+        end
+    end
+    if not ref_ then
+        local foreign = under(instances, filename)
+        if foreign then
+            foreign = foreign:gsub("\\", "/")
+            local instance, tree = foreign:match("^([0-9a-f]+)/([^/]+)$")
+            if instance and #instance == 32
+                and (tree == "jobs" or tree == "native-scripts"
+                    or tree == "callback-observations") then
+                ref_ = {kind = "inventory", tree = tree, instance_id = instance}
+            end
+        end
+    end
+    if not ref_ then return "unreadable" end
+    local response, failure = fast_await(client, "read_batch", {
+        refs = json.array({{ref = ref_, offset = 0, max_bytes = limit}}),
+        inventory_limit = limit,
+    }, {timeout_ms = 5000, retries = 1})
+    if not response then return "unreadable" end
+    local row = response.result and response.result.reads and response.result.reads[1]
+    if type(row) ~= "table" then return "unreadable" end
+    if row.status == "absent" then return "absent" end
+    if row.status ~= "ok" or not json.is_array(row.entries) then return "unreadable" end
+    local entries = {}
+    for _, entry in ipairs(row.entries) do
+        if type(entry.name) ~= "string" or entries[entry.name] then return "unreadable" end
+        if entry.kind ~= "file" and entry.kind ~= "directory" then return "unreadable" end
+        entries[entry.name] = {
+            kind = entry.kind == "file" and "file"
+                or (ref_.tree == "instances" and "directory" or "unsafe"),
+            size = type(entry.size) == "number" and math.tointeger(entry.size) or 0,
+            identity = entry.identity,
+        }
+    end
+    return "readable", entries
+end
+
+function store.instances(limit)
+    local seen, result = {}, {}
+    if fast_client and fast_client() then
+        local state, entries = fast_inventory(instances, limit or 512)
+        if state == "readable" then
+            for name in pairs(entries) do
+                if is_id(name) then seen[name] = true end
+            end
+        end
+    elseif type(reaper.EnumerateSubdirectories) == "function" then
+        reaper.EnumerateSubdirectories(instances, -1)
+        local index = 0
+        while true do
+            local name = reaper.EnumerateSubdirectories(instances, index)
+            if not name then break end
+            if is_id(name) then seen[name] = true end
+            index = index + 1
+        end
+    end
+    for name in pairs(seen) do result[#result + 1] = name end
+    table.sort(result)
+    return result
+end
+
+function fast_ensure_directory(filename, mode, owner)
+    local client = fast_client()
+    if not client then return false end
+    local ref_, resolved_owner = fast_directory_ref(filename, owner, mode)
+    if not ref_ then return false end
+    if ref_.direct then
+        os.execute('cmd.exe /D /C mkdir "' .. filename:gsub('"', '""') .. '" >NUL 2>NUL')
+        return true
+    end
+    local fields = {mode = mode or "ensure", ref = ref_}
+    if ref_.kind ~= "tree" then
+        local parent = ref_.kind == "worker_dir" and "artifact-workers-v1"
+            or ref_.kind == "artifact_dir" and "artifacts-v1" or nil
+        if parent then
+            fast_await(client, "reserve_dir",
+                {mode = "ensure", ref = {kind = "tree", tree = parent}},
+                {timeout_ms = 5000, retries = 1})
+        end
+        resolved_owner = fast_owner_for(ref_, nil, resolved_owner)
+        if not resolved_owner then return false end
+        fields.owner = resolved_owner
+    end
+    local response, failure = fast_await(client, "reserve_dir", fields,
+        {timeout_ms = 5000, retries = 1})
+    if not response then
+        store.last_fast_error = failure
+        return false
+    end
+    if response.status == "applied" then return true end
+    store.last_fast_error = response.error and response.error.message or response.status
+    return false
+end
+
+local function fast_manifest(owner)
+    local client = fast_client()
+    if not client then return nil end
+    local owner_id = owner or instance_id
+    if not is_id(owner_id) then return nil end
+    local bytes = fast_read_ref({kind = "instance_manifest", instance_id = owner_id}, 64 * 1024)
+    return bytes and parse_json(bytes)
+end
+
+local function fast_heartbeat(stopping, force)
+    local client = fast_client()
+    if not client then return nil end
+    if not client:attached() then return false end
+    return client:heartbeat(stopping, force and {force = true} or nil)
+end
+
+local function fast_retire_generation(reason)
+    local client = fast_client()
+    if not client then return nil end
+    if client.drained then return true end
+    return false
+end
+
+function fast_read_private_bytes(filename, limit, expected)
+    local special = fast_special_path(filename)
+    if special then
+        if special.read then return fast_direct_read(filename, limit) end
+    end
+    local ref_ = fast_read_file_ref(filename)
+    if not ref_ then return nil, "unreadable" end
+    local bytes, state, detail = fast_read_ref(ref_, limit, expected)
+    if bytes then
+        local value = parse_json(bytes)
+        local key = ref_.artifact_id
+        if key and value then remember_owner(key, value) end
+        if ref_.kind == "worker_control" and value then fast_worker_owners[ref_.job_id] = owner_from_record(value) end
+    end
+    return bytes, state, detail
+end
+
+local StreamProxy = {}
+StreamProxy.__index = StreamProxy
+function StreamProxy:write(bytes)
+    if self.finished then return nil, "The private stream is already sealed or aborted." end
+    if type(bytes) ~= "string" or #bytes == 0 then return nil, "Invalid private stream block." end
+    local offset = self.offset
+    local cursor = 0
+    while cursor < #bytes do
+        local block = bytes:sub(cursor + 1, math.min(#bytes, cursor + 65536))
+        local response, failure = fast_await(self.client, "stream", {
+            stream_id = self.stream_id, action = "append", ref = self.ref,
+            owner = self.owner, offset = offset,
+            data_hex = (block:gsub("(.)", function(pair) return ("%02x"):format(pair:byte()) end)),
+        }, {timeout_ms = 8000, retries = 1})
+        if not response or response.status ~= "applied"
+            or not (response.result and response.result.offset == offset + #block) then
+            return nil, failure or (response and response.error and response.error.message)
+                or "The private stream append was not acknowledged."
+        end
+        offset = offset + #block
+        cursor = cursor + #block
+    end
+    self.offset = offset
+    return offset
+end
+function StreamProxy:close()
+    self.closed = true
+    return true
+end
+function StreamProxy:seal(expected_bytes)
+    if self.finished then return nil, "The private stream is already finished." end
+    if expected_bytes ~= nil and expected_bytes ~= self.offset then
+        return nil, "The private stream byte count does not match its reservation."
+    end
+    local response, failure = fast_await(self.client, "stream", {
+        stream_id = self.stream_id, action = "seal", ref = self.ref,
+        owner = self.owner, expected_bytes = self.offset,
+    }, {timeout_ms = 15000, retries = 1})
+    if not response or response.status ~= "applied"
+        or not (response.result and response.result.durable == true) then
+        return nil, failure or (response and response.error and response.error.message)
+            or "The private stream seal was not durable."
+    end
+    self.finished, self.durable = true, true
+    return true, response.result
+end
+function StreamProxy:abort()
+    if self.finished then return true end
+    self.finished = true
+    local response = fast_await(self.client, "stream", {
+        stream_id = self.stream_id, action = "abort", ref = self.ref, owner = self.owner,
+    }, {timeout_ms = 5000, retries = 0})
+    return response ~= nil and (response.status == "applied" or response.status == "absent")
+end
+
+function store.open_private_stream(filename, owner, options)
+    options = options or {}
+    local client = fast_client()
+    if not client then return nil, "bridge-fs fast mode is not attached." end
+    local ref_ = fast_file_ref(filename)
+    if not ref_ or ref_.kind == "instance_manifest" or ref_.kind == "inventory" then
+        return nil, "The private stream destination is not a supported native reference."
+    end
+    owner = fast_owner_for(ref_, nil, owner or options.owner)
+    if not owner then return nil, "The private stream owner is unavailable." end
+    local stream_id = client:new_id()
+    local response, failure = fast_await(client, "stream", {
+        stream_id = stream_id, action = "create", mode = options.mode or "create_new",
+        ref = ref_, owner = owner, expected_identity = options.expected_identity,
+    }, {timeout_ms = 8000, retries = 1})
+    if not response or response.status ~= "applied" then
+        return nil, failure or (response and response.error and response.error.message)
+            or "The private stream could not be created."
+    end
+    return setmetatable({
+        client = client, stream_id = stream_id, ref = ref_, owner = owner,
+        offset = 0, durable = false,
+    }, StreamProxy)
+end
+
+function store.write_worker_pcm(directory_name, block, owner, source)
+    check(type(block) == "number" and block >= 0 and block <= 999999, "Invalid worker PCM block.")
+    local filename = path_join(directory_name, "block-" .. tostring(block) .. ".part")
+    local stream, failure = store.open_private_stream(filename, owner, {mode = "create_new"})
+    if not stream then return false, failure end
+    local written, problem = stream:write(source)
+    if not written then pcall(stream.abort, stream); return false, problem end
+    stream:close()
+    local sealed, seal_failure = stream:seal(#source)
+    if not sealed then return false, seal_failure end
+    return true
+end
+
 local function read_bytes(path, limit)
     limit = limit or max_record_bytes
+    if fast_client and fast_client() and not fast_suspend then
+        local bytes = fast_read_private_bytes(path, limit)
+        return bytes
+    end
     local file = io.open(path, "rb")
     if not file then return end
     local bytes = limit + 1
@@ -526,14 +1399,21 @@ local function read(path, limit)
     end
 end
 
-local function publish_bytes(path, source, limit, private)
+local function publish_bytes(path, source, limit, private, owner, mode)
     if #source > (limit or max_record_bytes) then return false end
+    if fast_client and fast_client() and not fast_suspend then
+        return fast_write_bytes(path, source, limit, mode or "replace", owner)
+    end
     local temporary = path .. "." .. session_id .. ".tmp"
+    if windows and private and not private_sync then
+        os.remove(temporary)
+        return win.private_publish(temporary, path, source)
+    end
     if private then
         os.remove(temporary)
         if not private_create(temporary) then return false end
     end
-    local file = io.open(temporary, "wb")
+    local file = io.open(temporary, windows and private and "r+b" or "wb")
     if not file then
         os.remove(temporary)
         return false
@@ -548,30 +1428,48 @@ local function publish_bytes(path, source, limit, private)
                 return false
             end
         end
-        if os.rename(temporary, path) then return true end
-        if windows then
-            -- The Windows C runtime cannot rename over an existing entry.
-            local previous = path .. ".previous"
-            os.remove(previous)
-            if os.rename(path, previous) then
-                if os.rename(temporary, path) then
-                    os.remove(previous)
-                    return true
-                end
-                os.rename(previous, path)
-            end
-        end
+        if store.replace_file(temporary, path) then return true end
     end
     os.remove(temporary)
     return false
 end
 
-local function publish(path, value, limit, private)
-    return publish_bytes(path, json.encode(value), limit, private)
+-- Windows CRT rename cannot replace an existing destination. Publish with one
+-- same-volume replacement and leave the current record intact on failure.
+local function replace_file(temporary, path)
+    if os.rename(temporary, path) then return true end
+    if not windows then return false end
+    return win.replace_file(temporary, path)
+end
+
+store.replace_file = replace_file
+
+local function publish(path, value, limit, private, owner, mode)
+    return publish_bytes(path, json.encode(value), limit, private, owner, mode)
 end
 
 read_current = function(path, limit)
-    return read(path, limit) or (windows and read(path .. ".previous", limit) or nil)
+    if fast_client and fast_client() and not fast_suspend then
+        local bytes, state = fast_read_private_bytes(path, limit or max_record_bytes)
+        if not bytes and state == "absent" then
+            local backup = fast_read_file_ref(path .. ".previous")
+            if backup then
+                bytes = fast_read_ref(backup, limit or max_record_bytes)
+            end
+        end
+        if not bytes then return nil end
+        local ok, value = pcall(json.decode, bytes)
+        if ok and json.is_object(value) then return value end
+        return nil
+    end
+    local value = read(path, limit)
+    if value or not windows then return value end
+    local primary, _, code = io.open(path, "rb")
+    if primary then primary:close() end
+    if code == 2 and reaper.file_exists and reaper.file_exists(path .. ".previous") then
+        local _, primary_state = read_private_bytes(path, limit or max_record_bytes)
+        if primary_state == "absent" then return store.read_private_record(path .. ".previous", limit) end
+    end
 end
 
 local enumerate
@@ -588,7 +1486,8 @@ function store.publish_control(directory_name, name, value)
     local encoded = json.encode(value)
     check(#encoded <= max_control_bytes,
         "The private artifact worker control message exceeds 16 KiB.")
-    return publish_bytes(control_path(directory_name, name), encoded, max_control_bytes, true)
+    return publish_bytes(control_path(directory_name, name), encoded, max_control_bytes, true,
+        owner_from_record(value))
 end
 
 function store.read_control(directory_name, name)
@@ -711,9 +1610,92 @@ local function worker_cleanup_marker(path, owner, entry)
     return marker and marker.protocol == 1 and marker.event == "cleanup_confirmed" and owner_matches(marker.owner, owner)
 end
 
+local function windows_cleanup_state(path, owner, remove, unlaunched, artifact_id)
+    return win.run("$targetDirectory=" .. win.literal(path)
+        .. "\n$spool=" .. win.literal(root)
+        .. "\n$ownerInput=" .. win.literal(json.encode(owner))
+        .. "\n$remove=$" .. tostring(remove == true)
+        .. "\n$unlaunched=$" .. tostring(unlaunched == true) .. "\n"
+        .. "$artifactId=" .. win.literal(artifact_id or "") .. "\n"
+        .. win.files .. windows_cleanup)
+end
+
+local function fast_settle_worker(action, id, owner, unlaunched)
+    local client = fast_client()
+    if not client then return nil end
+    local response, failure = fast_await(client, "settle_worker", {
+        action = action, job_id = id, owner = owner, unlaunched = unlaunched == true,
+    }, {timeout_ms = 8000, retries = 1})
+    if not response then return nil, failure end
+    if response.status == "applied" then return response.result or {}, "applied", response end
+    if response.status == "absent" then return {}, "absent", response end
+    return nil, response.error and response.error.message or response.status, response
+end
+
+function store.remove_artifact_staging(id, owner)
+    if not windows then return false end
+    if fast_client and fast_client() then
+        local client = fast_client()
+        local response, failure = fast_await(client, "discard_staging", {
+            artifact_id = id, owner = owner,
+        }, {timeout_ms = 8000, retries = 1})
+        if not response then return false, failure end
+        if response.status == "applied" or response.status == "absent" then return true end
+        return false, response.error and response.error.message or response.status
+    end
+    return windows_cleanup_state(artifact_directory(id), owner, true, false, id)
+end
+
+local function fast_worker_probe(id, owner)
+    local result, state, response = fast_settle_worker("probe", id, owner, false)
+    return result, state, response
+end
+
+local function fast_worker_exit_confirmed(id, owner)
+    local result, state = fast_worker_probe(id, owner)
+    if state == "absent" then return true end
+    if state ~= "applied" or type(result) ~= "table" then
+        return false, "The worker directory is unavailable or contested."
+    end
+    local names = {}
+    for _, entry in ipairs(result.entries or {}) do names[entry.name] = entry end
+    if not names["worker.exit"] then return false, "The owned worker exit is not confirmed." end
+    local exited = fast_read_ref({kind = "worker_control", job_id = id, name = "worker_exit"}, 16)
+    if not exited or not exited:match("^%d%d?%d?\n$") or tonumber(exited) > 255 then
+        return false, "The owned worker exit is not confirmed."
+    end
+    if result.lock == "held" or result.lock == "contested" then
+        return false, "The worker lock is unavailable or still held."
+    end
+    local request = fast_read_ref({kind = "worker_control", job_id = id, name = "request"}, 16 * 1024)
+    local record = request and parse_json(request)
+    if record and record.protocol == 1 and record.event == "capture"
+        and owner_matches(record.owner, owner) then return true end
+    local marker = fast_read_ref({kind = "worker_control", job_id = id, name = "worker_cleanup"}, 16 * 1024)
+    local proof = marker and parse_json(marker)
+    if proof and proof.protocol == 1 and proof.event == "cleanup_confirmed"
+        and owner_matches(proof.owner, owner) then return true end
+    return false, "The worker request owner is contested."
+end
+
+function store.worker_exit_present(id, owner)
+    if fast_client and fast_client() then
+        if not valid_worker_owner(id, owner) then return nil end
+        local bytes, state = fast_read_ref({kind = "worker_control", job_id = id,
+            name = "worker_exit"}, 16)
+        if state == "absent" then return false end
+        if not bytes then return nil end
+        if not bytes:match("^%d%d?%d?\n$") or tonumber(bytes) > 255 then return nil end
+        return true
+    end
+    return reaper.file_exists(worker_directory(id) .. separator .. "worker.exit")
+end
+
 function store.worker_exit_confirmed(id, owner)
     if not valid_worker_owner(id, owner) then return false, "Missing exact private worker owner." end
     local path = worker_directory(id)
+    if fast_client and fast_client() then return fast_worker_exit_confirmed(id, owner) end
+    if windows then return windows_cleanup_state(path, owner, false) end
     if worker_request(path, owner) then
         local exited, reason = worker_exit(path)
         if exited then return true end
@@ -727,6 +1709,15 @@ end
 function store.remove_worker_directory(id, owner, unlaunched)
     if not valid_worker_owner(id, owner) then return false, "Missing exact private worker owner." end
     local path = worker_directory(id)
+    if fast_client and fast_client() then
+        local result, state = fast_settle_worker("cleanup", id, owner, unlaunched)
+        if state == "applied" or state == "absent" then return true end
+        return false, state or "Private worker cleanup could not confirm the owner, files, exit and free lock."
+    end
+    if windows then
+        if windows_cleanup_state(path, owner, true, unlaunched) then return true end
+        return false, "Private worker cleanup could not confirm the owner, files, exit and free lock."
+    end
     local limit = 4096
     local entries, state = preflight_cleanup(path, limit, known_worker_entry)
     if not entries then return state == "absent", state end
@@ -835,17 +1826,87 @@ local function read_posix_process(pid)
     return pid, output, "alive"
 end
 
+-- PowerShell is already required for private record metadata. Build scripts as
+-- base64 so path, PID and quoting characters never pass through a command line.
+local function known_process_start_kind(kind)
+    if windows then return kind == "windows-creation-handle" end
+    return kind == "linux-proc-start" or kind == "posix-ps-start"
+end
+
+local function valid_windows_start(value)
+    if not value:match("^[1-9]%d*$") or #value > 19 then return false end
+    local stamp = math.tointeger(tonumber(value))
+    return stamp and stamp > 0 and stamp <= 2650467743999999999
+end
+
+-- Windows process creation FILETIME (100 ns ticks since 1601) is stable across
+-- PID reuse. Get-Process uses the same creation time as GetProcessTimes; a
+-- missing process is ObjectNotFound, while access or query failures stay
+-- unknown instead of becoming false death evidence.
+local function read_windows_process(pid)
+    pid = numeric_pid(pid)
+    if not pid then return nil, nil, "error" end
+    local script = "$ErrorActionPreference = 'Stop'\n"
+        .. "try {\n"
+        .. "  $process = Get-Process -Id " .. pid .. " -ErrorAction Stop\n"
+        .. "  [Console]::WriteLine('alive')\n"
+        .. "  [Console]::Write($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString())\n"
+        .. "} catch {\n"
+        .. "  if ($_.CategoryInfo.Category.ToString() -eq 'ObjectNotFound') { [Console]::Write('absent') }\n"
+        .. "  else { [Console]::Write('error') }\n"
+        .. "}"
+    local output = powershell_script(script)
+    if output == "absent" then return nil, nil, "absent" end
+    local started = output and output:match("^%s*alive%s+(%d+)%s*$")
+    if not started then return nil, nil, "error" end
+    return pid, started, "alive"
+end
+
+-- io.popen on Windows starts cmd.exe, so the PowerShell helper's parent is the
+-- REAPER process one level up. The creation timestamp is read from that exact
+-- parent after skipping a cmd.exe shell wrapper.
+local function read_windows_current()
+    local script = "$ErrorActionPreference = 'Stop'\n"
+        .. "try {\n"
+        .. "  $self = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID) -ErrorAction Stop\n"
+        .. "  if ($null -eq $self) { [Console]::Write('error'); return }\n"
+        .. "  $parentId = [uint32]$self.ParentProcessId\n"
+        .. "  $depth = 0\n"
+        .. "  while ($depth -lt 4) {\n"
+        .. "    $parent = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $parentId) -ErrorAction Stop\n"
+        .. "    if ($null -eq $parent) { [Console]::Write('error'); return }\n"
+        .. "    if ($parent.Name -ne 'cmd.exe' -and $parent.Name -ne 'cmd') { break }\n"
+        .. "    $parentId = [uint32]$parent.ParentProcessId\n"
+        .. "    $depth = $depth + 1\n"
+        .. "  }\n"
+        .. "  $process = Get-Process -Id $parentId -ErrorAction Stop\n"
+        .. "  [Console]::WriteLine($parentId.ToString())\n"
+        .. "  [Console]::Write($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString())\n"
+        .. "} catch { [Console]::Write('error') }"
+    local output = powershell_script(script)
+    local pid, started
+    if output then pid, started = output:match("^%s*(%d+)%s+(%d+)%s*$") end
+    pid = pid and numeric_pid(pid)
+    if not pid or not started then return nil, nil, "error" end
+    return pid, started, "alive"
+end
+
 local process_identity_kind, pid, process_start
-local proc_self = io.open("/proc/self/stat", "rb")
-if proc_self then
-    proc_self:close()
-    pid, process_start = read_linux_process("self")
-    process_identity_kind = pid and process_start and "linux-proc-start" or nil
+if windows then
+    pid, process_start = read_windows_current()
+    process_identity_kind = pid and process_start and "windows-creation-handle" or nil
 else
-    pid = current_parent_pid()
-    local measured, started = read_posix_process(pid)
-    pid, process_start = measured, started
-    process_identity_kind = pid and process_start and "posix-ps-start" or nil
+    local proc_self = io.open("/proc/self/stat", "rb")
+    if proc_self then
+        proc_self:close()
+        pid, process_start = read_linux_process("self")
+        process_identity_kind = pid and process_start and "linux-proc-start" or nil
+    else
+        pid = current_parent_pid()
+        local measured, started = read_posix_process(pid)
+        pid, process_start = measured, started
+        process_identity_kind = pid and process_start and "posix-ps-start" or nil
+    end
 end
 store.process_start_kind = process_identity_kind
 store.process_identity_kind = process_identity_kind
@@ -854,14 +1915,16 @@ store.process_start = process_start
 
 function store.process_identity(process_id, kind)
     process_id = numeric_pid(process_id)
-    if not process_id or (kind ~= "linux-proc-start" and kind ~= "posix-ps-start") then
+    if not process_id or not known_process_start_kind(kind) then
         return {kind = kind, process_id = process_id, state = "error"}
     end
     local measured, started, state
     if kind == "linux-proc-start" then
         measured, started, state = read_linux_process(process_id)
-    else
+    elseif kind == "posix-ps-start" then
         measured, started, state = read_posix_process(process_id)
+    else
+        measured, started, state = read_windows_process(process_id)
     end
     return {kind = kind, process_id = process_id, process_start = started, state = state}
 end
@@ -871,7 +1934,15 @@ function store.process_alive(manifest)
         or not manifest.process_id:match("^%d+$")
         or type(manifest.process_start) ~= "string" then return end
     local kind = manifest.process_start_kind or manifest.process_identity_kind
-    if kind ~= "linux-proc-start" and kind ~= "posix-ps-start" then return end
+    if not known_process_start_kind(kind) then return end
+    if windows and not valid_windows_start(manifest.process_start) then return end
+    if windows and manifest.process_id == tostring(pid) and manifest.process_start == process_start
+        and kind == process_identity_kind and process_identity_kind == "windows-creation-handle" then
+        -- The bridge currently executing this code is the exact manifest
+        -- generation. Avoid a blocking PowerShell process probe in the steady
+        -- metadata path; the native helper independently fences host death.
+        return true
+    end
     local measured = store.process_identity(manifest.process_id, kind)
     if measured.state == "absent" then return false end
     if measured.state ~= "alive" or not measured.process_start then return end
@@ -879,6 +1950,11 @@ function store.process_alive(manifest)
 end
 
 function store.manifest(owner)
+    local client = fast_client()
+    if client then
+        local value = fast_manifest(owner)
+        if value or not fast_suspend then return value end
+    end
     return read_current(manifest_path(owner))
 end
 
@@ -893,6 +1969,15 @@ end
 -- atomic-visible but carries no fsync/power-loss claim from Lua.
 function store.retire_generation(reason)
     check(reason == "bridge_replaced" or reason == "shutdown", "Invalid generation retirement reason.")
+    local client = fast_client()
+    if client then
+        -- The native drain operation is the only writer of the canonical
+        -- retirement proof. The scheduler must pass retire_generation_reason
+        -- to drain; after an unretired drain this path reports the missing
+        -- proof instead of pretending success.
+        local proof = fast_local_json(store.retired_generation_path(session_id), 64 * 1024)
+        return proof ~= nil and proof.writes_stopped == true
+    end
     if not process_identity_kind or not pid or type(process_start) ~= "string" then return false end
     private_directory(store.retired_generations_directory)
     return publish(store.retired_generation_path(session_id), {
@@ -912,12 +1997,19 @@ end
 -- instance. Session difference and age are never accepted as substitutes.
 function store.generation_retired(generation)
     if not json.is_object(generation) or not is_id(generation.session_id) then return false end
-    local proof = read_current(store.retired_generation_path(generation.session_id), 64 * 1024)
+    local client = fast_client()
+    local path = store.retired_generation_path(generation.session_id)
+    local proof
+    if client and (client.closed or client.drained) then
+        proof = fast_local_json(path, 64 * 1024)
+    else
+        proof = read_current(path, 64 * 1024)
+    end
     if not proof or proof.version ~= 1 or proof.instance_id ~= instance_id
         or proof.session_id ~= generation.session_id or proof.writes_stopped ~= true
         or (proof.reason ~= "bridge_replaced" and proof.reason ~= "shutdown")
         or type(proof.process_id) ~= "string" or type(proof.process_start) ~= "string"
-        or (proof.process_start_kind ~= "linux-proc-start" and proof.process_start_kind ~= "posix-ps-start") then
+        or not known_process_start_kind(proof.process_start_kind) then
         return false
     end
     if generation.process_id ~= nil and tostring(generation.process_id) ~= proof.process_id then return false end
@@ -928,17 +2020,53 @@ function store.generation_retired(generation)
     return true
 end
 
-function store.heartbeat(stopping)
-    if stopping then
-        local current = read_current(manifest_path(instance_id))
-        if not current or current.session_id ~= session_id then return true end
-    end
-    return publish(manifest_path(instance_id), {
+local function manifest_value(stopping)
+    return {
         instance_id = instance_id, session_id = session_id, spool_directory = directory,
         heartbeat_unix_ms = stopping and 0 or os.time() * 1000, reaper_version = reaper.GetAppVersion(),
         bridge_version = store.bridge_version, artifact_worker_protocol = store.artifact_worker_protocol,
         process_id = pid, process_start = process_start, process_start_kind = process_identity_kind,
-    }, nil, true)
+    }
+end
+
+local function bootstrap_manifest(stopping)
+    -- The native tick operation updates an existing bound manifest; it never
+    -- creates one. Bootstrap exactly once through the old private publisher
+    -- before the first native tick can succeed.
+    local mark = fast_suspend
+    fast_suspend = true
+    local ok = publish(manifest_path(instance_id), manifest_value(stopping), nil, true)
+    fast_suspend = mark
+    return ok
+end
+
+function store.heartbeat(stopping, force)
+    local client = fast_client()
+    if client then
+        -- One bounded direct read of the derived manifest path decides whether
+        -- the initial/previous generation needs a one-time bootstrap. Steady
+        -- heartbeats are pure native ticks and never yield in the scheduler.
+        local current = fast_local_json(manifest_path(instance_id), 65536)
+        if not current or current.session_id ~= session_id
+            or current.process_id ~= tostring(pid) or current.process_start ~= process_start then
+            if not bootstrap_manifest(stopping) then return false end
+        end
+        local ok, accepted = pcall(fast_heartbeat, stopping, force)
+        if not ok then store.last_fast_error = tostring(accepted); return false end
+        if accepted == false or accepted == nil then return false end
+        local ticket = client.pending_tick
+        if ticket and ticket.error then
+            store.last_fast_error = type(ticket.error) == "table" and ticket.error.message
+                or tostring(ticket.error)
+            return false
+        end
+        return true
+    end
+    if stopping then
+        local current = read_current(manifest_path(instance_id))
+        if not current or current.session_id ~= session_id then return true end
+    end
+    return publish(manifest_path(instance_id), manifest_value(stopping), nil, true)
 end
 
 local terminal = {completed = true, failed = true, cancelled = true, expired = true, lost = true}
@@ -1045,25 +2173,37 @@ end
 
 function store.jobs(local_only, limit, project_id)
     local records = {}
+    local client = fast_client()
+    local function consider(owner, filename)
+        local id = filename:match("^([0-9a-f%-]+)%.json$")
+        if id and job_owner(id) == owner then
+            local record = store.read_job(id)
+            if record and (not project_id or record.project_id == project_id) then
+                records[#records + 1] = record
+                if limit and #records >= limit * 2 then
+                    table.sort(records, latest_first)
+                    for index = #records, limit + 1, -1 do records[index] = nil end
+                end
+            end
+        end
+    end
     local function collect(owner)
         if not is_id(owner) then return end
         local path = path_join(path_join(instances, owner), "jobs")
-        enumerate(path, reaper.EnumerateFiles, function(filename)
-            local id = filename:match("^([0-9a-f%-]+)%.json$")
-            if id and job_owner(id) == owner then
-                local record = store.read_job(id)
-                if record and (not project_id or record.project_id == project_id) then
-                    records[#records + 1] = record
-                    if limit and #records >= limit * 2 then
-                        table.sort(records, latest_first)
-                        for index = #records, limit + 1, -1 do records[index] = nil end
-                    end
-                end
-            end
-        end)
+        if client then
+            local state, entries = fast_inventory(path, 512)
+            if state ~= "readable" then return end
+            for filename in pairs(entries) do consider(owner, filename) end
+        else
+            enumerate(path, reaper.EnumerateFiles, function(filename)
+                consider(owner, filename)
+            end)
+        end
     end
     if local_only then
         collect(instance_id)
+    elseif client then
+        for _, owner in ipairs(store.instances(512)) do collect(owner) end
     else
         enumerate(instances, reaper.EnumerateSubdirectories, collect)
     end
@@ -1075,10 +2215,13 @@ function store.jobs(local_only, limit, project_id)
 end
 
 store.private_directory = private_directory
+store.create_private_file = private_create
 store.read_record, store.publish_record = read_current, publish
-function store.publish_private_record(path, value, limit)
-    return publish(path, value, limit, true)
+function store.publish_private_record(path, value, limit, owner)
+    return publish(path, value, limit, true, owner)
 end
 store.read_bytes, store.publish_bytes = read_bytes, publish_bytes
+store.open_private_stream = store.open_private_stream
+store.write_worker_pcm = store.write_worker_pcm
 store.enumerate = enumerate
 return store

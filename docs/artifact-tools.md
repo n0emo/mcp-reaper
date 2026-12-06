@@ -8,7 +8,20 @@ These tools expose immutable private snapshots of rendered audio, packed MIDI an
 
 ## Status and platform boundary
 
-The private artifact store is implemented for POSIX targets with descriptor-relative, no-follow filesystem operations. **Windows is currently unsupported**: opening the private store fails closed with `unavailable`, and the artifact worker reports `worker_unavailable` because secure POSIX locking is not qualified there. Do not treat a Windows cross-build as artifact or worker qualification.
+The private artifact store has POSIX and native Windows backends. Both reject
+unsafe filesystem entries and use exclusive operating-system locks. Windows
+uses file handles, private ACLs, reparse-point checks and file identities rather
+than POSIX modes and descriptors. The Windows worker also implements native
+locking and private-file operations. These implementations do not by themselves
+qualify a REAPER capture, verified helper launch, or complete native workflow.
+See [Windows validation](windows-validation.md).
+
+Windows maintenance retires artifacts, expires leases, cleans artifact staging
+and tombstones, and reclaims fully settled dead instances. Unlike the POSIX
+janitor, it does not reclaim non-empty request, job, worker, edit-request,
+native-script, callback or render-residue directories. Those entries pin
+instance cleanup and are reported pending rather than deleted on weaker
+evidence. Unknown or contested entries remain pinned on both platforms.
 
 Artifact tools are shipped surfaces, but no claim is made that the full workflow matrix, native audio/MIDI sources, interruption cases or every target has been qualified. Those remain review and native-qualification gates.
 
@@ -191,7 +204,7 @@ The following remain native/provider/manual evidence work, not claims made by th
 - independent decoding/hash comparison and source-mutation races;
 - cancellation, client disconnect, bridge restart, project closure and worker death;
 - filesystem security and range behavior on each target OS;
-- Windows store/worker support;
+- Windows live-host store/worker integration and complete non-artifact metadata cleanup;
 - workflow qualification that requires audio/MIDI hardware, plug-in UI, a particular extension or an operator.
 
 The planning contracts and failure cases are in [the artifact plan](plans/artifacts-workflows.md). Passing offline schema tests does not qualify a native artifact workflow.

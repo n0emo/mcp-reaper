@@ -30,7 +30,8 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BINARY = ROOT / "target" / "release" / "mcp-reaper"
+DEFAULT_BINARY = ROOT / "target" / "release" / (
+    "mcp-reaper.exe" if os.name == "nt" else "mcp-reaper")
 MARKER = b"MCP_REAPER_BUILD_IDENTITY_V1\n"
 BRIDGE_MANIFEST_MARKER = b"MCP_REAPER_BRIDGE_MANIFEST_V1\n"
 MAX_IDENTITY_JSON = 16 * 1024

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::bridge::Bridge;
+use crate::bridge::{Bridge, EDIT_OUTCOME_UNCERTAIN};
 use crate::tools::{self, Tool, ToolOutcome};
 
 const PROTOCOL_VERSION: &str = "2025-11-25";
@@ -177,12 +177,23 @@ fn bounded_text(text: &str) -> String {
     if text.chars().count() <= MAX_TOOL_TEXT_CHARS {
         return text.to_owned();
     }
+    // Keep the edit-outcome warning visible even when a bridge supplied a
+    // large diagnostic: it sits at the end and must survive truncation.
+    if let Some(prefix) = text.strip_suffix(EDIT_OUTCOME_UNCERTAIN) {
+        let suffix_chars = EDIT_OUTCOME_UNCERTAIN.chars().count();
+        let mut bounded: String = prefix
+            .chars()
+            .take(MAX_TOOL_TEXT_CHARS - suffix_chars)
+            .collect();
+        bounded.push_str(EDIT_OUTCOME_UNCERTAIN);
+        return bounded;
+    }
     text.chars().take(MAX_TOOL_TEXT_CHARS).collect()
 }
 
 fn tool_error(message: &str) -> Value {
     json!({
-        "content": [{ "type": "text", "text": message }],
+        "content": [{ "type": "text", "text": bounded_text(message) }],
         "isError": true
     })
 }
@@ -214,6 +225,33 @@ mod tests {
         assert_eq!(result["isError"], true);
         assert_eq!(result["content"][0]["text"], "Bridge unavailable");
         assert!(result.get("structuredContent").is_none());
+    }
+
+    #[test]
+    fn generic_failure_text_is_bounded_without_structured_content() {
+        let result = call_tool(ToolOutcome::failure("é".repeat(MAX_TOOL_TEXT_CHARS + 16)));
+        assert_eq!(result["isError"], true);
+        assert!(result.get("structuredContent").is_none());
+        assert_eq!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            MAX_TOOL_TEXT_CHARS
+        );
+    }
+
+    #[test]
+    fn bounded_text_keeps_the_edit_outcome_warning() {
+        let message = format!(
+            "{}{EDIT_OUTCOME_UNCERTAIN}",
+            "x".repeat(MAX_TOOL_TEXT_CHARS + 64)
+        );
+        let result = call_tool(ToolOutcome::failure(message));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text.chars().count(), MAX_TOOL_TEXT_CHARS);
+        assert!(text.ends_with(EDIT_OUTCOME_UNCERTAIN), "{text}");
     }
 
     #[test]

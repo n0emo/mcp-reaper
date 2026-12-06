@@ -14,11 +14,13 @@ use analysis_worker::{
     analyze_interleaved, fixed_argv, parse_argv, run, run_with_config, sha256_hex,
     validate_capture,
 };
+#[cfg(unix)]
 use artifacts::{ArtifactStore, Owner as StoreOwner, StoreConfig, SystemClock, VerifiedScope};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -38,11 +40,12 @@ struct TempDir {
 
 impl TempDir {
     fn new() -> Self {
+        Self::with_prefix("mcp-reaper-analysis-worker")
+    }
+
+    fn with_prefix(prefix: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "mcp-reaper-analysis-worker-{}-{counter}",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("{prefix}-{}-{counter}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         #[cfg(unix)]
         {
@@ -115,6 +118,23 @@ fn setup(request: &Value) -> (TempDir, PathBuf) {
     }
     #[cfg(not(unix))]
     fs::create_dir_all(&directory).unwrap();
+    #[cfg(windows)]
+    {
+        // Integration fixtures start in the shared temp directory.  Give every
+        // component the same current-user private DACL the bridge installs.
+        for path in [
+            bridge.clone(),
+            bridge.join("instances"),
+            bridge.join("instances").join(INSTANCE),
+            bridge
+                .join("instances")
+                .join(INSTANCE)
+                .join("artifact-workers-v1"),
+            directory.clone(),
+        ] {
+            analysis_worker::windows_test_support::secure_directory(&path).unwrap();
+        }
+    }
     write_json(&directory.join("request.json"), request);
     write_heartbeat(&bridge, SESSION, 0);
     (temp, bridge)
@@ -122,6 +142,10 @@ fn setup(request: &Value) -> (TempDir, PathBuf) {
 
 fn heartbeat_path(bridge: &Path) -> PathBuf {
     bridge.join("instances").join(format!("{INSTANCE}.json"))
+}
+
+fn previous_heartbeat_path(bridge: &Path) -> PathBuf {
+    heartbeat_path(bridge).with_extension("json.previous")
 }
 
 fn write_heartbeat(bridge: &Path, session: &str, age_ms: u64) {
@@ -213,6 +237,18 @@ fn wait_ready(directory: &Path) {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(ready.exists(), "worker never published ready.json");
+}
+
+fn wait_block_consumed(directory: &Path) {
+    let block = directory.join("block-0.pcm");
+    let start = std::time::Instant::now();
+    while block.exists() && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !block.exists(),
+        "worker never acknowledged the capture block"
+    );
 }
 
 fn assert_close(actual: f64, expected: f64) {
@@ -457,6 +493,74 @@ fn complete_capture_protocol_publishes_exact_waveform_and_metrics() {
 }
 
 #[test]
+fn assembled_input_cannot_substitute_samples_by_name() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let worker = std::thread::spawn(move || {
+        let config = WorkerConfig {
+            deadline: Duration::from_secs(5),
+            ..WorkerConfig::default()
+        };
+        run_with_config(&bridge, JOB, &config)
+    });
+    wait_ready(&directory);
+    write_block(&directory, 0, &[0.25, -0.5]);
+    wait_block_consumed(&directory);
+
+    let input = directory.join("input.part");
+    let moved = directory.join("moved.part");
+    #[cfg(windows)]
+    {
+        assert!(fs::rename(&input, &moved).is_err());
+        assert!(fs::OpenOptions::new().write(true).open(&input).is_err());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::rename(&input, &moved).unwrap();
+        fs::write(&input, samples_bytes(&[1.0, 1.0])).unwrap();
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    write_sealed(&directory, 2, 1);
+    let outcome = worker.join().unwrap().unwrap();
+    assert_close(outcome.metrics[0].peak, 0.5);
+    assert_eq!(
+        fs::read(directory.join("waveform.part")).unwrap(),
+        samples_f32(&[-0.5, 0.25])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn same_size_write_through_input_alias_is_detected_before_publication() {
+    let (temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let worker = std::thread::spawn(move || {
+        let config = WorkerConfig {
+            deadline: Duration::from_secs(5),
+            ..WorkerConfig::default()
+        };
+        run_with_config(&bridge, JOB, &config)
+    });
+    wait_ready(&directory);
+    write_block(&directory, 0, &[0.25, -0.5]);
+    wait_block_consumed(&directory);
+
+    let changed = samples_bytes(&[1.0, 1.0]);
+    let alias = temp.path().join("input-alias");
+    fs::hard_link(directory.join("input.part"), &alias).unwrap();
+    fs::write(&alias, &changed).unwrap();
+    write_sealed(&directory, 2, 1);
+
+    let error = worker.join().unwrap().unwrap_err();
+    assert_eq!(error.code, "corrupt");
+    assert!(error.message.contains("samples changed"), "{error}");
+    assert!(!directory.join("finished.json").exists());
+    assert!(!directory.join("waveform.part").exists());
+    assert_eq!(fs::read(alias).unwrap(), changed);
+}
+
+#[test]
 fn legacy_mode_clamps_bins_and_uses_its_existing_precision() {
     let (_temp, bridge) = setup(&capture("legacy_inline", 5, 44_100, 1, 128));
     let directory = job_dir(&bridge);
@@ -526,6 +630,152 @@ fn internal_cli_invocation_round_trips_the_fixed_argv() {
         finished["sha256"],
         "11704dc1bf03e8bf468d3c747d23a4d3c207cab9cce00ca44c8adc5040d4cd4f"
     );
+}
+
+#[cfg(windows)]
+fn supervised_worker_command(bridge: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mcp-reaper"));
+    command.args(fixed_argv(bridge, JOB)).arg("--supervised");
+    command
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_supervised_cli_preserves_staging_until_owner_cleanup() {
+    let (_temp, bridge) = setup(&capture("artifact", 8, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let mut worker = supervised_worker_command(&bridge).spawn().unwrap();
+    wait_ready(&directory);
+    let captured = [0.25, -0.5];
+    write_block(&directory, 0, &captured);
+    wait_block_consumed(&directory);
+    let pending = directory.join("block-1.part");
+    fs::write(&pending, b"pending block").unwrap();
+    write_cancel(&directory, &owner());
+    assert!(!worker.wait().unwrap().success());
+
+    assert_eq!(
+        read_json(&directory.join("error.json"))["code"],
+        "cancelled"
+    );
+    assert_eq!(
+        fs::read(directory.join("input.part")).unwrap(),
+        samples_bytes(&captured)
+    );
+    assert_eq!(fs::read(pending).unwrap(), b"pending block");
+    assert!(directory.join(".worker.lock").is_file());
+    assert!(!directory.join("finished.json").exists());
+    fs::remove_dir_all(&directory).unwrap();
+    assert!(!directory.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_supervised_cli_rejects_contested_input_without_resetting_staging() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let input = directory.join("input.part");
+    let staging = directory.join(".waveform.part.tmp");
+    fs::write(&input, b"previous capture").unwrap();
+    fs::write(&staging, b"previous staging").unwrap();
+
+    let output = supervised_worker_command(&bridge).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        read_json(&directory.join("error.json"))["code"],
+        "worker_unavailable"
+    );
+    assert_eq!(fs::read(input).unwrap(), b"previous capture");
+    assert_eq!(fs::read(staging).unwrap(), b"previous staging");
+    assert!(!directory.join("ready.json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_lua_settles_and_removes_rust_worker_outputs() {
+    use std::process::Command;
+
+    let lua = std::env::var_os("MCP_REAPER_LUA").or_else(|| {
+        ["lua", "lua5.4", "lua54", "lua5.3"]
+            .into_iter()
+            .find(|name| Command::new(name).arg("-v").output().is_ok())
+            .map(OsString::from)
+    });
+    let Some(lua) = lua else {
+        eprintln!("skipped: no Lua interpreter is installed");
+        return;
+    };
+
+    // Leave room under the Windows PowerShell path limit for the full cleanup
+    // marker name; this fixture tests ACL interoperability.
+    let temp = TempDir::with_prefix("mr-acl");
+    let bridge = temp.path();
+    analysis_worker::windows_test_support::secure_directory(bridge).unwrap();
+    // Let Rust create the missing private directories and its actual lock.
+    // The following supervised run reuses them after provision of the request.
+    assert_eq!(run(bridge, JOB).unwrap_err().code, "unavailable");
+    let directory = job_dir(bridge);
+    write_json(
+        &directory.join("request.json"),
+        &capture("artifact", 2, 48_000, 1, 1),
+    );
+    write_heartbeat(bridge, SESSION, 0);
+    write_block(&directory, 0, &[0.25, -0.5]);
+    write_sealed(&directory, 2, 1);
+    let worker = supervised_worker_command(bridge).output().unwrap();
+    assert!(
+        worker.status.success(),
+        "{}",
+        String::from_utf8_lossy(&worker.stderr)
+    );
+    for name in [
+        ".worker.lock",
+        "ready.json",
+        "progress.json",
+        "input.part",
+        "waveform.part",
+        "finished.json",
+    ] {
+        assert!(directory.join(name).is_file(), "{name}");
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let result = Command::new(lua)
+        .arg("tests/fixtures/analysis-worker-windows-cleanup.lua")
+        .current_dir(root)
+        .env("MCP_REAPER_ROOT", root)
+        .env("MCP_REAPER_TEST_SPOOL", bridge)
+        .env("MCP_REAPER_TEST_INSTANCE", INSTANCE)
+        .env("MCP_REAPER_TEST_SESSION", SESSION)
+        .env("MCP_REAPER_TEST_PROJECT", PROJECT)
+        .env("MCP_REAPER_TEST_JOB", JOB)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "Lua worker settlement failed:\n{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!directory.exists());
+}
+
+#[test]
+fn direct_retry_resets_staging_before_publishing_a_new_capture() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let input = directory.join("input.part");
+    let stale = directory.join(".progress.json.tmp");
+    fs::write(&input, b"previous capture").unwrap();
+    fs::write(&stale, b"previous staging").unwrap();
+    let captured = [0.25, -0.5];
+    write_block(&directory, 0, &captured);
+    write_sealed(&directory, 2, 1);
+
+    assert_eq!(run(&bridge, JOB).unwrap().frames, 2);
+    assert_eq!(fs::read(input).unwrap(), samples_bytes(&captured));
+    assert!(!stale.exists());
+    assert!(directory.join("finished.json").exists());
 }
 
 #[cfg(unix)]
@@ -798,6 +1048,62 @@ fn missing_owner_heartbeat_fails_closed_before_ready() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn previous_owner_heartbeat_covers_manifest_publication_gap() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    fs::rename(heartbeat_path(&bridge), previous_heartbeat_path(&bridge)).unwrap();
+    write_block(&directory, 0, &[0.25, -0.5]);
+    write_sealed(&directory, 2, 1);
+
+    assert_eq!(run(&bridge, JOB).unwrap().frames, 2);
+    assert!(directory.join("finished.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_unix_primary_heartbeat_is_lost_even_with_fresh_matching_backup() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    fs::rename(heartbeat_path(&bridge), previous_heartbeat_path(&bridge)).unwrap();
+    assert_eq!(run(&bridge, JOB).unwrap_err().code, "worker_lost");
+    assert!(!directory.join("ready.json").exists());
+    assert!(!directory.join("finished.json").exists());
+}
+
+#[test]
+fn primary_owner_heartbeat_overrides_previous_even_when_changed_or_stopped() {
+    for (session, stopped) in [("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", false), (SESSION, true)] {
+        let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+        let directory = job_dir(&bridge);
+        let primary = heartbeat_path(&bridge);
+        fs::rename(&primary, previous_heartbeat_path(&bridge)).unwrap();
+        write_heartbeat(&bridge, session, 0);
+        if stopped {
+            let mut heartbeat = read_json(&primary);
+            heartbeat["heartbeat_unix_ms"] = json!(0);
+            write_json(&primary, &heartbeat);
+        }
+
+        assert_eq!(run(&bridge, JOB).unwrap_err().code, "worker_lost");
+        assert!(!directory.join("ready.json").exists());
+        assert!(!directory.join("finished.json").exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn previous_owner_heartbeat_must_still_be_current_and_match() {
+    for (session, age_ms) in [("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0), (SESSION, 20_000)] {
+        let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+        write_heartbeat(&bridge, session, age_ms);
+        fs::rename(heartbeat_path(&bridge), previous_heartbeat_path(&bridge)).unwrap();
+        assert_eq!(run(&bridge, JOB).unwrap_err().code, "worker_lost");
+        assert!(!job_dir(&bridge).join("ready.json").exists());
+    }
+}
+
 #[test]
 fn deleted_owner_heartbeat_during_capture_is_worker_lost() {
     let (_temp, bridge) = setup(&capture("artifact", 8, 48_000, 1, 1));
@@ -1041,9 +1347,12 @@ fn active_helper_metadata_maintenance_expires_ready_artifact_and_pins_unknown_fi
 }
 
 #[test]
-fn secure_lock_platform_contract_is_explicit_and_fails_closed() {
-    assert_eq!(analysis_worker::secure_lock_supported(), cfg!(unix));
-    #[cfg(not(unix))]
+fn secure_lock_platform_contract_is_explicit_and_matches_supported_targets() {
+    assert_eq!(
+        analysis_worker::secure_lock_supported(),
+        cfg!(any(unix, windows))
+    );
+    #[cfg(not(any(unix, windows)))]
     {
         let (_temp, bridge) = setup(&capture("artifact", 4, 48_000, 1, 1));
         let directory = job_dir(&bridge);
@@ -1096,11 +1405,28 @@ fn symlinked_request_is_denied_without_touching_the_target() {
 
 #[test]
 fn fixed_argv_round_trips_spaces_and_unicode_and_rejects_unknown_arguments() {
-    let bridge = PathBuf::from("/tmp/Bridge with spaces/分析");
+    let bridge = if cfg!(windows) {
+        PathBuf::from(r"C:\Bridge with spaces\分析")
+    } else {
+        PathBuf::from("/tmp/Bridge with spaces/分析")
+    };
     let argv = fixed_argv(&bridge, JOB);
     let parsed = parse_argv(argv.clone()).unwrap();
     assert_eq!(parsed.bridge_dir, bridge);
     assert_eq!(parsed.job_id, JOB);
+    assert!(!parsed.supervised);
+    let mut supervised = argv.clone();
+    supervised.push(OsString::from("--supervised"));
+    let parsed = parse_argv(supervised.clone()).unwrap();
+    assert!(parsed.supervised);
+    assert!(parsed.inherited_lock.is_none());
+    supervised.push(OsString::from("--supervised"));
+    assert!(parse_argv(supervised).is_err());
+    let mut inherited = argv.clone();
+    inherited.extend([OsString::from("--lock-fd"), OsString::from("3")]);
+    let parsed = parse_argv(inherited).unwrap();
+    assert!(parsed.supervised);
+    assert_eq!(parsed.inherited_lock, Some(3));
 
     let mut arbitrary = argv;
     arbitrary.push(OsString::from("--command"));
@@ -1127,6 +1453,328 @@ fn fixed_argv_round_trips_spaces_and_unicode_and_rejects_unknown_arguments() {
         ])
         .is_err()
     );
+}
+
+#[cfg(windows)]
+fn make_junction(link: &Path, target: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "could not create a test junction");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_reparse_point_in_the_job_path_is_denied() {
+    let (_temp, bridge) = setup(&capture("artifact", 4, 48_000, 1, 1));
+    let instance = bridge.join("instances").join(INSTANCE);
+    let artifact_root = instance.join("artifact-workers-v1");
+    let target = instance.join("artifact-workers-v1.real");
+    fs::rename(&artifact_root, &target).unwrap();
+    make_junction(&artifact_root, &target);
+    analysis_worker::windows_test_support::secure_directory(&instance).unwrap();
+
+    let error = run(&bridge, JOB).unwrap_err();
+    assert_eq!(error.code, "path_denied", "{}", error.message);
+    assert!(!job_dir(&bridge).join("finished.json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_broadened_job_acl_is_denied() {
+    let (_temp, bridge) = setup(&capture("artifact", 4, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let status = std::process::Command::new("icacls")
+        .arg(&directory)
+        .arg("/grant")
+        .arg("*S-1-1-0:(OI)(CI)F")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "could not broaden the test job ACL");
+
+    let error = run(&bridge, JOB).unwrap_err();
+    assert_eq!(error.code, "path_denied", "{}", error.message);
+    assert!(!directory.join("finished.json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_hardlinked_request_is_denied() {
+    let (_temp, bridge) = setup(&capture("artifact", 4, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let target = directory.join("target.json");
+    fs::write(
+        &target,
+        serde_json::to_vec(&capture("artifact", 4, 48_000, 1, 1)).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(directory.join("request.json")).unwrap();
+    fs::hard_link(&target, directory.join("request.json")).unwrap();
+
+    let error = run(&bridge, JOB).unwrap_err();
+    assert_eq!(error.code, "path_denied", "{}", error.message);
+    assert!(!directory.join("finished.json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_worker_checks_the_trustee_of_a_callback_read_ace() {
+    for current_user in [true, false] {
+        let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+        let directory = job_dir(&bridge);
+        analysis_worker::windows_test_support::add_callback_read_ace(
+            &directory.join("request.json"),
+            current_user,
+        )
+        .unwrap();
+        write_block(&directory, 0, &[0.25, -0.5]);
+        write_sealed(&directory, 2, 1);
+        if current_user {
+            assert_eq!(run(&bridge, JOB).unwrap().frames, 2);
+        } else {
+            let error = run(&bridge, JOB).unwrap_err();
+            assert_eq!(error.code, "path_denied");
+            assert!(!directory.join("ready.json").exists());
+        }
+    }
+}
+
+#[cfg(windows)]
+fn sentinel_stream_path(file: &Path) -> PathBuf {
+    let mut path = file.as_os_str().to_os_string();
+    path.push(":sentinel");
+    path.into()
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_worker_refuses_to_read_or_delete_files_with_alternate_streams() {
+    for name in ["request.json", "cancel.json", "input.part", "block-99.part"] {
+        let (temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+        let directory = job_dir(&bridge);
+        let file = directory.join(name);
+        let sentinel = temp.path().join("outside-job.txt");
+        fs::write(&sentinel, b"outside file").unwrap();
+        fs::write(sentinel_stream_path(&sentinel), b"outside stream").unwrap();
+
+        match name {
+            "request.json" => {}
+            "cancel.json" => write_cancel(&directory, &owner()),
+            "input.part" => fs::write(&file, b"previous capture").unwrap(),
+            "block-99.part" => {
+                fs::write(&file, b"unconsumed staging").unwrap();
+                write_cancel(&directory, &owner());
+            }
+            _ => unreachable!(),
+        }
+        let unnamed = fs::read(&file).unwrap();
+        fs::write(sentinel_stream_path(&file), b"unexpected stream").unwrap();
+
+        let error = run(&bridge, JOB).unwrap_err();
+        if name == "block-99.part" {
+            assert_eq!(error.code, "cancelled");
+            assert!(error.message.contains("staging cleanup failed"), "{error}");
+        } else {
+            assert_eq!(error.code, "path_denied", "{name}: {error}");
+        }
+        assert!(error.message.contains("stream"), "{name}: {error}");
+        assert!(!directory.join("finished.json").exists(), "{name}");
+        assert_eq!(fs::read(&file).unwrap(), unnamed, "{name}");
+        assert_eq!(
+            fs::read(sentinel_stream_path(&file)).unwrap(),
+            b"unexpected stream",
+            "{name}"
+        );
+        assert_eq!(fs::read(&sentinel).unwrap(), b"outside file");
+        assert_eq!(
+            fs::read(sentinel_stream_path(&sentinel)).unwrap(),
+            b"outside stream"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_symlinked_request_is_denied_when_the_host_allows_symlinks() {
+    let (temp, bridge) = setup(&capture("artifact", 4, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let target = temp.path().join("outside-request.json");
+    let target_bytes = serde_json::to_vec(&capture("artifact", 4, 48_000, 1, 1)).unwrap();
+    fs::write(&target, &target_bytes).unwrap();
+    fs::remove_file(directory.join("request.json")).unwrap();
+    if let Err(error) = std::os::windows::fs::symlink_file(&target, directory.join("request.json"))
+    {
+        eprintln!("skipping Windows symlink fixture: {error}");
+        return;
+    }
+
+    let error = run(&bridge, JOB).unwrap_err();
+    assert_eq!(error.code, "path_denied", "{}", error.message);
+    assert_eq!(fs::read(&target).unwrap(), target_bytes);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_lock_contention_reports_worker_unavailable() {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (_temp, bridge) = setup(&capture("artifact", 8, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let _held = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .attributes(0x80)
+        .open(directory.join(".worker.lock"))
+        .unwrap();
+    let error = run(&bridge, JOB).unwrap_err();
+    assert_eq!(error.code, "worker_unavailable", "{}", error.message);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_directory_swap_during_worker_is_denied_and_sentinel_stays_empty() {
+    let (_temp, bridge) = setup(&capture("artifact", 8, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let config = WorkerConfig {
+        deadline: Duration::from_secs(5),
+        heartbeat_interval: Duration::from_millis(20),
+        poll_interval: Duration::from_millis(10),
+        ..WorkerConfig::default()
+    };
+    let bridge_clone = bridge.clone();
+    let worker = std::thread::spawn(move || run_with_config(&bridge_clone, JOB, &config));
+    wait_ready(&directory);
+
+    let moved = directory.with_extension("moved");
+    assert!(
+        fs::rename(&directory, &moved).is_err(),
+        "a worker-held job directory was renamed or substituted"
+    );
+    let sentinel = directory.with_extension("sentinel");
+    fs::create_dir_all(&sentinel).unwrap();
+    fs::write(sentinel.join("finished.json"), b"sentinel").unwrap();
+
+    write_block(&directory, 0, &[0.0; 8]);
+    write_sealed(&directory, 8, 1);
+    let outcome = worker.join().unwrap().unwrap();
+    assert_eq!(outcome.frames, 8);
+    assert!(directory.join("finished.json").is_file());
+    assert!(!sentinel.join("ready.json").exists());
+    assert!(!sentinel.join("progress.json").exists());
+    assert_eq!(
+        fs::read(sentinel.join("finished.json")).unwrap(),
+        b"sentinel"
+    );
+    assert!(!moved.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_handle_bound_io_follows_a_moved_job_directory() {
+    let (_temp, bridge) = setup(&capture("artifact", 4, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let job =
+        analysis_worker::windows_test_support::TestJob::open_allow_delete(&bridge, INSTANCE, JOB)
+            .unwrap();
+    let moved = directory.with_extension("moved");
+    fs::rename(&directory, &moved).unwrap();
+
+    // Substitute the old path with an attacker-controlled sentinel.  The
+    // opened handles must continue to refer to the moved job directory.
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("request.json"), b"malicious").unwrap();
+    job.atomic_write("sentinel-probe.json", b"safe").unwrap();
+
+    assert_eq!(
+        fs::read(moved.join("sentinel-probe.json")).unwrap(),
+        b"safe"
+    );
+    assert!(!directory.join("sentinel-probe.json").exists());
+    assert_eq!(
+        fs::canonicalize(job.current_job_dir().unwrap()).unwrap(),
+        fs::canonicalize(&moved).unwrap()
+    );
+    let read = job.read_job("request.json", 16 * 1024).unwrap().unwrap();
+    assert_ne!(read, b"malicious");
+    assert_eq!(read, fs::read(moved.join("request.json")).unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_first_publication_leaves_a_late_destination_and_its_stream_intact() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let job =
+        analysis_worker::windows_test_support::TestJob::open_allow_delete(&bridge, INSTANCE, JOB)
+            .unwrap();
+    let destination = directory.join("ready.json");
+    let stream = sentinel_stream_path(&destination);
+    assert!(!destination.exists());
+    job.atomic_write_before_commit("ready.json", b"worker output", || {
+        fs::write(&destination, b"contested output").unwrap();
+        fs::write(&stream, b"contested stream").unwrap();
+    })
+    .unwrap_err();
+    assert_eq!(fs::read(destination).unwrap(), b"contested output");
+    assert_eq!(fs::read(stream).unwrap(), b"contested stream");
+    assert_eq!(
+        fs::read(directory.join(".ready.json.tmp")).unwrap(),
+        b"worker output"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_progress_update_refuses_substituted_destination() {
+    let (_temp, bridge) = setup(&capture("artifact", 2, 48_000, 1, 1));
+    let directory = job_dir(&bridge);
+    let job =
+        analysis_worker::windows_test_support::TestJob::open_allow_delete(&bridge, INSTANCE, JOB)
+            .unwrap();
+    let destination = directory.join("progress.json");
+    let previous = directory.join("moved-progress.json");
+    let stream = sentinel_stream_path(&destination);
+    job.atomic_write("progress.json", b"owned progress")
+        .unwrap();
+    let error = job
+        .atomic_write_before_commit("progress.json", b"updated progress", || {
+            fs::rename(&destination, &previous).unwrap();
+            fs::write(&destination, b"contested progress").unwrap();
+            fs::write(&stream, b"contested stream").unwrap();
+        })
+        .unwrap_err();
+    assert!(error.contains("substituted"), "{error}");
+    assert_eq!(fs::read(previous).unwrap(), b"owned progress");
+    assert_eq!(fs::read(destination).unwrap(), b"contested progress");
+    assert_eq!(fs::read(stream).unwrap(), b"contested stream");
+}
+
+#[test]
+fn replace_file_never_deletes_an_existing_destination_on_failure() {
+    let directory = std::env::temp_dir().join(format!(
+        "mcp-reaper-replace-{}-{}",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&directory).unwrap();
+    let destination = directory.join("destination.json");
+    fs::write(&destination, b"previous").unwrap();
+    let error =
+        analysis_worker::replace_file_for_tests(&directory.join("missing-source"), &destination)
+            .unwrap_err();
+    assert_eq!(error.code, "io");
+    assert_eq!(fs::read(&destination).unwrap(), b"previous");
+    let _ = fs::remove_dir_all(&directory);
 }
 
 #[test]

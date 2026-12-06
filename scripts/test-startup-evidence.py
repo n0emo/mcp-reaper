@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -37,7 +38,10 @@ FAKE_SOURCE = ROOT / "tests/fixtures/startup-evidence/fake_reaper.py"
 LUA_FIXTURE = FAKE_SOURCE.with_name("reaper_api.lua")
 SECRET = "startup-evidence-secret-do-not-capture"
 RUN_ID = "startup-evidence-run"
-TIMEOUT_SECONDS = 0.1
+# A Windows fake executable is a .cmd shim and must start cmd.exe + Python
+# before it can publish its controlled logs.  The window is still far shorter
+# than the fake child's 30 s sleep, so an injected timeout is deterministic.
+TIMEOUT_SECONDS = 3.0 if os.name == "nt" else 0.1
 
 
 class MissingAPI(RuntimeError):
@@ -54,22 +58,20 @@ def require(condition, message):
 
 
 def load_module(name, path):
+    try:
+        path.stat()
+    except FileNotFoundError as error:
+        raise MissingAPI(f"Missing local harness module: {path}") from error
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-try:
-    runtime = load_module("startup_evidence_runtime", RUNTIME_PATH)
-    common = runtime.common
-    iso = load_module("startup_evidence_isolation", ISOLATION_PATH)
-    LOAD_ERROR = None
-except Exception as error:  # Missing module/API is a prerequisite, not a test failure.
-    runtime = None
-    common = None
-    iso = None
-    LOAD_ERROR = f"{type(error).__name__}: {error}"
+def load_harnesses(runtime_path, isolation_path):
+    loaded_runtime = load_module("startup_evidence_runtime", runtime_path)
+    loaded_isolation = load_module("startup_evidence_isolation", isolation_path)
+    return loaded_runtime, getattr(loaded_runtime, "common", None), loaded_isolation
 
 
 REQUIRED_RUNTIME = ("launch_host", "provision_private_bridge")
@@ -81,10 +83,6 @@ REQUIRED_COMMON = ("write_evidence", "write_native_run", "prepare_profile",
 
 def missing_apis():
     missing = []
-    if runtime is None:
-        return [{"kind": "module", "path": str(RUNTIME_PATH), "error": LOAD_ERROR}]
-    if iso is None:
-        return [{"kind": "module", "path": str(ISOLATION_PATH), "error": LOAD_ERROR}]
     for name in REQUIRED_RUNTIME:
         if not hasattr(runtime, name):
             missing.append({"kind": "api", "name": name, "module": "test-runtime.py"})
@@ -94,18 +92,34 @@ def missing_apis():
     for name in REQUIRED_COMMON:
         if not hasattr(common, name):
             missing.append({"kind": "api", "name": name, "module": "test-runtime.py:common"})
-    try:
-        signature = inspect.signature(runtime.launch_host)
-        if "startup_timeout" not in signature.parameters:
-            missing.append({"kind": "api-parameter", "name": "startup_timeout",
-                            "module": "test-runtime.py:launch_host"})
-    except (TypeError, ValueError):
-        pass
+    launcher = getattr(runtime, "launch_host", None)
+    if launcher is not None:
+        try:
+            signature = inspect.signature(launcher)
+            if "startup_timeout" not in signature.parameters:
+                missing.append({"kind": "api-parameter", "name": "startup_timeout",
+                                "module": "test-runtime.py:launch_host"})
+        except (TypeError, ValueError):
+            pass
     return missing
 
 
 def write_fake_executable(directory):
-    executable = Path(directory) / "fake-reaper"
+    directory = Path(directory)
+    if os.name == "nt":
+        # CreateProcess cannot execute a shebang script (WinError 193). Use a
+        # command shim that forwards the launcher's REAPER-style arguments to
+        # the same controlled fake Python child.
+        interpreter = getattr(sys, "_base_executable", None) or sys.executable
+        shutil.copy2(FAKE_SOURCE, directory / "fake_reaper.py")
+        executable = directory / "fake-reaper.cmd"
+        executable.write_text(
+            "@echo off\r\n"
+            f"\"{interpreter}\" \"%~dp0fake_reaper.py\" %*\r\n",
+            encoding="utf-8",
+        )
+        return executable
+    executable = directory / "fake-reaper"
     shutil.copy2(FAKE_SOURCE, executable)
     executable.chmod(0o700)
     return executable
@@ -194,8 +208,21 @@ def sparse_archive_guard_case(base):
     (resource / "reaper.log").write_text("bounded guard reaper log\n", encoding="utf-8")
     outside = Path(base) / "outside-secret.log"
     outside.write_text("OUTSIDE_PRIVATE_SECRET\n", encoding="utf-8")
-    (resource / "startup-error").symlink_to(outside)
-    os.mkfifo(resource / "probe-started")
+    symlink_created = True
+    try:
+        (resource / "startup-error").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        # Unprivileged Windows hosts cannot create symlinks. A directory is
+        # still a hostile non-regular diagnostic entry that must be rejected.
+        symlink_created = False
+        (resource / "startup-error").mkdir()
+    if os.name == "posix":
+        os.mkfifo(resource / "probe-started")
+    else:
+        # Windows has no filesystem FIFO. A directory exercises the same
+        # "not a regular file" guard without relying on named-pipe paths that
+        # cannot live under the private resource directory.
+        (resource / "probe-started").mkdir()
     evidence = Path(base) / "archive-guard-evidence"
     evidence.mkdir()
     result = {}
@@ -242,10 +269,12 @@ def sparse_archive_guard_case(base):
             "FIFO probe-started neither explicit-missing nor explicit-unsafe")
     require("reference" not in fifo_entry, "FIFO probe-started content was archived")
     symlink_entry = entries.get("startup-error") or {}
-    if symlink_entry.get("exists"):
+    require(symlink_entry.get("exists") is True and symlink_entry.get("unsafe"),
+            f"hostile startup-error was not rejected as unsafe: {symlink_entry!r}")
+    if symlink_created:
         require(symlink_entry.get("unsafe") == "symbolic link",
                 f"symlinked startup-error was not rejected as unsafe: {symlink_entry!r}")
-        require("reference" not in symlink_entry, "symlinked startup-error was archived")
+    require("reference" not in symlink_entry, "symlinked startup-error was archived")
     return {"original_size": original_size, "retained": retained,
             "truncated": entries["startup.log"]["truncated"],
             "missing_or_unsafe": sorted(
@@ -371,7 +400,9 @@ def check_startup_script(scratch):
     script = Path(scratch) / "start-bridge.lua"
     require(script.is_file(), "launch_host did not create start-bridge.lua")
     text = script.read_text(encoding="utf-8")
-    require("loadfile" in text and "tests/fixtures/reaper_probe.lua" in text and "nonce" in text,
+    normalized = text.replace("\\\\", "/").replace("\\", "/")
+    require("loadfile" in text and "tests/fixtures/reaper_probe.lua" in normalized
+            and "nonce" in text,
             "the generated startup script does not invoke the launch-bound probe")
     require(SECRET not in text, "the generated startup script contains the secret")
 
@@ -511,7 +542,7 @@ def fake_provision(resource, binary, **kwargs):
     bridge.write_text("return {}\n", encoding="utf-8")
     manifest = module / "artifact-worker.json"
     manifest.write_text("{}\n", encoding="utf-8")
-    worker = module / "bin/mcp-reaper"
+    worker = module / "bin" / ("mcp-reaper.exe" if os.name == "nt" else "mcp-reaper")
     worker.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(binary, worker)
     receipt = resource / ".mcp-reaper/artifact-worker-receipt.json"
@@ -554,12 +585,45 @@ def native_case(mode):
         binary.write_text("fixture binary is never executed\n", encoding="utf-8")
         evidence = base / "evidence"
         evidence.mkdir()
+        registration = base / "local-registration"
+        registration.mkdir()
+        license_source = registration / "reaper-license.rk"
+        license_source.write_bytes(SECRET.encode())
+        ini_source = registration / "reaper-reginfo2.ini"
+        ini_source.write_bytes(b"fixture source INI")
+        scratch = base / "isolation-scratch"
+        license_copy = scratch / "host" / license_source.name
+        existing_ini = scratch / "host" / ini_source.name
+        restart_observed = []
+        restart = iso.restart_attempt
+        allocate = tempfile.mkdtemp
+
+        def allocate_scratch(*args, **kwargs):
+            if kwargs.get("prefix") == "mcp-reaper-isolation-":
+                scratch.mkdir()
+                return str(scratch)
+            return allocate(*args, **kwargs)
+
+        def provision(resource, *, binary):
+            result = fake_provision(resource, binary=binary)
+            existing_ini.write_bytes(b"pre-existing private fixture INI")
+            return result
+
+        def observe_restart(*args, **kwargs):
+            require(license_copy.is_file(), "registration was removed before the restart")
+            result = restart(*args, **kwargs)
+            require(license_copy.is_file(), "registration was removed during the restart")
+            restart_observed.append(True)
+            return result
+
         args = SimpleNamespace(evidence_dir=evidence, reaper=str(executable), binary=binary)
         with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(iso.tempfile, "mkdtemp", allocate_scratch))
+            stack.enter_context(mock.patch.object(iso, "restart_attempt", observe_restart))
             stack.enter_context(mock.patch.object(iso, "STARTUP_TIMEOUT_SECONDS", TIMEOUT_SECONDS))
             stack.enter_context(mock.patch.object(iso, "SHUTDOWN_GRACE_SECONDS", 0.2))
             stack.enter_context(mock.patch.object(iso.runtime, "provision_private_bridge",
-                                                  fake_provision))
+                                                  provision))
             stack.enter_context(mock.patch.object(iso.runtime, "read_build_identity",
                                                    fake_read_build_identity))
             stack.enter_context(mock.patch.object(iso.common.qualification, "executable_build_record",
@@ -571,10 +635,17 @@ def native_case(mode):
             stack.enter_context(mock.patch.dict(os.environ, {
                 "STARTUP_EVIDENCE_MODE": mode,
                 "MCP_STARTUP_EVIDENCE_SECRET": SECRET,
+                "REAPER_RESOURCE_DIR": str(registration),
             }, clear=False))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             exit_code = iso.native_run(args)
+        require(restart_observed == [True], "registration lifetime was not verified through restart")
+        require(not license_copy.exists(), "copied registration survived the failed isolation run")
+        require(license_source.read_bytes() == SECRET.encode(), "registration source was modified")
+        require(ini_source.read_bytes() == b"fixture source INI", "registration INI source was modified")
+        require(existing_ini.read_bytes() == b"pre-existing private fixture INI",
+                "pre-existing private registration INI was overwritten or deleted")
         run_dir = evidence / "isolation" / RUN_ID
         primary = json_document(run_dir / "primary-failure.json")
         report = json_document(run_dir / "load-report.json")
@@ -670,16 +741,117 @@ def native_case(mode):
         shutil.rmtree(base, ignore_errors=True)
 
 
+def run_cases(cases, *, verbose=False):
+    results, failures, missing = {}, [], []
+    for name, run in cases:
+        try:
+            results[name] = run()
+        except MissingAPI as error:
+            missing.append({"case": name, "error": str(error)})
+        except Exception as error:
+            results[name] = {"error": f"{type(error).__name__}: {error}"}
+            failures.append({"case": name, "error": results[name]["error"]})
+            if verbose:
+                traceback.print_exc()
+    report = {"cases": results, "failures": failures}
+    if missing:
+        report["missing"] = missing
+    if failures:
+        return 1, dict(report, status="failed")
+    if missing:
+        return 2, dict(report, status="blocked", reason="missing startup-evidence prerequisite")
+    return 0, dict(report, status="passed")
+
+
+def mixed_case_outcome():
+    def blocked():
+        raise MissingAPI("fixture unavailable")
+
+    def failed():
+        raise Failure("portable regression")
+
+    code, report = run_cases((("blocked_fixture", blocked), ("portable_fixture", failed)))
+    require(code == 1 and report["status"] == "failed", report)
+    require(report["failures"] == [{"case": "portable_fixture",
+                                    "error": "Failure: portable regression"}], report)
+    require(report["missing"] == [{"case": "blocked_fixture",
+                                   "error": "fixture unavailable"}], report)
+    return {"mixed_status": report["status"], "mixed_exit": code}
+
+
+def load_outcomes():
+    with tempfile.TemporaryDirectory(prefix="mre-import-") as directory:
+        base = Path(directory)
+        available = base / "available.py"
+        available.write_text("common = None\n", encoding="utf-8")
+        syntax_error = base / "syntax.py"
+        syntax_error.write_text("def broken(:\n", encoding="utf-8")
+        import_error = base / "import.py"
+        import_error.write_text("import nonexistent_startup_evidence_fixture_dependency\n", encoding="utf-8")
+        outcomes = {}
+        for path, code, status in (
+                (base / "missing.py", 2, "blocked"),
+                (syntax_error, 1, "failed"),
+                (import_error, 1, "failed")):
+            exit_code, report = run_cases((("load_local_harnesses",
+                                            lambda: load_harnesses(available, path)),))
+            require((exit_code, report["status"]) == (code, status), report)
+            outcomes[path.stem] = status
+    return outcomes
+
+
+def baseline_linked_log_case():
+    with tempfile.TemporaryDirectory(prefix="mre-linked-log-") as directory:
+        base = Path(directory)
+        outside = base / "outside-private"
+        outside.write_bytes(SECRET.encode())
+        profile = base / "profile"
+        profile.mkdir()
+        linked_log = profile / "startup.log"
+        try:
+            linked_log.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            try:
+                os.link(outside, linked_log)
+            except (OSError, NotImplementedError) as error:
+                raise MissingAPI(f"Cannot create a symbolic or hard link: {error}") from error
+        legitimate_log = profile / "reaper.log"
+        legitimate_log.write_bytes(b"L" * (MAX_DIAGNOSTIC_BYTES + 1))
+        evidence = base / "evidence"
+        with mock.patch.dict(os.environ, {"MCP_REAPER_EVIDENCE_DIR": str(evidence)}), \
+                contextlib.redirect_stderr(io.StringIO()), bounded_read_guard(profile):
+            common._retain_launch_failure((linked_log, legitimate_log), [])
+        retained, = evidence.iterdir()
+        require({item.name for item in retained.iterdir()} == {"reaper.log"},
+                "baseline retention archived the linked startup log")
+        require((retained / "reaper.log").read_bytes() == b"L" * MAX_DIAGNOSTIC_BYTES,
+                "baseline retention lost the bounded prefix of an ordinary log")
+        require(outside.read_bytes() == SECRET.encode(), "the linked source was modified")
+    return {"linked_log_omitted": True, "retained_bytes": MAX_DIAGNOSTIC_BYTES}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
+
+    def load():
+        global runtime, common, iso
+        runtime, common, iso = load_harnesses(RUNTIME_PATH, ISOLATION_PATH)
+
+    code, report = run_cases((("load_local_harnesses", load),), verbose=args.verbose)
+    if code:
+        print(json.dumps(report, sort_keys=True))
+        return code
     missing = missing_apis()
     if missing:
         print(json.dumps({"status": "blocked", "reason": "missing local prerequisite",
                           "missing": missing}, sort_keys=True))
         return 2
     cases = (
+        ("harness_import_prerequisite_and_defect_outcomes", load_outcomes),
+        ("mixed_failure_and_missing_prerequisite", mixed_case_outcome),
+        ("baseline_diagnostics_omit_linked_startup_log", baseline_linked_log_case),
         ("direct_basic_startup_timeout", lambda: direct_launch_case("basic")),
         ("direct_prebridge_marker", lambda: direct_launch_case("oversize")),
         ("ready_and_probe_markers_without_identity", lambda: direct_launch_case("marker_only")),
@@ -688,25 +860,9 @@ def main(argv=None):
         ("native_primary_oversize", lambda: native_case("oversize")),
         ("native_primary_missing_startup_log", lambda: native_case("missing_startup")),
     )
-    results, failures, missing_after = {}, [], []
-    for name, run in cases:
-        try:
-            results[name] = run()
-        except MissingAPI as error:
-            missing_after.append({"case": name, "error": str(error)})
-        except Exception as error:
-            results[name] = {"error": f"{type(error).__name__}: {error}"}
-            failures.append({"case": name, "error": results[name]["error"]})
-            if args.verbose:
-                traceback.print_exc()
-    if missing_after:
-        print(json.dumps({"status": "blocked", "reason": "missing startup-evidence API",
-                          "missing": missing_after, "cases": results}, sort_keys=True))
-        return 2
-    status = "passed" if not failures else "failed"
-    print(json.dumps({"status": status, "cases": results, "failures": failures},
-                     sort_keys=True, default=str))
-    return 0 if not failures else 1
+    code, report = run_cases(cases, verbose=args.verbose)
+    print(json.dumps(report, sort_keys=True, default=str))
+    return code
 
 
 if __name__ == "__main__":

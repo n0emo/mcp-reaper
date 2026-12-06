@@ -336,7 +336,7 @@ def check_generated_indexes():
     archive_flag = "--verify-reapack-archive"
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-reapack-verify-") as directory:
         root = Path(directory)
-        indexer = root / "reapack-index"
+        indexer = root / ("reapack-index.py" if os.name == "nt" else "reapack-index")
         shutil.copyfile(FIXTURES / "fake-indexer.py", indexer)
         indexer.chmod(0o700)
         args = {

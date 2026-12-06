@@ -163,16 +163,34 @@ class IdentityRows:
 
 
 class FakeKernel32:
-    def __init__(self, process):
+    def __init__(self, process, active=(0,)):
         self.process = process
+        self.active = list(active)
+        self.query_calls = []
+        self.wait_calls = []
         self.terminate_calls = []
         self.close_calls = []
 
     def TerminateJobObject(self, job, code):
         self.terminate_calls.append((job, code))
-        self.process.running = False
-        self.process.returncode = 1
+        if self.process.running:
+            self.process.running = False
+            self.process.returncode = 1
         return 1
+
+    def QueryInformationJobObject(self, job, info_class, accounting, size, returned_size):
+        if self.close_calls or info_class != 1:
+            raise ContractFailure("job accounting must use the live handle and basic accounting")
+        self.query_calls.append(job)
+        count = self.active.pop(0) if len(self.active) > 1 else self.active[0]
+        if count is None:
+            return 0
+        accounting._obj.ActiveProcesses = count
+        return 1
+
+    def WaitForSingleObject(self, member, timeout):
+        self.wait_calls.append((member, timeout))
+        return 258 if len(self.wait_calls) == 1 else 0
 
     def CloseHandle(self, handle):
         self.close_calls.append(handle)
@@ -479,13 +497,15 @@ def test_unconfirmed_live_leader_returns_without_wait_or_signal():
 
 
 def test_windows_job_object_uses_retained_handle():
-    process = FakeProcess(pid=4545, running=True)
-    kernel = FakeKernel32(process)
+    process = FakeProcess(pid=4545, running=False)
+    kernel = FakeKernel32(process, active=(2, 1, 0))
     job = object()
     fake_os = FakeOS(name="nt")
     rows = IdentityRows({})
+    member = object()
     with owned_environment(fake_os, FakeClock(), rows,
-                           windows_job=lambda proc: (kernel, job)):
+                           windows_job=lambda proc: (kernel, job)), mock.patch.object(
+            common, "_windows_job_shutdown_handles", return_value=contextlib.nullcontext([member])):
         wrapper = common.OwnedProcess(process, label="windows-job", group=True)
         if wrapper.scope != "windows_job_object":
             raise ContractFailure(f"Windows job object scope was not recorded: {wrapper.scope}")
@@ -494,10 +514,28 @@ def test_windows_job_object_uses_retained_handle():
         raise ContractFailure(f"job termination did not use the retained job handle: {kernel.terminate_calls}")
     if kernel.close_calls != [job]:
         raise ContractFailure(f"job handle was not closed exactly once: {kernel.close_calls}")
+    if kernel.query_calls != [job, job, job, job]:
+        raise ContractFailure(f"cleanup did not wait for all job members: {kernel.query_calls}")
+    if kernel.wait_calls != [(member, 0), (member, 0)]:
+        raise ContractFailure(f"zero accounting did not wait for the retained member: {kernel.wait_calls}")
     if disposition.get("cleanup") != "confirmed":
         raise ContractFailure(f"proven own job cleanup was not confirmed: {disposition}")
     if fake_os.delivered:
         raise ContractFailure(f"Windows job branch signalled a POSIX group: {fake_os.delivered}")
+
+
+def test_windows_job_requires_empty_accounting():
+    for count, message in ((None, "cannot be verified"), (1, "not empty at the shutdown deadline")):
+        process = FakeProcess(pid=4545, running=False)
+        kernel = FakeKernel32(process, active=(count,))
+        job = object()
+        with owned_environment(FakeOS(name="nt"), FakeClock(), IdentityRows({}),
+                               windows_job=lambda proc: (kernel, job)), mock.patch.object(
+                common, "_windows_job_shutdown_handles", return_value=contextlib.nullcontext([])):
+            disposition = common.OwnedProcess(process).terminate(grace_seconds=0.1)
+        if (disposition["cleanup"] != "failed" or message not in disposition.get("reason", "")
+                or kernel.close_calls != [job]):
+            raise ContractFailure(f"job cleanup failure did not preserve the evidence: {disposition}")
 
 
 def test_windows_without_job_proof_fails_closed():
@@ -530,6 +568,7 @@ TESTS = (
     ("vanished snapshot member still allows verified cleanup", test_vanished_snapshot_member_does_not_prevent_cleanup),
     ("unconfirmed live leader returns without waiting or signalling", test_unconfirmed_live_leader_returns_without_wait_or_signal),
     ("Windows retained job object cleanup", test_windows_job_object_uses_retained_handle),
+    ("Windows job accounting failure and timeout", test_windows_job_requires_empty_accounting),
     ("Windows missing job proof fails closed", test_windows_without_job_proof_fails_closed),
 )
 

@@ -26,7 +26,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SIGN = ROOT / "scripts/sign-package.sh"
+SIGN = ROOT / "scripts/signing.py"
 TARGET = "x86_64-unknown-linux-gnu"
 APPLE_TARGET = "aarch64-apple-darwin"
 CHECKSUM_PATH = re.compile(r"^[a-zA-Z0-9_-][a-zA-Z0-9._-]*(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)*$")
@@ -38,8 +38,11 @@ class TestFailure(AssertionError):
 
 
 def run_cli(*arguments: str, env=None, timeout: int = 120) -> subprocess.CompletedProcess:
+    # sign-package.sh is a bash shebang wrapper that execs this exact Python
+    # entrypoint. Invoke the entrypoint directly so the offline suite does not
+    # depend on a usable native bash or on shebang execution (WinError 193).
     return subprocess.run(
-        [str(SIGN), *map(str, arguments)],
+        [sys.executable, str(SIGN), *map(str, arguments)],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -95,7 +98,9 @@ def create_archive(directory: Path, name: str = "mcp-reaper-x86_64-unknown-linux
 def write_checksum(archive: Path) -> Path:
     path = archive.with_name(archive.name + ".sha256")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    path.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+    # Keep the fixture portable: text-mode writes translate "\n" to CRLF on
+    # Windows, and sha256sum then treats "\r" as part of the file name.
+    path.write_text(f"{digest}  {archive.name}\n", encoding="utf-8", newline="\n")
     return path
 
 
@@ -218,19 +223,38 @@ def command_environment() -> dict:
     return env
 
 
+def write_fake_tool(bin_dir: Path, name: str, marker: Path, exit_code: int) -> Path:
+    """Create a callable fake tool for the current platform.
+
+    A shebang script is not executable on Windows (CreateProcess returns
+    WinError 193), so native fake tools are ``.cmd`` shims there.
+    """
+    if os.name == "nt":
+        tool = bin_dir / f"{name}.cmd"
+        tool.write_text(
+            "@echo off\r\n"
+            f'>>"{marker}" echo {name}\r\n'
+            f"exit /b {exit_code}\r\n",
+            encoding="utf-8",
+        )
+    else:
+        tool = bin_dir / name
+        tool.write_text(
+            "#!/usr/bin/env bash\n"
+            f"printf '%s\\n' {name!r} >> {str(marker)!r}\n"
+            f"exit {exit_code}\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o755)
+    return tool
+
+
 def install_fake_macos_tools(directory: Path) -> Path:
     bin_dir = directory / "fake-macos-bin"
     bin_dir.mkdir()
     marker = directory / "macos-tool-was-called"
     for name in ("security", "codesign", "xcrun", "spctl", "ditto", "stapler"):
-        tool = bin_dir / name
-        tool.write_text(
-            "#!/usr/bin/env bash\n"
-            f"printf '%s\\n' {name!r} >> {str(marker)!r}\n"
-            "exit 1\n",
-            encoding="utf-8",
-        )
-        tool.chmod(0o755)
+        write_fake_tool(bin_dir, name, marker, 1)
     return bin_dir
 
 
@@ -584,14 +608,7 @@ def test_macos_blocked_states(root: Path) -> None:
     gatekeeper_bin = working / "fake-gatekeeper-bin"
     gatekeeper_bin.mkdir()
     gatekeeper_marker = working / "spctl-was-called"
-    spctl = gatekeeper_bin / "spctl"
-    spctl.write_text(
-        "#!/usr/bin/env bash\n"
-        f"printf 'spctl\\n' >> {str(gatekeeper_marker)!r}\n"
-        "exit 0\n",
-        encoding="utf-8",
-    )
-    spctl.chmod(0o755)
+    write_fake_tool(gatekeeper_bin, "spctl", gatekeeper_marker, 0)
     gatekeeper_env = command_environment()
     gatekeeper_env["PATH"] = str(gatekeeper_bin) + os.pathsep + gatekeeper_env.get("PATH", "")
     blocked_gatekeeper = run_cli(
@@ -602,6 +619,22 @@ def test_macos_blocked_states(root: Path) -> None:
         raise TestFailure(f"Gatekeeper without fresh-machine attestation must be blocked, got {blocked_gatekeeper.returncode}")
     if gatekeeper_marker.exists():
         raise TestFailure("Gatekeeper ran without fresh-machine attestation")
+    if sys.platform != "darwin":
+        # spctl execution is a native macOS qualification.  On other hosts the
+        # production guard must fail closed before it ever probes the tool.
+        host_guard = run_cli(
+            "macos-gatekeeper", "--artifact", archive, "--fresh-machine",
+            "--record", working / "gatekeeper-host-blocked.json", env=gatekeeper_env,
+        )
+        if host_guard.returncode != 3:
+            raise TestFailure(f"non-macOS host must block Gatekeeper, got {host_guard.returncode}")
+        host_fragment = parse_record(host_guard)
+        if host_fragment["macos"]["gatekeeper"]["state"] != "blocked":
+            raise TestFailure("non-macOS Gatekeeper guard did not stay blocked")
+        if gatekeeper_marker.exists():
+            raise TestFailure("non-macOS Gatekeeper guard ran spctl anyway")
+        print("skip - native spctl execution requires macOS; fail-closed host guard verified")
+        return
     accepted_gatekeeper = run_cli(
         "macos-gatekeeper", "--artifact", archive, "--fresh-machine",
         "--record", working / "gatekeeper.json", env=gatekeeper_env,
@@ -718,6 +751,46 @@ def test_no_repository_secrets() -> None:
     print("ok - no repository key material in signing sources")
 
 
+def native_release_prerequisite(scratch: Path) -> str | None:
+    if not shutil.which("git"):
+        return "git is unavailable"
+    bash = shutil.which("bash")
+    if not bash:
+        return "bash is unavailable"
+    try:
+        launch = subprocess.run(
+            [bash, "-e", "-c", "set -- fixture; test \"$1\" = fixture"],
+            cwd=scratch, capture_output=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"bash could not run: {error}"
+    if launch.returncode:
+        return f"bash could not run (exit {launch.returncode})"
+
+    packages = scratch / "packages"
+    packages.mkdir()
+    link = scratch / "packages-link"
+    tool = scratch / "fixture-tool"
+    try:
+        link.symlink_to(packages, target_is_directory=True)
+        tool.write_bytes(b"#!/bin/sh\nexit 0\n")
+        tool.chmod(0o700)
+        # The simulated workflow executes shell wrappers both from bash and
+        # from a Python subprocess. Some shells cannot provide the latter.
+        shell_tool = subprocess.run(
+            [bash, "-e", "-c", "test -d packages-link; exec ./fixture-tool"],
+            cwd=scratch, capture_output=True, timeout=5,
+        )
+        if shell_tool.returncode:
+            return f"bash could not use the symlink and shell wrapper (exit {shell_tool.returncode})"
+        python_tool = subprocess.run([tool], cwd=scratch, capture_output=True, timeout=5)
+        if python_tool.returncode:
+            return f"Python could not run the shell wrapper (exit {python_tool.returncode})"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"directory symlinks or executable shell wrappers are unavailable: {error}"
+    return None
+
+
 def run_offline() -> int:
     tests = [
         test_openssl_round_trip,
@@ -736,9 +809,26 @@ def run_offline() -> int:
         "test_release_verification", ROOT / "scripts/test-release-verification.py")
     release_tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(release_tests)
-    release_tests.run_offline(generate_openssl_key)
+    with tempfile.TemporaryDirectory(prefix="mcp-reaper-release-prereq-") as directory:
+        missing = native_release_prerequisite(Path(directory))
+    if missing is None:
+        release_tests.run_offline(generate_openssl_key)
+    else:
+        with tempfile.TemporaryDirectory(prefix="mcp-reaper-release-portable-") as temporary:
+            root = Path(temporary)
+            for name, test in (
+                    ("signing", lambda scratch: release_tests.test_workflow_signing(
+                        scratch, generate_openssl_key)),
+                    ("reapack", release_tests.test_reapack_workflow)):
+                scratch = root / name
+                scratch.mkdir()
+                test(scratch)
+        print(f"skip - simulated release native workflow: {missing}")
     test_no_repository_secrets()
-    print("test-signing: all offline checks passed")
+    if missing is None:
+        print("test-signing: offline checks passed")
+    else:
+        print("test-signing: portable offline checks passed; simulated release native workflow skipped")
     return 0
 
 

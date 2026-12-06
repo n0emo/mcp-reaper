@@ -36,7 +36,9 @@ if mode != "missing_startup" and splash is not None:
     text = "controlled startup log line\n"
     if mode == "oversize":
         text = "controlled startup log line\n" * 20000
-    splash.write_text(text, encoding="utf-8")
+    # Keep fixture bytes identical across hosts; text mode would otherwise
+    # translate newlines to CRLF on Windows.
+    splash.write_text(text, encoding="utf-8", newline="\n")
 
 if mode == "oversize":
     print("controlled reaper log line\n" * 20000, flush=True)

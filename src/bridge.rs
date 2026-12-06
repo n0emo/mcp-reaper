@@ -1,5 +1,8 @@
+use std::collections::BTreeSet;
 use std::env;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+#[cfg(not(windows))]
+use std::fs::DirBuilder;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -181,40 +184,49 @@ fn valid_instance_id(id: &str) -> bool {
 
 fn read_instances(root: &Path) -> Result<Vec<Value>, String> {
     prepare_directory(root).map_err(|e| format!("REAPER bridge at {}: {e}", root.display()))?;
-    let path = root.join("instances");
-    if !path.exists() {
-        return Ok(Vec::new());
+    let registry = root.join("instances");
+    match fs::symlink_metadata(&registry) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
     }
-    prepare_directory(&path).map_err(|e| format!("REAPER instance registry: {e}"))?;
+    prepare_directory(&registry).map_err(|e| format!("REAPER instance registry: {e}"))?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    let mut instances = Vec::new();
-    for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if path.extension().and_then(|v| v.to_str()) != Some("json") {
-            continue;
-        }
-        let id = path
-            .file_stem()
-            .and_then(|v| v.to_str())
-            .unwrap_or_default();
-        if !valid_instance_id(id) {
-            continue;
-        }
-        let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-        if !metadata.is_file() || metadata.len() > 16384 {
-            continue;
-        }
-        let content = fs::read(&path).map_err(|e| e.to_string())?;
-        let Ok(value) = serde_json::from_slice::<Value>(&content) else {
+    let mut ids = BTreeSet::new();
+    for entry in fs::read_dir(&registry).map_err(|e| e.to_string())? {
+        let Ok(entry) = entry else {
             continue;
         };
-        if value["instance_id"] != id {
+        let Ok(name) = entry.file_name().into_string() else {
             continue;
+        };
+        #[cfg(windows)]
+        let name = name.strip_suffix(".previous").unwrap_or(&name);
+        #[cfg(not(windows))]
+        let name = name.as_str();
+        let Some(id) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if valid_instance_id(id) {
+            ids.insert(id.to_owned());
         }
+    }
+    let mut instances = Vec::new();
+    for id in ids {
+        let primary = registry.join(format!("{id}.json"));
+        #[cfg(windows)]
+        let manifest = read_replace_window_manifest(
+            || read_instance_manifest(&primary, &id),
+            || read_instance_manifest(&registry.join(format!("{id}.json.previous")), &id),
+        );
+        #[cfg(not(windows))]
+        let manifest = read_instance_manifest(&primary, &id);
+        let Ok(Some(value)) = manifest else {
+            continue;
+        };
         let Some(heartbeat) = value["heartbeat_unix_ms"].as_u64() else {
             continue;
         };
@@ -231,7 +243,7 @@ fn read_instances(root: &Path) -> Result<Vec<Value>, String> {
         else {
             continue;
         };
-        let spool = root.join("instances").join(id);
+        let spool = registry.join(&id);
         // Paths are derived locally: a manifest cannot redirect requests outside the private spool.
         instances.push(json!({"instance_id": id, "session_id": session,
             "spool_directory": spool.to_string_lossy(), "heartbeat_unix_ms": heartbeat,
@@ -240,6 +252,82 @@ fn read_instances(root: &Path) -> Result<Vec<Value>, String> {
     }
     instances.sort_by(|a, b| a["instance_id"].as_str().cmp(&b["instance_id"].as_str()));
     Ok(instances)
+}
+
+#[cfg(windows)]
+fn read_replace_window_manifest(
+    mut primary: impl FnMut() -> io::Result<Option<Value>>,
+    previous: impl FnOnce() -> io::Result<Option<Value>>,
+) -> io::Result<Option<Value>> {
+    if let Some(value) = primary()? {
+        return Ok(Some(value));
+    }
+    let backup = previous();
+    // A replacement may have appeared while opening or validating the backup.
+    // A present, invalid primary also overrides the replace-window fallback.
+    match primary()? {
+        Some(value) => Ok(Some(value)),
+        None => backup,
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn primary_published_during_backup_read_wins_the_replace_window() {
+    let primary = std::cell::RefCell::new(None);
+    let new = json!({"instance_id": "instance", "session_id": "new", "heartbeat_unix_ms": 0});
+    let old = json!({"instance_id": "instance", "session_id": "old", "heartbeat_unix_ms": 1});
+    let result = read_replace_window_manifest(
+        || Ok(primary.borrow().clone()),
+        || {
+            primary.replace(Some(new.clone()));
+            Ok(Some(old))
+        },
+    );
+    assert_eq!(result.unwrap(), Some(new));
+}
+
+fn read_instance_manifest(path: &Path, id: &str) -> io::Result<Option<Value>> {
+    const MANIFEST_LIMIT: u64 = 16_384;
+    #[cfg(windows)]
+    let content = match crate::artifacts::windows_metadata::read_metadata_file(path, MANIFEST_LIMIT)
+        .map_err(io::Error::other)?
+    {
+        Some(content) => content,
+        None => return Ok(None),
+    };
+    #[cfg(not(windows))]
+    let content = {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() || metadata.len() > MANIFEST_LIMIT {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let mut content = Vec::new();
+        options
+            .open(path)?
+            .take(MANIFEST_LIMIT + 1)
+            .read_to_end(&mut content)?;
+        if content.len() as u64 > MANIFEST_LIMIT {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        }
+        content
+    };
+    let value: Value = serde_json::from_slice(&content)?;
+    if value["instance_id"] != id {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    Ok(Some(value))
 }
 
 fn default_directory() -> Option<PathBuf> {
@@ -251,6 +339,12 @@ fn default_directory() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".mcp-reaper").join("bridge"))
 }
 
+#[cfg(windows)]
+fn prepare_directory(path: &Path) -> io::Result<()> {
+    crate::artifacts::windows_metadata::prepare_bridge_directory(path)
+}
+
+#[cfg(not(windows))]
 fn prepare_directory(path: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
@@ -318,7 +412,7 @@ impl RequestFiles {
 
 impl Drop for RequestFiles {
     fn drop(&mut self) {
-        for extension in ["tmp", "req", "run", "res"] {
+        for extension in ["tmp", "req", "run", "reply", "res"] {
             let _ = fs::remove_file(self.path(extension));
         }
     }

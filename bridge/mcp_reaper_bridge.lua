@@ -42,8 +42,15 @@ local owner = reaper.genGuid()
 if reaper.set_action_options then reaper.set_action_options(3) end
 reaper.SetExtState(owner_section, owner_key, owner, false)
 
+local runtime
 local function owns_spool()
-    return reaper.GetExtState(owner_section, owner_key) == owner
+    if reaper.GetExtState(owner_section, owner_key) ~= owner then return false end
+    -- The spool owner key stops superseded bridge *copies*. The session
+    -- generation key additionally stops every older Lua runtime in this REAPER
+    -- process immediately after a reload, before any native admission or
+    -- filesystem ownership probe.
+    if runtime and runtime.generation_current and not runtime.generation_current() then return false end
+    return true
 end
 
 local function check(condition, message)
@@ -257,7 +264,7 @@ local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
 local root_directory = directory
 local midi
 local track_tools, track_json, execution_tools
-local runtime, workflow_tools, timeline_tools
+local workflow_tools, timeline_tools
 
 local function ensure_track_runtime()
     if not track_common then
@@ -451,7 +458,54 @@ handle = function(body)
     error("Invalid bridge request.", 0)
 end
 
-local function respond(filename)
+local max_pending_requests, max_resume_per_turn = 4, 4
+local request_scheduler
+local shutdown_started, shutdown_deadline
+
+local function publish_response(entry, ok, result)
+    -- async.requests passes {key = {base, claimed}, ...}; respond_direct passes
+    -- {base, claimed} directly.
+    local target = type(entry) == "table" and type(entry.key) == "table" and entry.key or entry
+    -- Observe deletion boundaries even after a partially applied/rejected request.
+    pcall(runtime.observe_project_changes)
+    -- A disconnect (claim removal) never proves the mutation failed. The
+    -- handler/journal was already allowed to finish, but a late public reply
+    -- must not be published after the caller stopped waiting.
+    local claim = io.open(target.claimed, "rb")
+    if not claim then return end
+    claim:close()
+    local response = (ok and "ok\n" or "error\n") .. tostring(result)
+    local temporary = target.base .. ".reply"
+    local output = target.base .. ".res"
+    local file = io.open(temporary, "wb")
+    local published
+    if file then
+        local written = file:write(response)
+        local closed = file:close()
+        published = written and closed and os.rename(temporary, output)
+        if not published then
+            os.remove(temporary)
+        end
+    end
+    if not os.remove(target.claimed) and published then
+        os.remove(output)
+    end
+end
+
+local function scheduler()
+    if not request_scheduler then
+        request_scheduler = runtime.async.requests({
+            handle = handle, complete = publish_response,
+            max_pending = max_pending_requests,
+            on_error = function(problem)
+                reaper.ShowConsoleMsg("MCP REAPER reply publication: " .. tostring(problem) .. "\n")
+            end,
+        })
+    end
+    return request_scheduler
+end
+
+local function respond_direct(filename)
     if not owns_spool() then return end
     local base = directory .. separator .. filename:sub(1, -5)
     local claimed = base .. ".run"
@@ -468,31 +522,67 @@ local function respond(filename)
     request:close()
 
     local ok, result = pcall(handle, body)
-    -- Observe deletion boundaries even after a partially applied/rejected request.
-    pcall(runtime.observe_project_changes)
-    local response = (ok and "ok\n" or "error\n") .. tostring(result)
+    publish_response({base = base, claimed = claimed}, ok, result)
+end
 
-    local temporary = base .. ".reply"
-    local output = base .. ".res"
-    local file = io.open(temporary, "wb")
-    local published
-    if file then
-        local written = file:write(response)
-        local closed = file:close()
-        published = written and closed and os.rename(temporary, output)
-        if not published then
-            os.remove(temporary)
-        end
+local function claim_request(filename)
+    if not owns_spool() then return false end
+    local base = directory .. separator .. filename:sub(1, -5)
+    local claimed = base .. ".run"
+    if not os.rename(base .. ".req", claimed) then
+        return false
     end
-    -- If the caller removed the claim while we were working, discard the late response.
-    if not os.remove(claimed) and published then
-        os.remove(output)
+    local request = io.open(claimed, "rb")
+    if not request then
+        os.remove(claimed)
+        return false
+    end
+    local body = request:read(max_request_bytes + 1)
+    request:close()
+    local added, problem = pcall(scheduler().add, scheduler(), {base = base, claimed = claimed}, body)
+    if not added then
+        reaper.ShowConsoleMsg("MCP REAPER request claim: " .. tostring(problem) .. "\n")
+        os.remove(claimed)
+        return false
+    end
+    return true
+end
+
+local function poll_once()
+    runtime.step_client()
+    runtime.tick()
+    local queue = scheduler()
+    queue:drive(max_resume_per_turn)
+    local now = reaper.time_precise()
+    if now >= next_poll and not queue:full() then
+        next_poll = now + poll_interval
+        reaper.EnumerateFiles(directory, -1)
+
+        local index = 0
+        while true do
+            local filename = reaper.EnumerateFiles(directory, index)
+            if not filename then
+                break
+            end
+            if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
+                -- Admit at most one new request per deferred turn. The claim
+                -- (.req -> .run) remains in place until handler and durability
+                -- acknowledgements complete.
+                if claim_request(filename) then break end
+                if queue:full() then break end
+            end
+            index = index + 1
+        end
     end
 end
 
-local function poll()
-    if not owns_spool() then runtime.shutdown(); return end
-    runtime.tick()
+local sync_bootstrapped = false
+local function poll_sync()
+    if not sync_bootstrapped then
+        runtime.tick()
+        sync_bootstrapped = true
+        return
+    end
     local now = reaper.time_precise()
     if now >= next_poll then
         next_poll = now + poll_interval
@@ -505,16 +595,50 @@ local function poll()
                 break
             end
             if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
-                respond(filename)
+                respond_direct(filename)
             end
             index = index + 1
         end
+    end
+    runtime.tick()
+end
+
+local function poll()
+    if not owns_spool() then
+        if request_scheduler then
+            request_scheduler:abandon()
+            request_scheduler = nil
+        end
+        -- REAPER is still alive: keep the retirement proof resumable across
+        -- deferred turns instead of spinning tick/drain in one callback.
+        if not shutdown_started then
+            shutdown_started = true
+            shutdown_deadline = reaper.time_precise() + 3
+            runtime.begin_shutdown("bridge_replaced")
+        end
+        local status = runtime.step_shutdown()
+        if status == "waiting" and reaper.time_precise() < shutdown_deadline then
+            reaper.defer(poll)
+            return
+        end
+        runtime.finish_shutdown()
+        return
+    end
+    if runtime.async_available() then
+        poll_once()
+    else
+        if request_scheduler and request_scheduler:pending_count() > 0 then
+            request_scheduler:fail_all("The verified bridge-fs fast mode became unavailable; "
+                .. "the request outcome is uncertain.")
+            request_scheduler:drive(max_resume_per_turn)
+        end
+        poll_sync()
     end
     reaper.defer(poll)
 end
 
 ensure_track_runtime()
 reaper.atexit(function()
-    runtime.shutdown()
+    runtime.shutdown("shutdown")
 end)
 poll()

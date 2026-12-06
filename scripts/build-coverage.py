@@ -53,6 +53,18 @@ def fail(message: str) -> None:
     raise CoverageError(message)
 
 
+def _filesystem_path(path: Path | str) -> Path:
+    """Keep long Windows paths usable throughout assembly and verification."""
+    if os.name != "nt":
+        return Path(path)
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def _read_source(path: Path) -> dict[str, Any]:
     value = q.load_json(path)
     if not isinstance(value, dict):
@@ -85,7 +97,7 @@ def load_source(input_dir: Path | str) -> dict[str, Any]:
     records in each capture keep their own relative namespace.
     """
 
-    root = Path(input_dir)
+    root = _filesystem_path(input_dir)
     if not root.is_dir():
         fail(f"coverage input is not a directory: {root}")
     source_path = root / "source.json"
@@ -128,7 +140,7 @@ def collect_source(
     commit: str | None = None, build_version: str | None = None,
 ) -> Path:
     """Write the descriptor for actual writers' artifacts, including failed starts."""
-    root = Path(directory)
+    root = _filesystem_path(directory)
     root.mkdir(parents=True, exist_ok=True)
     build = q.executable_build_record(binary, version=build_version) if binary is not None else None
     commit = commit or (build["source"]["base_commit"] if build else None)
@@ -182,7 +194,7 @@ def collect_source(
             attach(path, "native_runs", run["profile_id"])
     path = root / "source.json"
     _write_atomic(path, q.pretty_json_bytes(source))
-    return path
+    return Path(directory) / "source.json"
 
 
 def _timestamp(source: Mapping[str, Any]) -> str:
@@ -309,6 +321,7 @@ def _rewrite_row_refs(
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
+    path = _filesystem_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_bytes(data)
@@ -332,7 +345,7 @@ def shard_rows(
     ordered = sorted(rows, key=q.capability_sort_key)
     if not ordered:
         fail("cannot write an empty capability denominator")
-    directory = Path(directory)
+    directory = _filesystem_path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     count = (len(ordered) + max_records - 1) // max_records
     if count > max_shards:
@@ -406,7 +419,7 @@ def _previous_bundle(source_root: Path, source: Mapping[str, Any]) -> Path | Non
     if previous is None:
         candidate = source_root / "previous"
         return candidate if candidate.is_dir() else None
-    path = (source_root / previous).resolve(strict=True)
+    path = _filesystem_path(source_root / previous).resolve(strict=True)
     if not path.is_dir():
         fail(f"previous bundle is not a directory: {path}")
     return path
@@ -422,7 +435,7 @@ def load_bundle_rows(
 ) -> tuple[dict[str, Any], list[tuple[dict[str, Any], list[dict[str, Any]]]]]:
     """Load ``(manifest, [(profile_summary, rows)])`` from a published bundle."""
 
-    root = Path(bundle)
+    root = _filesystem_path(bundle)
     manifest = q.load_json(root / "coverage.json")
     result: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for target_name, target_summary in manifest["targets"].items():
@@ -756,10 +769,10 @@ def assemble_bundle(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Generate and verify one coverage bundle.  Returns ``(manifest, summary)``."""
 
-    source_root = Path(input_dir)
+    source_root = _filesystem_path(input_dir)
     if source is None:
         source = load_source(source_root)
-    output = Path(output_dir)
+    output = _filesystem_path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     contexts = q.load_required_contexts(contexts_path)
     release = dict(contexts.get("release") or {})
@@ -1134,7 +1147,7 @@ def verify_bundle(
     never a claim that the bundle is its own trust root.
     """
 
-    root = Path(bundle_dir)
+    root = _filesystem_path(bundle_dir)
     trusted = contexts_path is not None or trusted_release is not None
     bundle_contexts = q.load_json(root / "contexts.json")
     if contexts_path is not None:

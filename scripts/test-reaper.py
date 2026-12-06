@@ -2,8 +2,9 @@
 """Exercise the MCP executable against an isolated, real REAPER project."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import math
@@ -14,10 +15,11 @@ from queue import Empty, Full, Queue
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 import uuid
 from weakref import WeakSet
@@ -29,6 +31,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PROJECT_NAME = "MCP test.rpp"
 TRACK_NAME = "Synth Δ 漢字"
 WAIT_SECONDS = 10
+# A fresh Windows resource tree installs bundled resources before scripts run.
+STARTUP_WAIT_SECONDS = 90 if os.name == "nt" else WAIT_SECONDS
+WINDOWS_CREATE_SUSPENDED = 0x00000004
+STARTUP_DIAGNOSTIC_LIMIT = 65536
 NATIVE_PHASES = (
     "prepare", "spawn", "profile_loaded", "probe_started", "bridge_registered", "mcp_ready",
     "load", "cleanup",
@@ -43,7 +49,7 @@ WORKFLOW_AREAS = (
 )
 
 
-def prepare_profile(scratch):
+def prepare_profile(scratch, *, skip_resource_install=False):
     """Use a private profile and reuse read-only plug-in scan caches when available."""
     if os.environ.get("REAPER_RESOURCE_DIR"):
         resources = Path(os.environ["REAPER_RESOURCE_DIR"])
@@ -57,14 +63,35 @@ def prepare_profile(scratch):
         for cache in resources.glob(pattern):
             if cache.is_file():
                 shutil.copyfile(cache, scratch / cache.name)
+    # An isolated resource tree without the machine's registration opens a
+    # modal evaluation/registration window that blocks startup scripts.  Copy
+    # only this machine's local license state into the disposable profile.
+    for name in ("reaper-license.rk", "reaper-reginfo2.ini"):
+        registration = resources / name
+        if registration.is_file():
+            shutil.copyfile(registration, scratch / name)
+    if skip_resource_install:
+        # Windows copies its bundled resources on the first launch of a fresh
+        # resource tree.  Callers that need no stock plug-ins can reuse the
+        # installed revision marker to keep the disposable startup bounded.
+        revision = resources / "reaper-install-rev.txt"
+        if revision.is_file():
+            shutil.copyfile(revision, scratch / revision.name)
     ini = scratch / "reaper.ini"
-    settings = "[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n"
+    settings = "[reaper]\nnewprojdo=0\nvstpathlinux=\n"
     if sys.platform == "darwin":
         settings += "audiocfgopen=0\ncoreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\n"
     elif sys.platform.startswith("linux"):
         # Linux has its own driver selection key; audiomode is ignored there.
         settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
                      "linux_audio_nch_in=2\nlinux_audio_nch_out=2\n")
+    elif os.name == "nt":
+        # Windows selects the audio system in [audioconfig].  "audiomode" was
+        # never a Windows key; leaving it unset made REAPER choose real
+        # hardware and open a modal device-error prompt.  Mode 4 is the dummy
+        # driver, which never asks for a device.
+        settings += ("audiocfgopen=0\n[audioconfig]\nmode=4\nallow_sr_override=1\n"
+                     "dummy_srate=44100\ndummy_blocksize=1024\n")
     ini.write_text(settings, encoding="utf-8")
     return ini
 
@@ -83,6 +110,8 @@ def _windows_job(process):
         kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
         kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
         kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.QueryInformationJobObject.argtypes = (
+            wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID)
         job = kernel32.CreateJobObjectW(None, None)
         if not job:
             return None
@@ -92,6 +121,254 @@ def _windows_job(process):
         return kernel32, job
     except Exception:
         return None
+
+
+def _windows_job_active_processes(kernel32, job):
+    import ctypes
+
+    class BasicAccounting(ctypes.Structure):
+        _fields_ = [
+            ("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+            ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+            ("TotalPageFaultCount", ctypes.c_uint32), ("TotalProcesses", ctypes.c_uint32),
+            ("ActiveProcesses", ctypes.c_uint32), ("TotalTerminatedProcesses", ctypes.c_uint32),
+        ]
+
+    accounting = BasicAccounting()
+    if not kernel32.QueryInformationJobObject(
+            job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None):
+        raise OSError("QueryInformationJobObject failed")
+    return accounting.ActiveProcesses
+
+
+@contextmanager
+def _windows_job_shutdown_handles(kernel32, job, deadline):
+    """Close job admission and retain handles to members before terminating it."""
+    import ctypes
+    from ctypes import wintypes
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    kernel32.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.IsProcessInJob.argtypes = (
+        wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL))
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+
+    # This private job has no other limits. Reject every new member so an
+    # existing process cannot create a descendant after the snapshot.
+    limits = BasicLimits()
+    limits.LimitFlags = 0x8  # JOB_OBJECT_LIMIT_ACTIVE_PROCESS; limit is zero.
+    if not kernel32.SetInformationJobObject(job, 2, ctypes.byref(limits), ctypes.sizeof(limits)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    capacity = max(16, _windows_job_active_processes(kernel32, job))
+
+    class ProcessIdList(ctypes.Structure):
+        _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD),
+                    ("NumberOfProcessIdsInList", wintypes.DWORD),
+                    ("ProcessIdList", ctypes.c_size_t * capacity)]
+
+    members = ProcessIdList()
+    if not kernel32.QueryInformationJobObject(
+            job, 3, ctypes.byref(members), ctypes.sizeof(members), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    with ExitStack() as handles:
+        retained = []
+        for pid in members.ProcessIdList[:members.NumberOfProcessIdsInList]:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Windows job member snapshot exceeded the shutdown deadline")
+            # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION. Never signal
+            # a process selected by PID; only the retained job is terminated.
+            handle = kernel32.OpenProcess(0x00101000, False, pid)
+            if not handle:
+                error = ctypes.get_last_error()
+                if error == 87:  # The member already exited (ERROR_INVALID_PARAMETER).
+                    continue
+                raise ctypes.WinError(error)
+            handles.callback(kernel32.CloseHandle, handle)
+            belongs = wintypes.BOOL()
+            if not kernel32.IsProcessInJob(handle, job, ctypes.byref(belongs)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if belongs.value:
+                retained.append(handle)
+        yield retained
+
+
+def _resume_windows_child(process):
+    """Resume the newly created child through its retained CreateProcess handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    # Popen closes the primary-thread handle from CreateProcess. At this point
+    # the child's initial thread is still suspended and no user code has run.
+    resume = ctypes.WinDLL("ntdll").NtResumeProcess
+    resume.argtypes = (wintypes.HANDLE,)
+    resume.restype = ctypes.c_long  # NTSTATUS
+    status = resume(int(process._handle))
+    if status < 0:
+        raise OSError(f"Could not resume the owned Windows child (NTSTATUS 0x{status & 0xFFFFFFFF:08X}).")
+
+
+def _windows_windows(process_id):
+    """Return bounded details on visible auxiliary windows of the exact host."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows.argtypes = (callback_type, wintypes.LPARAM)
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+        user32.IsWindowEnabled.argtypes = (wintypes.HWND,)
+        user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+        user32.GetClassNameW.argtypes = user32.GetWindowTextW.argtypes
+        found = []
+
+        @callback_type
+        def callback(hwnd, _lparam):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value != process_id or not user32.IsWindowVisible(hwnd):
+                return True
+            kind = ctypes.create_unicode_buffer(128)
+            user32.GetClassNameW(hwnd, kind, len(kind))
+            if kind.value == "REAPERwnd":
+                return True  # The main title includes local registration information.
+            title = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            found.append({"title": title.value, "class": kind.value,
+                          "enabled": bool(user32.IsWindowEnabled(hwnd))})
+            return len(found) < 16
+
+        user32.EnumWindows(callback, 0)
+        return found
+    except Exception:
+        return []
+
+
+def _open_startup_diagnostic(path):
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    if os.name != "nt":
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    get_info = kernel32.GetFileInformationByHandleEx
+    get_info.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    # GENERIC_READ, share read/write/delete, OPEN_EXISTING, OPEN_REPARSE_POINT.
+    handle = create(str(path), 0x80000000, 7, None, 3, 0x00200000, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        attributes_and_tag = (wintypes.DWORD * 2)()
+        if not get_info(handle, 9, ctypes.byref(attributes_and_tag), ctypes.sizeof(attributes_and_tag)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if attributes_and_tag[0] & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError(errno.ELOOP, "reparse point", path)
+        descriptor = msvcrt.open_osfhandle(handle, flags)
+    except BaseException:
+        kernel32.CloseHandle(handle)
+        raise
+    return descriptor
+
+
+def _startup_stat_fields(info):
+    return {"dev": info.st_dev, "ino": info.st_ino, "size": info.st_size,
+            "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}
+
+
+def read_bounded_startup_file(path, limit=STARTUP_DIAGNOSTIC_LIMIT):
+    """Read only a bounded prefix of an unlinked, regular startup file."""
+    try:
+        observed = path.lstat()
+    except FileNotFoundError:
+        return {"exists": False}
+    except OSError as error:
+        return {"exists": True, "unsafe": f"lstat: {error}"}
+    if stat.S_ISLNK(observed.st_mode):
+        return {"exists": True, "unsafe": "symbolic link"}
+    if not stat.S_ISREG(observed.st_mode):
+        return {"exists": True, "unsafe": "not a regular file", "original_bytes": observed.st_size}
+    if observed.st_nlink != 1:
+        return {"exists": True, "unsafe": "hard link"}
+    try:
+        descriptor = _open_startup_diagnostic(path)
+    except OSError as error:
+        return {"exists": True, "unsafe": "symbolic link" if error.errno == errno.ELOOP else f"open: {error}"}
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            return {"exists": True, "unsafe": "not a regular file", "original_bytes": before.st_size}
+        if before.st_nlink != 1 or not os.path.samestat(observed, before):
+            return {"exists": True, "unsafe": "linked or replaced before read"}
+        chunks = []
+        remaining = limit
+        while remaining:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        after = os.fstat(descriptor)
+        if after.st_nlink != 1:
+            return {"exists": True, "unsafe": "linked during read"}
+        data = b"".join(chunks)
+        first, last = _startup_stat_fields(before), _startup_stat_fields(after)
+        return {"exists": True, "data": data, "original_bytes": after.st_size,
+                "retained_bytes": len(data), "truncated": after.st_size > len(data),
+                "concurrent_change": first != last or before.st_mode != after.st_mode,
+                "stat_before": first, "stat_after": last}
+    except OSError as error:
+        return {"exists": True, "unsafe": f"read: {error}"}
+    finally:
+        os.close(descriptor)
+
+
+def _retain_launch_failure(logs, windows):
+    root = Path(os.environ.get("MCP_REAPER_EVIDENCE_DIR") or ROOT / "native-evidence")
+    retained = []
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        destination = Path(tempfile.mkdtemp(prefix="reaper-failure-", dir=root))
+        for log in logs:
+            data = read_bounded_startup_file(log).get("data")
+            if data:
+                path = destination / log.name
+                path.write_bytes(data)
+                retained.append(path)
+        if windows:
+            path = destination / "windows.json"
+            path.write_text(json.dumps(windows, ensure_ascii=True) + "\n", encoding="utf-8")
+            retained.append(path)
+        if not retained:
+            destination.rmdir()
+    except OSError as error:
+        print(f"Could not retain all REAPER failure diagnostics: {error}", file=sys.stderr)
+    if retained:
+        print("REAPER failure diagnostics:", *(str(path) for path in retained), sep="\n",
+              file=sys.stderr)
 
 
 def _posix_process_rows(*, timeout=5.0):
@@ -143,6 +420,7 @@ class OwnedProcess:
         self.leader_start = None
         self.leader_start_text = None
         self.created_wall = time.time()
+        self._job_lock = Lock()
         if os.name == "posix" and group:
             try:
                 self.pgid = os.getpgid(self.pid)
@@ -248,8 +526,9 @@ class OwnedProcess:
                 raise ProcessLookupError("Private process group no longer exists.")
             self._signal_pids(members, kind)
         elif self.scope == "windows_job_object":
-            kernel32, job = self._job
-            kernel32.TerminateJobObject(job, 1)
+            disposition = self.terminate()
+            if disposition["cleanup"] != "confirmed":
+                raise RuntimeError(disposition["reason"])
         elif kind == "term":
             self._process.terminate()
         else:
@@ -263,6 +542,14 @@ class OwnedProcess:
         start time no earlier than this launch. Otherwise no signal is sent and the
         disposition is an explicit unconfirmed cleanup failure.
         """
+        if self.scope == "windows_job_object":
+            # The watchdog and context exit can both request cleanup. The job
+            # handle must remain valid until the first cleanup has finished.
+            with self._job_lock:
+                return self._terminate(grace_seconds)
+        return self._terminate(grace_seconds)
+
+    def _terminate(self, grace_seconds):
         if self.disposition is not None:
             return self.disposition
         started = time.monotonic()
@@ -314,15 +601,38 @@ class OwnedProcess:
                             break
                         time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
         elif self.scope == "windows_job_object":
-            try:
-                kernel32, job = self._job
-                kernel32.TerminateJobObject(job, 1)
-                term_sent = True
-                self._process.wait(timeout=grace_seconds)
-                cleanup = "confirmed"
-            except subprocess.TimeoutExpired:
-                cleanup = "failed"
-                reason = "Windows job object did not stop the child within the grace period."
+            kernel32, job = self._job
+            cleanup = "failed"
+            deadline = started + max(2.0, grace_seconds)
+            with ExitStack() as handles:
+                try:
+                    members = handles.enter_context(_windows_job_shutdown_handles(kernel32, job, deadline))
+                except (AttributeError, OSError) as error:
+                    members = None
+                    reason = f"Windows job cleanup cannot be verified: {error}"
+                if not kernel32.TerminateJobObject(job, 1):
+                    reason = "Windows refused to terminate the owned job object."
+                else:
+                    term_sent = True
+                    if members is not None:
+                        reason = "Windows job was not empty at the shutdown deadline."
+                        while True:
+                            try:
+                                active = _windows_job_active_processes(kernel32, job)
+                            except (AttributeError, OSError) as error:
+                                reason = f"Windows job cleanup cannot be verified: {error}"
+                                break
+                            # Accounting can reach zero before Windows signals
+                            # the terminated processes' handles.
+                            if (active == 0 and self.poll() is not None
+                                    and all(kernel32.WaitForSingleObject(member, 0) == 0 for member in members)
+                                    and time.monotonic() <= deadline):
+                                cleanup, reason = "confirmed", None
+                                break
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            time.sleep(min(0.02, remaining))
         elif self.scope == "windows_unverified":
             if self.poll() is None:
                 try:
@@ -394,15 +704,36 @@ def run_process(command, *, owned=True, label="", grace_seconds=2.0, **options):
         command = [*command, "-ApplePersistence", "NO"]
     if os.name == "posix" and owned:
         options.setdefault("start_new_session", True)
+    suspended = os.name == "nt" and owned
+    if suspended:
+        options["creationflags"] = options.get("creationflags", 0) | WINDOWS_CREATE_SUSPENDED
     process = subprocess.Popen(command, **options)
-    wrapper = OwnedProcess(process, label=label, group=owned)
+    wrapper = None
     try:
+        wrapper = OwnedProcess(process, label=label, group=owned)
+        if suspended:
+            if wrapper.scope != "windows_job_object":
+                raise RuntimeError("Could not assign the suspended Windows child to a private job object.")
+            _resume_windows_child(process)
+            suspended = False
         yield wrapper
     finally:
-        disposition = wrapper.terminate(grace_seconds=grace_seconds)
+        if suspended:
+            # Never release user code if assignment or resume fails. If the
+            # job was assigned, still give it the normal tree cleanup first.
+            if wrapper is not None and wrapper.scope == "windows_job_object":
+                close_streams = wrapper.terminate(grace_seconds=grace_seconds)["cleanup"] == "confirmed"
+            else:
+                process.kill()
+                process.wait(timeout=2.0)
+                close_streams = True
+        elif wrapper is not None:
+            close_streams = wrapper.terminate(grace_seconds=grace_seconds)["cleanup"] == "confirmed"
+        else:
+            close_streams = False
         # Popen.__exit__ waits without a deadline. Closing buffered pipes can
         # also block on a reader or writer while the child's exit is unconfirmed.
-        if disposition["cleanup"] == "confirmed":
+        if close_streams:
             for stream in (process.stdout, process.stderr, process.stdin):
                 if stream is not None:
                     stream.close()
@@ -412,7 +743,7 @@ class ResourceHost:
     """A disposable REAPER process whose -cfgfile directory is the resource path."""
 
     def __init__(self, process, resource, profile, project, log, startup_log,
-                 startup_timeout=WAIT_SECONDS):
+                 startup_timeout=STARTUP_WAIT_SECONDS):
         self.process = process
         self.resource = resource
         self.profile = profile
@@ -1417,15 +1748,15 @@ class Mcp:
             return result["structuredContent"]
 
 
-def wait_for_file(path, reaper):
-    deadline = time.monotonic() + WAIT_SECONDS
+def wait_for_file(path, reaper, *, timeout=STARTUP_WAIT_SECONDS):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if path.exists():
             return path.read_text(encoding="utf-8")
         if reaper.poll() is not None:
             raise RuntimeError(f"REAPER exited with status {reaper.returncode}")
         time.sleep(0.02)
-    raise RuntimeError(f"REAPER did not write {path.name} within {WAIT_SECONDS} seconds")
+    raise RuntimeError(f"REAPER did not write {path.name} within {timeout} seconds")
 
 
 def snapshot(scratch, reaper):
@@ -1523,27 +1854,36 @@ def main():
         scratch = Path(temporary)
         bridge = scratch / "bridge"
         bridge.mkdir(mode=0o700)
-        ini = prepare_profile(scratch)
+        ini = prepare_profile(scratch, skip_resource_install=True)
         project = scratch / PROJECT_NAME
         project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
         env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(bridge), "MCP_REAPER_PROBE_DIR": str(scratch)}
-        command = [Path(reaper_executable).absolute(), "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", ini, project,
+        startup_log = scratch / "startup.log"
+        command = [Path(reaper_executable).absolute(), "-newinst", "-nosplash", "-ignoreerrors",
+                   "-splashlog", startup_log, "-cfgfile", ini, project,
                    ROOT / "bridge/mcp_reaper_bridge.lua", ROOT / "tests/fixtures/reaper_probe.lua"]
         reaper_log = scratch / "reaper.log"
         mcp_log = scratch / "mcp.log"
+        windows = []
         try:
             with reaper_log.open("wb") as daw_output, mcp_log.open("wb") as mcp_errors:
                 with run_process(command, cwd=scratch, env=env, stdout=daw_output,
                                  stderr=subprocess.STDOUT) as reaper:
-                    track_guid = wait_for_file(scratch / "ready", reaper)
+                    try:
+                        track_guid = wait_for_file(scratch / "ready", reaper,
+                                                   timeout=STARTUP_WAIT_SECONDS)
+                    except Exception:
+                        if reaper.scope == "windows_job_object" and reaper.poll() is None:
+                            observed = _windows_windows(reaper.pid)
+                            if reaper.poll() is None:
+                                windows = observed
+                        raise
                     with run_process([args.binary.resolve(), "--bridge-dir", bridge], cwd=scratch,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=mcp_errors, encoding="utf-8") as mcp_process:
                         exercise(Mcp(mcp_process), reaper, scratch, track_guid)
         except Exception:
-            for log in (reaper_log, mcp_log):
-                if log.is_file() and log.stat().st_size:
-                    print(f"\n{log.name}\n{log.read_text(encoding='utf-8', errors='replace')}", file=sys.stderr)
+            _retain_launch_failure((startup_log, reaper_log, mcp_log), windows)
             raise
 
     print("REAPER integration passed. Track inspection, MIDI item creation, note timing, and rejected batches verified.")

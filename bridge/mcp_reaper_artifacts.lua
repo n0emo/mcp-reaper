@@ -36,8 +36,35 @@ local function random_hex_128()
         if type(bytes) ~= "string" or #bytes ~= 16 then
             failure = "The injected artifact entropy source did not return exactly 128 bits."
         end
+    elseif windows and type(context.new_id) == "function" then
+        -- The REAPER host GUID source is already used for bridge/session and
+        -- job IDs. Keep artifact entropy off the blocking PowerShell path in
+        -- steady fast-mode callbacks.
+        local value = tostring(context.new_id()):lower():gsub("[^0-9a-f]", "")
+        if #value >= 32 then return value:sub(1, 32) end
+        failure = "The REAPER host returned insufficient artifact entropy."
     elseif windows then
-        failure = "The private artifact store has no supported secure POSIX entropy source."
+        local pipe = store.windows.capture([[
+$ErrorActionPreference = 'Stop'
+$b = New-Object byte[] 16
+$r = [Security.Cryptography.RandomNumberGenerator]::Create()
+try { $r.GetBytes($b) } finally { $r.Dispose() }
+[BitConverter]::ToString($b).Replace('-', '').ToLowerInvariant()
+]])
+        if not pipe then
+            failure = "The Windows artifact entropy source is unavailable."
+        else
+            local value = pipe:read("*a") or ""
+            local ok, _, code = pipe:close()
+            value = value:gsub("%s+$", "")
+            if ok ~= true and code ~= 0 then
+                failure = "The Windows artifact entropy source failed."
+            elseif #value ~= 32 or value:find("[^0-9a-f]") then
+                failure = "The Windows artifact entropy source returned an invalid length."
+            else
+                return value
+            end
+        end
     else
         local file
         file, failure = io.open("/dev/urandom", "rb")
@@ -143,27 +170,29 @@ local function integer(value, minimum, maximum)
     return common.integer(value, minimum, maximum)
 end
 
-local function ensure_private_directory(path)
-    store.private_directory(path)
+local function ensure_private_directory(path, owner)
+    store.private_directory(path, owner)
 end
 
-local function exclusive_directory(path)
-    if windows then
-        local ok = reaper.RecursiveCreateDirectory(path, 0)
-        return ok and ok > 0
-    end
+local function exclusive_directory(path, owner)
+    if windows then return store.exclusive_directory(path, owner) end
     local status = os.execute("umask 077; mkdir -- " .. quote(path) .. " 2>/dev/null")
     return status == true or status == 0
 end
 
 local function chmod_private(path)
-    if windows then return false end
+    if windows then return true end
     local status = os.execute("chmod 600 " .. quote(path) .. " 2>/dev/null")
     return status == true or status == 0
 end
 
 local function create_private_file(path)
-    if windows then return nil, "The private artifact store requires POSIX permissions." end
+    if windows then
+        if not store.create_private_file(path) then return nil, "Could not exclusively create a private artifact file." end
+        local file = io.open(path, "r+b")
+        if not file then return nil, "Could not create a private artifact file." end
+        return file
+    end
     local status = os.execute("umask 077; set -C; : > " .. quote(path))
     if not (status == true or status == 0) then
         return nil, "Could not exclusively create a private artifact file."
@@ -193,11 +222,25 @@ end
 
 local function temp_suffix()
     local value = tostring(context.new_id()):lower():gsub("[^0-9a-f]", "")
-    if #value == 32 then return value end
+    if #value >= 32 then return value:sub(1, 32) end
     return random_hex_128()
 end
 
+local function replace_file(temporary, path)
+    if type(store.replace_file) == "function" then return store.replace_file(temporary, path) end
+    return os.rename(temporary, path)
+end
+
 local function write_private(path, content, exclusive, guard)
+    if store.fast_mode and store.fast_mode() then
+        if guard and not guard() then
+            return false, "The private artifact record changed before publication."
+        end
+        local ok, failure = store.publish_bytes(path, content, max_control_bytes, true, nil,
+            exclusive and "create_new" or "replace")
+        if not ok then return false, failure or "Could not publish the private artifact record." end
+        return true, "atomic_synced"
+    end
     local temporary = path .. "." .. temp_suffix() .. ".tmp"
     local file, failure = create_private_file(temporary)
     if not file then return false, failure end
@@ -222,14 +265,21 @@ local function write_private(path, content, exclusive, guard)
     end
     local published
     if exclusive then
-        -- POSIX link creates exactly this destination name or fails. Unlike
-        -- ln's directory behavior, it cannot place a file inside an existing
-        -- directory at the key. An unreadable key still owns its name.
-        published = os.execute("/usr/bin/perl -e 'exit(link($ARGV[0], $ARGV[1]) ? 0 : 1)' -- "
-            .. quote(temporary) .. " " .. quote(path))
-        os.remove(temporary)
+        if windows then
+            -- Windows rename refuses an existing destination, so this is the
+            -- exclusive publication primitive for a fresh private name.
+            published = os.rename(temporary, path)
+            if not published then os.remove(temporary) end
+        else
+            -- POSIX link creates exactly this destination name or fails. Unlike
+            -- ln's directory behavior, it cannot place a file inside an existing
+            -- directory at the key. An unreadable key still owns its name.
+            published = os.execute("/usr/bin/perl -e 'exit(link($ARGV[0], $ARGV[1]) ? 0 : 1)' -- "
+                .. quote(temporary) .. " " .. quote(path))
+            os.remove(temporary)
+        end
     else
-        published = os.rename(temporary, path)
+        published = replace_file(temporary, path)
     end
     if not published then
         os.remove(temporary)
@@ -240,7 +290,8 @@ end
 
 local function write_private_json(path, value, exclusive, guard)
     if type(value) == "table" and value.durability == nil then
-        value.durability = context.sync_private_file and "file_synced" or "atomic_unsynced"
+        value.durability = (store.fast_mode and store.fast_mode()) and "atomic_synced"
+            or (context.sync_private_file and "file_synced" or "atomic_unsynced")
     end
     local encoded = json.encode(value)
     if #encoded > max_control_bytes then return false, "The private artifact record exceeds 16 KiB." end
@@ -416,7 +467,23 @@ local function job_termination(request, job, now)
 end
 
 local function same_request(filename, previous)
-    local current = store.read_private_record(filename, max_control_bytes)
+    local current
+    if windows then
+        -- This guard runs in the producer coroutine while the same process owns
+        -- the private request. A plain bounded read avoids a synchronous helper
+        -- process at the publication boundary.
+        local file = io.open(filename, "rb")
+        if file then
+            local data = file:read(max_control_bytes + 1)
+            file:close()
+            if data and #data <= max_control_bytes then
+                local ok, value = pcall(json.decode, data)
+                if ok and json.is_object(value) then current = value end
+            end
+        end
+    else
+        current = store.read_private_record(filename, max_control_bytes)
+    end
     if not current then return false end
     for _, field in ipairs({"version", "request_id", "instance_id", "session_id", "project_id", "canonical",
         "state", "created_unix_ms", "launch_id", "job_id", "artifact_id", "source_kind",
@@ -496,6 +563,7 @@ local Writer = {}
 Writer.__index = Writer
 
 local function remove_own_staging(directory, id, owner)
+    if windows then return store.remove_artifact_staging(id, owner) end
     -- Preflight the complete staging directory. A ready record, active copy,
     -- foreign entry, special file or link retains all the producer evidence.
     local state, entries = store.scoped_inventory(directory, 32)
@@ -543,6 +611,8 @@ local function close_writer(writer)
         local closed = writer.file:close()
         writer.file = nil
         check(closed, "Could not close the private artifact staging file.")
+    elseif writer.stream and not writer.stream.closed then
+        writer.stream:close()
     end
 end
 
@@ -557,6 +627,12 @@ function Writer:append(bytes, maximum)
     if self.total + #bytes > self.reserved_bytes then
         raise("limit", "The artifact producer exceeded its reservation.")
     end
+    if self.stream then
+        local written, failure = self.stream:write(bytes)
+        if not written then raise("io", failure or "Could not write the private artifact staging block.") end
+        self.total = written
+        return self.total
+    end
     if not self.file:write(bytes) then raise("io", "Could not write the private artifact staging block.") end
     self.total = self.total + #bytes
     return self.total
@@ -566,6 +642,7 @@ function Writer:abort()
     if self.state == "aborted" then return self.cleanup_settled end
     if self.state ~= "staging" then raise("invalid_request", "A finished artifact writer cannot be aborted.") end
     self.state = "aborted"
+    if self.stream and not self.stream.finished then pcall(self.stream.abort, self.stream) end
     close_writer(self)
     self.cleanup_settled = not self.copy_pending and remove_own_staging(self.directory, self.artifact_id, self.owner)
     if self.on_close then self.on_close() end
@@ -602,10 +679,15 @@ function Writer:finish(expect_sha256, defer_publish)
     check(expect_sha256 == nil or (type(expect_sha256) == "string" and #expect_sha256 == 64
         and not expect_sha256:find("[^0-9a-f]")), "Invalid artifact SHA-256.")
     close_writer(self)
-    if windows and reaper.file_exists(self.payload_path) then
-        check(os.remove(self.payload_path), "Could not replace the private artifact payload.")
+    if self.stream then
+        local sealed, failure = self.stream:seal(self.total)
+        check(sealed, failure or "Could not durably publish the private artifact payload.")
+    else
+        local published
+        if windows then published = os.rename(self.part_path, self.payload_path)
+        else published = replace_file(self.part_path, self.payload_path) end
+        check(published, "Could not publish the private artifact payload.")
     end
-    check(os.rename(self.part_path, self.payload_path), "Could not publish the private artifact payload.")
     self.reservation_record.format = self.format
     self.reservation_record.state = "staging"
     local reserved_ok, reserved_failure = write_private_json(
@@ -652,9 +734,6 @@ function Writer:finish(expect_sha256, defer_publish)
 end
 
 function artifacts.begin_sink(project, options)
-    if windows then
-        raise("unavailable", "The private artifact store requires POSIX secure filesystem primitives.")
-    end
     check(json.is_object(options), "Invalid artifact sink options.")
     check(type(options.owner) == "table" and json.is_object(options.owner), "Invalid artifact owner.")
     local reserved = options.reserved_bytes
@@ -675,19 +754,35 @@ function artifacts.begin_sink(project, options)
     if active_sinks + remaining_copies >= max_active_producers then
         raise("quota", "The bridge already has two active artifact producers.")
     end
-    ensure_private_directory(store.artifacts_directory)
+    if not windows then ensure_private_directory(store.artifacts_directory) end
 
     local id = options.artifact_id
     local directory
     if id ~= nil then
         check(store.is_artifact_id(id), "Invalid reserved artifact ID.")
         directory = store.artifact_directory(id)
-        check(exclusive_directory(directory), "The reserved artifact staging directory already exists.")
+        if not exclusive_directory(directory, options.owner) then
+            -- The reserved ID is already bound to this producer. A retry may
+            -- observe the directory created by an earlier failed publication
+            -- attempt; validate it privately instead of treating it as a
+            -- foreign reservation.
+            if store.fast_mode and store.fast_mode() then
+                -- A previous helper may have died with an unpublished
+                -- payload.part. The native probe only removes exact owned
+                -- staging evidence, never a record or foreign entry.
+                store.remove_artifact_staging(id, options.owner)
+                check(exclusive_directory(directory, options.owner),
+                    "The reserved artifact staging directory already exists.")
+            else
+                local ok = pcall(store.private_directory, directory, options.owner)
+                check(ok, "The reserved artifact staging directory already exists.")
+            end
+        end
     else
         for _ = 1, 8 do
             id = artifact_id()
             directory = store.artifact_directory(id)
-            if exclusive_directory(directory) then break end
+            if exclusive_directory(directory, options.owner) then break end
             id = nil
         end
         check(id, "Could not allocate a unique private artifact staging directory.")
@@ -709,10 +804,22 @@ function artifacts.begin_sink(project, options)
         raise("io", "Could not publish the durable private artifact reservation.")
     end
     local part = store.private_child(directory, "payload.part")
-    local file, failure = create_private_file(part)
-    if not file then
-        remove_own_staging(directory, id, options.owner)
-        raise("io", failure or "Could not create the private artifact staging file.")
+    local file, stream
+    if not windows or options.producer_kind ~= "render_copy" then
+        local failure
+        if store.fast_mode and store.fast_mode() then
+            stream, failure = store.open_private_stream(part, options.owner, {mode = "create_new"})
+            if not stream then
+                remove_own_staging(directory, id, options.owner)
+                raise("io", failure or "Could not create the private artifact staging stream.")
+            end
+        else
+            file, failure = create_private_file(part)
+            if not file then
+                remove_own_staging(directory, id, options.owner)
+                raise("io", failure or "Could not create the private artifact staging file.")
+            end
+        end
     end
     active_sinks = active_sinks + 1
     if options.producer_kind == "render_copy" then live_render_sinks[id] = true end
@@ -720,7 +827,7 @@ function artifacts.begin_sink(project, options)
     writer = setmetatable({
         artifact_id = id, directory = directory, part_path = part,
         payload_path = store.private_child(directory, "payload"),
-        file = file, total = 0, reserved_bytes = reserved, expected_bytes = expected,
+        file = file, stream = stream, total = 0, reserved_bytes = reserved, expected_bytes = expected,
         owner = options.owner, format = options.format or {kind = "binary", media_type = "application/octet-stream"},
         expected_sha256 = options.expected_sha256, source_sha256 = options.source_sha256,
         source_path = options.source_path, state = "staging",
@@ -863,15 +970,40 @@ local function copy_render(writer, prepared, mcp)
     local result_path = store.private_child(writer.directory, "staged.json." .. token .. ".tmp")
     local cancel_path = store.private_child(writer.directory, "reservation.json." .. token .. ".tmp")
     local result_temp = "staged.json." .. temp_suffix() .. ".tmp"
-    local ok, problem = write_private_json(active, {version = 1, token = token, owner = writer.owner}, true)
-    if not ok then raise("io", problem) end
-    writer.copy_pending = true
     local now = reaper.time_precise()
     local deadline = mcp.artifact_job.deadline
     local lifetime = math.min(600, math.max(1, math.ceil(deadline and deadline - now or 600)))
-    local command = "/usr/bin/env -i /usr/bin/perl -e " .. quote(render_copy_helper) .. " -- "
-        .. quote(writer.directory) .. " " .. quote(prepared.path) .. " " .. tostring(prepared.bytes) .. " "
-        .. quote(prepared.sha256) .. " " .. quote(token) .. " " .. quote(result_temp) .. " " .. tostring(lifetime)
+    local command, script_path
+    if windows then
+        local win = store.windows
+        local module = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+        local body = dofile(module .. "mcp_reaper_windows_render_copy.lua")
+        local script = "$ErrorActionPreference='Stop'\n$StagePath=" .. win.literal(writer.directory)
+            .. "\n$SourcePath=" .. win.literal(prepared.path) .. "\n$Size=" .. tostring(prepared.bytes)
+            .. "\n$ExpectedDigest=" .. win.literal(prepared.sha256) .. "\n$Token=" .. win.literal(token)
+            .. "\n$ResultTemp=" .. win.literal(result_temp) .. "\n$Seconds=" .. tostring(lifetime) .. "\n"
+            .. win.files .. body
+        script_path = store.private_child(writer.directory, ".render-copy.ps1")
+        if not store.publish_bytes(script_path, script, 64 * 1024, true) then
+            raise("io", "Could not publish the private render copy supervisor.")
+        end
+        command = win.command(script_path, script, mcp.yield)
+    else
+        command = "/usr/bin/env -i /usr/bin/perl -e " .. quote(render_copy_helper) .. " -- "
+            .. quote(writer.directory) .. " " .. quote(prepared.path) .. " " .. tostring(prepared.bytes) .. " "
+            .. quote(prepared.sha256) .. " " .. quote(token) .. " " .. quote(result_temp) .. " " .. tostring(lifetime)
+    end
+    local _, cancelled = mcp.cancelled()
+    if cancelled then
+        if script_path then os.remove(script_path) end
+        raise("cancelled", copy_errors.cancelled)
+    end
+    local ok, problem = write_private_json(active, {version = 1, token = token, owner = writer.owner}, true)
+    if not ok then
+        if script_path then os.remove(script_path) end
+        raise("io", problem)
+    end
+    writer.copy_pending = true
     local cancel_written
     local function request_cancel()
         if writer.copy_pending and not cancel_written then
@@ -882,7 +1014,8 @@ local function copy_render(writer, prepared, mcp)
     if mcp.register_shutdown_hook then mcp.register_shutdown_hook(request_cancel) end
     -- The shell waits only for the background process to be launched. All
     -- directory walking, source I/O and hashing occur in that process.
-    os.execute(command .. " </dev/null >/dev/null 2>&1 &")
+    if windows then reaper.ExecProcess(command, -1)
+    else os.execute(command .. " </dev/null >/dev/null 2>&1 &") end
     local stopping
     while true do
         mcp.yield()
@@ -891,13 +1024,15 @@ local function copy_render(writer, prepared, mcp)
             stopping = reaper.time_precise() + 2
             request_cancel()
         end
-        local result = store.read_private_record(result_path, max_control_bytes)
+        local result = reaper.file_exists(result_path) and not reaper.file_exists(active)
+            and store.read_private_record(result_path, max_control_bytes)
         if result and result.version == 1 and result.token == token
             and (result.result == "copied" or copy_errors[result.result]) then
             local _, active_state = store.read_private_record(active, max_control_bytes)
             if active_state == "absent" then
                 writer.copy_pending = false
-                if not os.remove(result_path) or (cancel_written and not os.remove(cancel_path)) then
+                if not os.remove(result_path) or (cancel_written and not os.remove(cancel_path))
+                    or (script_path and not os.remove(script_path)) then
                     raise("io", "Could not remove the settled render copy controls.")
                 end
                 if stopping then raise("cancelled", copy_errors.cancelled) end
@@ -958,8 +1093,11 @@ local function validate_source(project, source, check_snapshot_project)
         if not (type(record.sha256) == "string" and #record.sha256 == 64 and not record.sha256:find("[^0-9a-f]")) then
             raise("corrupt", "The legacy render digest is unavailable.")
         end
-        if not (type(record.path) == "string" and record.path:sub(1, 1) == "/"
-            and #record.path <= 4096 and not record.path:find("[%z\r\n]")) then
+        local path = record.path
+        local absolute = type(path) == "string" and (windows
+            and (path:match("^%a:[/\\]") or path:match("^[/\\][/\\]"))
+            or not windows and path:sub(1, 1) == "/")
+        if not (absolute and #path <= 4096 and not path:find("[%z\r\n]")) then
             raise("path_denied", "The legacy render certificate has no usable absolute output path.")
         end
         local identity_ok, source_render_id = pcall(common.guid, record.artifact_id)
@@ -1139,9 +1277,6 @@ end
 
 function artifacts.start_export(args, target)
     if not json.is_object(args) then raise("invalid_request", "Invalid artifact export arguments.") end
-    if windows then
-        raise("unavailable", "The private artifact store requires POSIX secure filesystem primitives.")
-    end
     if not is_id(args.expected_session_id) then
         raise("invalid_request", "expected_session_id must be 32 lowercase hexadecimal characters.")
     end

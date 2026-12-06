@@ -127,7 +127,8 @@ def test_render(root):
     scratch = root / "render"
     scratch.mkdir()
     mcp = FixtureCalls()
-    with patch.object(render, "live_render_worker", return_value=os.getpid()), patch.object(os, "getpgid", return_value=-1):
+    with patch.object(render, "live_render_worker", return_value=os.getpid()), \
+            patch.object(os, "getpgid", return_value=-1, create=True):
         summary = render.exercise_render_analysis(mcp, mcp, scratch, "track", "take")
     assert summary["render"]["zero_crossings"] == 219, summary
     with patch.dict(os.environ, {"MCP_REAPER_EVIDENCE_DIR": ""}):

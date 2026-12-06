@@ -304,7 +304,9 @@ end
 
 local function visit(instance_id, visitor)
     local seen = {}
-    store.enumerate(directory(store, instance_id), reaper.EnumerateFiles, function(filename)
+    local state, entries = store.scoped_inventory(directory(store, instance_id), max_inventory_files)
+    if state ~= "readable" then return end
+    for filename in pairs(entries) do
         local script_id = filename:match("^([0-9a-f%-]+)%.json$")
             or (separator == "\\" and filename:match("^([0-9a-f%-]+)%.json%.previous$"))
         if owner(script_id) == instance_id and not seen[script_id] then
@@ -312,14 +314,14 @@ local function visit(instance_id, visitor)
             local record = read(store, script_id)
             if record then visitor(refresh(record)) end
         end
-    end)
+    end
 end
 
 local function all(visitor, local_only)
     if local_only then visit(instance, visitor); return end
-    store.enumerate(store.instances_directory, reaper.EnumerateSubdirectories, function(instance_id)
+    for _, instance_id in ipairs(store.instances(512)) do
         if id(instance_id) then visit(instance_id, visitor) end
-    end)
+    end
 end
 
 local function inventory(parent)
@@ -599,14 +601,14 @@ function handlers.forget_native_script(args, target)
     return {forgotten = true}
 end
 
-local next_tick, next_recovery, next_retention = 0, 0, 0
-local function tick()
+-- Module initialization already ran maintain(native_inventory()) above.
+local next_tick, next_recovery, next_retention = 0, 0, reaper.time_precise() + 60
+local function tick(skip_scans)
     if reaper.GetExtState(section, owner_key) ~= session then reaper.SetExtState(section, owner_key, session, false) end
     local clock = reaper.time_precise()
     if clock < next_tick then return end
     next_tick = clock + 0.25
-    if clock >= next_recovery then
-        next_recovery = clock + 5
+    if not skip_scans and clock >= next_recovery then
         all(function(record)
             if record.instance_id == instance then
                 if record.cleanup_pending or active[record.state] then pending[record.script_id] = true end
@@ -614,8 +616,9 @@ local function tick()
                 cleanup(record)
             end
         end)
+        next_recovery = reaper.time_precise() + 5
     end
-    if clock >= next_retention then
+    if not skip_scans and clock >= next_retention then
         next_retention = clock + 60
         pcall(function() maintain(native_inventory()) end)
     end

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager, ExitStack
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -58,6 +59,7 @@ WORKER_EXECUTABLE_NAMES = {"mcp-reaper", "mcp-reaper-worker", "mcp-reaper.exe", 
 WORKER_CONTROL_LIMIT = 16 * 1024
 WORKER_MODULE_LIMIT = 4 * 1024 * 1024
 WORKER_EXECUTABLE_LIMIT = 128 * 1024 * 1024
+POSIX_WORKER_VERIFIER = Path("/usr/bin/perl")
 BUILD_IDENTITY_MARKER = b"MCP_REAPER_BUILD_IDENTITY_V1\n"
 BRIDGE_MANIFEST_MARKER = b"MCP_REAPER_BRIDGE_MANIFEST_V1\n"
 BUILD_IDENTITY_MAX = 16 * 1024
@@ -93,6 +95,160 @@ class Conflict(RuntimeError):
 
 class MissingPrerequisite(RuntimeError):
     """The caller did not supply a required local prerequisite."""
+
+
+@lru_cache(maxsize=1)
+def _windows_filesystem():
+    return _WindowsFilesystem()
+
+
+class _WindowsFilesystem:
+    """Non-following Windows handles and the installer/driver private ACL."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes as w
+
+        self.ctypes = ctypes
+        self.dword = w.DWORD
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        security = ctypes.WinDLL("advapi32", use_last_error=True)
+        pointer = ctypes.c_void_p
+        out_pointer = ctypes.POINTER(pointer)
+
+        def bind(library, name, result, *arguments):
+            function = getattr(library, name)
+            function.restype = result
+            function.argtypes = arguments
+            return function
+
+        class FileTagInfo(ctypes.Structure):
+            _fields_ = [("attributes", w.DWORD), ("tag", w.DWORD)]
+
+        class SecurityAttributes(ctypes.Structure):
+            _fields_ = [("length", w.DWORD), ("descriptor", pointer), ("inherit", w.BOOL)]
+
+        self.file_tag_info = FileTagInfo
+        self.security_attributes = SecurityAttributes
+        self.open_file = bind(kernel, "CreateFileW", w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD,
+                              pointer, w.DWORD, w.DWORD, w.HANDLE)
+        self.file_info = bind(kernel, "GetFileInformationByHandleEx", w.BOOL,
+                              w.HANDLE, ctypes.c_int, pointer, w.DWORD)
+        self.close_handle = bind(kernel, "CloseHandle", w.BOOL, w.HANDLE)
+        self.local_free = bind(kernel, "LocalFree", pointer, pointer)
+        self.create_directory = bind(kernel, "CreateDirectoryW", w.BOOL, w.LPCWSTR,
+                                     ctypes.POINTER(SecurityAttributes))
+        self.get_process = bind(kernel, "GetCurrentProcess", w.HANDLE)
+        self.open_token = bind(security, "OpenProcessToken", w.BOOL,
+                               w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE))
+        self.token_info = bind(security, "GetTokenInformation", w.BOOL,
+                               w.HANDLE, ctypes.c_int, pointer, w.DWORD, ctypes.POINTER(w.DWORD))
+        self.get_security = bind(security, "GetSecurityInfo", w.DWORD, w.HANDLE, ctypes.c_int,
+                                 w.DWORD, out_pointer, out_pointer, out_pointer, out_pointer, out_pointer)
+        self.get_ace = bind(security, "GetAce", w.BOOL, pointer, w.DWORD, out_pointer)
+        self.sid_to_string = bind(security, "ConvertSidToStringSidW", w.BOOL, pointer, out_pointer)
+        self.descriptor_from_string = bind(
+            security, "ConvertStringSecurityDescriptorToSecurityDescriptorW", w.BOOL,
+            w.LPCWSTR, w.DWORD, out_pointer, ctypes.POINTER(w.DWORD))
+        self.user_sid = self._current_sid(w.HANDLE)
+        # SYSTEM and Administrators can already bypass file permissions.
+        self.trusted_sids = {self.user_sid, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"}
+
+    def _error(self, code=None):
+        return self.ctypes.WinError(self.ctypes.get_last_error() if code is None else code)
+
+    def _sid_string(self, sid):
+        ctypes = self.ctypes
+        text = ctypes.c_void_p()
+        if not sid or not self.sid_to_string(sid, ctypes.byref(text)):
+            raise self._error()
+        try:
+            return ctypes.wstring_at(text)
+        finally:
+            self.local_free(text)
+
+    def _current_sid(self, handle_type):
+        ctypes = self.ctypes
+        token = handle_type()
+        if not self.open_token(self.get_process(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+            raise self._error()
+        try:
+            size = self.dword()
+            self.token_info(token, 1, None, 0, ctypes.byref(size))  # TokenUser
+            buffer = ctypes.create_string_buffer(size.value)
+            if not self.token_info(token, 1, buffer, size, ctypes.byref(size)):
+                raise self._error()
+            # TOKEN_USER begins with a SID_AND_ATTRIBUTES, whose first field is the SID.
+            return self._sid_string(ctypes.c_void_p.from_buffer(buffer))
+        finally:
+            self.close_handle(token)
+
+    def mkdir_private(self, path):
+        ctypes = self.ctypes
+        descriptor = ctypes.c_void_p()
+        sddl = f"O:{self.user_sid}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{self.user_sid})"
+        if not self.descriptor_from_string(sddl, 1, ctypes.byref(descriptor), None):
+            raise self._error()
+        try:
+            attributes = self.security_attributes(ctypes.sizeof(self.security_attributes), descriptor, False)
+            if not self.create_directory(str(path), ctypes.byref(attributes)):
+                raise self._error()
+        finally:
+            self.local_free(descriptor)
+
+    @contextmanager
+    def open(self, path, *, directory, private=False):
+        ctypes = self.ctypes
+        # A LIST_DIRECTORY handle participates in share checks. Deny delete
+        # sharing so a checked parent cannot be renamed or unlinked while a
+        # child pathname is in use. Child mutations require write sharing.
+        access = 0x81 if directory else 0x80000000  # LIST_DIRECTORY|READ_ATTRIBUTES / GENERIC_READ
+        if private:
+            access |= 0x20000  # READ_CONTROL
+        handle = self.open_file(str(path), access, 3 if directory else 1, None, 3, 0x02200000, None)
+        if handle == ctypes.c_void_p(-1).value:  # OPEN_EXISTING, BACKUP_SEMANTICS|OPEN_REPARSE_POINT
+            raise self._error()
+        try:
+            info = self.file_tag_info()
+            if not self.file_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                raise self._error()
+            if info.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise Conflict(f"Refusing to follow a symbolic link or reparse point: {path}")
+            if bool(info.attributes & stat.FILE_ATTRIBUTE_DIRECTORY) != directory:
+                raise Conflict(f"Unexpected filesystem object type: {path}")
+            if private:
+                self.check_private(handle, path, read_public=private == "read")
+            yield handle
+        finally:
+            self.close_handle(handle)
+
+    def check_private(self, handle, path, *, read_public=False):
+        ctypes = self.ctypes
+        owner, dacl, descriptor = (ctypes.c_void_p() for _ in range(3))
+        error = self.get_security(handle, 1, 5, ctypes.byref(owner), None,
+                                  ctypes.byref(dacl), None, ctypes.byref(descriptor))
+        if error:
+            raise self._error(error)
+        try:
+            allowed = 0xA01200A9 if read_public else 0  # generic read/execute and file read/traverse
+            if not dacl or self._sid_string(owner) != self.user_sid:
+                raise Conflict(f"Private state is not owned and restricted to this user: {path}")
+            # Standard ACL header: revision, reserved, size, ACE count, reserved.
+            ace_count = ctypes.c_ushort.from_address(dacl.value + 4).value
+            for index in range(ace_count):
+                ace = ctypes.c_void_p()
+                if not self.get_ace(dacl, index, ctypes.byref(ace)):
+                    raise self._error()
+                ace_type = ctypes.c_ubyte.from_address(ace.value).value
+                if ace_type in (1, 6, 10, 12):  # access-denied ACEs cannot authorize access
+                    continue
+                if ace_type == 0:  # ACCESS_ALLOWED_ACE: header, mask, SID
+                    mask = self.dword.from_address(ace.value + 4).value
+                    if not mask & ~allowed or self._sid_string(ace.value + 8) in self.trusted_sids:
+                        continue
+                raise Conflict(f"Private state grants access to an untrusted principal: {path}")
+        finally:
+            self.local_free(descriptor)
 
 
 def sha256_bytes(data):
@@ -360,15 +516,34 @@ def _assert_no_link_components(path, anchor):
 
 
 @contextmanager
-def _directory_handle(anchor, parts, *, create=False):
-    """Keep Unix operations relative to checked directory descriptors."""
+def _directory_handle(anchor, parts, *, create=False, companion=False):
+    """Keep Unix operations relative, and Windows parent names pinned."""
     if os.name == "nt":
-        current = Path(anchor)
-        for part in parts:
-            current = _contained_path(current, (part,), directory=True)
-            if create and not current.exists():
-                current.mkdir(mode=0o700)
-        yield None
+        filesystem = _windows_filesystem()
+        anchor = Path(os.path.abspath(anchor))
+        current = Path(anchor.anchor)
+        with ExitStack() as stack:
+            stack.enter_context(filesystem.open(
+                current, directory=True, private="read" if companion and current == anchor else False))
+            for index, part in enumerate((*anchor.parts[1:], *parts)):
+                current /= part
+                below_anchor = index >= len(anchor.parts) - 1
+                private = below_anchor and current.relative_to(anchor).parts[0] == ".mcp-reaper"
+                if private and current == anchor / ".mcp-reaper":
+                    private = "read"  # match an older, readable private-state parent
+                if companion and current.is_relative_to(anchor) and not private:
+                    private = "read"
+                try:
+                    stack.enter_context(filesystem.open(current, directory=True, private=private))
+                except FileNotFoundError:
+                    if not create or not below_anchor:
+                        raise
+                    try:
+                        filesystem.mkdir_private(current)
+                    except FileExistsError:
+                        pass  # validate the winning directory from its own handle
+                    stack.enter_context(filesystem.open(current, directory=True, private=private))
+            yield None
         return
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     descriptor = os.open(anchor, flags)
@@ -397,8 +572,11 @@ def _check_private(info, path, *, directory=False, allowed_permissions=0):
     correct_type = stat.S_ISDIR if directory else stat.S_ISREG
     if info is None or not correct_type(info.st_mode) or (not directory and info.st_nlink != 1):
         raise Conflict(f"Expected a private {'directory' if directory else 'regular file'}: {path}")
-    if os.name != "nt" and (info.st_uid != os.geteuid()
-                            or stat.S_IMODE(info.st_mode) & 0o077 & ~allowed_permissions):
+    if os.name == "nt":
+        with _windows_filesystem().open(
+                path, directory=directory, private="read" if allowed_permissions else True):
+            return
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077 & ~allowed_permissions:
         raise Conflict(f"Private state is not owned and restricted to this user: {path}")
 
 
@@ -413,8 +591,10 @@ def _read_file(path, anchor, *, private=False):
     if not stat.S_ISREG(info.st_mode):
         raise Conflict(f"Expected a regular file: {path}")
     try:
-        with _directory_handle(anchor, relative.parts[:-1]) as parent:
+        with _directory_handle(anchor, relative.parts[:-1]) as parent, ExitStack() as pinned_file:
             if parent is None:
+                pinned_file.enter_context(_windows_filesystem().open(
+                    path, directory=False, private=private))
                 handle = path.open("rb")
             else:
                 flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -423,7 +603,9 @@ def _read_file(path, anchor, *, private=False):
                 actual = os.fstat(handle.fileno())
                 if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(info, actual):
                     raise Conflict(f"File changed while it was opened: {path}")
-                if private:
+                if private and actual.st_nlink != 1:
+                    raise Conflict(f"Expected a private regular file: {path}")
+                if private and parent is not None:
                     _check_private(actual, path)
                 data = handle.read()
                 final = os.fstat(handle.fileno())
@@ -450,9 +632,9 @@ def _destination(resource, relative):
     return _safe_join(resource, relative)
 
 
-def _resource_file(resource, relative):
+def _resource_file(resource, relative, *, private=False):
     return _read_file(_destination(resource, relative), resource,
-                      private=relative in {MAIN_RECEIPT, WORKER_RECEIPT})
+                      private=private or relative in {MAIN_RECEIPT, WORKER_RECEIPT})
 
 
 def _atomic_replace(source, destination, *, source_dir=None, destination_dir=None):
@@ -508,6 +690,7 @@ class ResourceLock:
         with self.stack as stack:
             if os.name == "nt":
                 stack.enter_context(self._windows_mutex())
+                stack.enter_context(_directory_handle(self.resource, ()))
             else:
                 import fcntl
                 descriptor = stack.enter_context(_directory_handle(self.resource, ()))
@@ -1066,8 +1249,8 @@ def validate_worker_against_main(resource_dir):
     identity = resource_identity(resource)
     _check_receipt_identity(worker, identity, main["install_id"])
     _validate_installed_pair(
-        main, worker, _resource_file(resource, WORKER_MANIFEST_RELATIVE),
-        _resource_file(resource, worker["executable_path"]))
+        main, worker, _resource_file(resource, WORKER_MANIFEST_RELATIVE, private=os.name == "nt"),
+        _resource_file(resource, worker["executable_path"], private=os.name == "nt"))
     return {"main": main, "worker": worker, "identity": identity}
 
 
@@ -1503,14 +1686,15 @@ def _pending_directories(resource):
     root = _transaction_root(resource)
     pending = []
     if root.exists():
-        for directory in sorted(root.iterdir()):
-            info = _metadata(directory)
-            if info is None:
-                raise Conflict(f"Transaction directory changed during inspection: {directory}")
-            _check_private(info, directory, directory=True)
-            if not TRANSACTION_ID_RE.fullmatch(directory.name):
-                raise Conflict(f"Unrecognized transaction directory: {directory}")
-            pending.append(directory)
+        with _directory_handle(resource, TRANSACTION_RELATIVE):
+            for directory in sorted(root.iterdir()):
+                info = _metadata(directory)
+                if info is None:
+                    raise Conflict(f"Transaction directory changed during inspection: {directory}")
+                _check_private(info, directory, directory=True)
+                if not TRANSACTION_ID_RE.fullmatch(directory.name):
+                    raise Conflict(f"Unrecognized transaction directory: {directory}")
+                pending.append(directory)
     if len(pending) > 1:
         raise Conflict("Multiple transactions claim this resource; refusing to choose a generation.")
     return pending
@@ -1518,6 +1702,22 @@ def _pending_directories(resource):
 
 def _stage_name(destination):
     return sha256_bytes(("stage:" + destination).encode("utf-8"))
+
+
+def _check_transaction_paths(resource, destinations=()):
+    if os.name != "nt":
+        return
+    # These are ordinary Win32/REAPER resource paths. Require the complete
+    # generation to fit even on Windows hosts without long-path opt-in.
+    sample_id = "0" * 32
+    paths = [
+        resource.joinpath(*TRANSACTION_RELATIVE, sample_id, "staging", "0" * 64),
+        resource / TRANSACTION_RELATIVE[0] / f".prepare-{sample_id}" / "staging" / ("0" * 64),
+    ]
+    paths.extend(resource / relative for relative in destinations)
+    if any(len(str(path).encode("utf-16-le")) // 2 >= 260 for path in paths):
+        raise MissingPrerequisite(
+            "The Windows resource path is too long for a complete installer transaction (MAX_PATH).")
 
 
 def _write_mode(mode):
@@ -1589,23 +1789,25 @@ def _startup_transition(resource, mode, install_id, before_main, current):
 
 
 def _read_stages(resource, directory, expected):
-    inventory = {entry.name: entry for entry in directory.iterdir()}
-    if set(inventory) - {"staging", "transaction.json", "apply"} or "staging" not in inventory:
-        raise Conflict(f"Unrecognized transaction contents: {directory}")
-    if "apply" in inventory:
-        scratch = inventory["apply"]
-        _check_private(_metadata(scratch), scratch, allowed_permissions=0o077)
-    staging = inventory["staging"]
-    _check_private(_metadata(staging), staging, directory=True)
-    if {entry.name for entry in staging.iterdir()} != expected:
-        raise Conflict("Transaction staging inventory does not match the derived stage names.")
-    contents = {}
-    for name in sorted(expected):
-        data, _ = _read_file(staging / name, resource, private=True)
-        if data is None:
-            raise Conflict(f"Transaction stage disappeared: {name}")
-        contents[name] = data
-    return contents
+    with _directory_handle(resource, directory.relative_to(resource).parts):
+        inventory = {entry.name: entry for entry in directory.iterdir()}
+        if set(inventory) - {"staging", "transaction.json", "apply"} or "staging" not in inventory:
+            raise Conflict(f"Unrecognized transaction contents: {directory}")
+        if "apply" in inventory:
+            scratch = inventory["apply"]
+            _check_private(_metadata(scratch), scratch, allowed_permissions=0o077)
+        staging = inventory["staging"]
+        _check_private(_metadata(staging), staging, directory=True)
+        with _directory_handle(resource, staging.relative_to(resource).parts):
+            if {entry.name for entry in staging.iterdir()} != expected:
+                raise Conflict("Transaction staging inventory does not match the derived stage names.")
+            contents = {}
+            for name in sorted(expected):
+                data, _ = _read_file(staging / name, resource, private=True)
+                if data is None:
+                    raise Conflict(f"Transaction stage disappeared: {name}")
+                contents[name] = data
+            return contents
 
 
 def _transaction_steps(resource, journal, transaction_id, stage_reader, *, fresh=False):
@@ -1649,6 +1851,7 @@ def _transaction_steps(resource, journal, transaction_id, stage_reader, *, fresh
     if not isinstance(files, dict) or set(files) != expected_paths \
             or len({relative.casefold() for relative in expected_paths}) != len(expected_paths):
         raise Conflict("Transaction destinations do not match the exact owned paths.")
+    _check_transaction_paths(resource, expected_paths)
     expected_stages = set()
     for relative, record in files.items():
         if not isinstance(record, dict) or set(record) != {"before", "after", "stage"}:
@@ -1765,10 +1968,9 @@ def _transaction_steps(resource, journal, transaction_id, stage_reader, *, fresh
 
 
 def _check_worker_inputs(resource, files, current, targets, receipts, worker, owned):
-    if os.name == "nt":
-        return
     source_name = os.fsencode(resource / PAYLOAD_ROOT) + b"/"
-    if len(source_name) > 4096 or any(char in source_name for char in (b"\\", b"\n", b"\r")):
+    if os.name != "nt" and (len(source_name) > 4096
+                             or any(char in source_name for char in (b"\\", b"\n", b"\r"))):
         raise Conflict("The resource path cannot be used by the companion verifier.")
     if any(len(phase[1][0]) > WORKER_CONTROL_LIMIT for phase in receipts.values()):
         raise Conflict("A target receipt exceeds the companion verifier size limit.")
@@ -1781,26 +1983,32 @@ def _check_worker_inputs(resource, files, current, targets, receipts, worker, ow
                              else WORKER_EXECUTABLE_LIMIT if relative == worker["executable_path"]
                              else WORKER_MODULE_LIMIT):
             raise Conflict(f"Target exceeds the companion verifier size limit: {relative}")
-        if target[1] & 0o022:
+        if target[1] is not None and target[1] & 0o022:
             raise Conflict(f"The companion generation contains a group- or world-writable file: {relative}")
         if _fingerprint(current[relative]) == files[relative]["after"]:
             info = _metadata(path)
-            if info is None or info.st_uid != os.geteuid() or (
+            if os.name == "nt":
+                with _directory_handle(resource, path.parent.relative_to(resource).parts):
+                    _check_private(info, path, allowed_permissions=0o055 if DESTINATION_RE.fullmatch(relative) else 0)
+            elif info is None or info.st_uid != os.geteuid() or (
                     not DESTINATION_RE.fullmatch(relative) and info.st_nlink != 1):
                 raise Conflict(f"The companion generation contains an unowned or linked file: {relative}")
     for directory in directories:
         info = _metadata(directory)
-        if info is not None and (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-                                 or info.st_mode & 0o022):
-            raise Conflict(f"The companion generation requires an owned directory: {directory}")
+        if info is not None:
+            if os.name == "nt":
+                with _directory_handle(resource, directory.relative_to(resource).parts):
+                    _check_private(info, directory, directory=True, allowed_permissions=0o055)
+            elif not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise Conflict(f"The companion generation requires an owned directory: {directory}")
 
 
 def _apply_step(resource, directory, relative, before, target):
-    destination = _destination(resource, relative)
-    if _fingerprint(_resource_file(resource, relative)) != before:
-        raise Conflict(f"Recovery stopped: destination changed after preflight: {relative}")
     data, mode = target
     with _directory_handle(resource, Path(relative).parts[:-1], create=data is not None) as parent:
+        destination = _destination(resource, relative)
+        if _fingerprint(_resource_file(resource, relative)) != before:
+            raise Conflict(f"Recovery stopped: destination changed after preflight: {relative}")
         name = destination if parent is None else destination.name
         if data is None:
             os.unlink(name, dir_fd=parent)
@@ -1830,14 +2038,21 @@ def _prune_empty(resource, relative):
     path = _safe_join(resource, relative, directory=True)
     if path.is_dir() and not any(path.iterdir()):
         with _directory_handle(resource, Path(relative).parts[:-1]) as parent:
+            _metadata(path)
             os.rmdir(path if parent is None else path.name, dir_fd=parent)
             if parent is not None:
                 os.fsync(parent)
 
 
 def _replay(resource, directory, journal, steps):
-    for relative, before, target, _ in steps:
-        _apply_step(resource, directory, relative, before, target)
+    with ExitStack() as parents:
+        if os.name == "nt" and journal["worker"]["after"] is not None:
+            # Recheck the full companion chain after journal planning. Keep
+            # the checked Windows handles through the final receipt publish.
+            parents.enter_context(_directory_handle(
+                resource, Path(WORKER_BIN_DIR).parts, create=True, companion=True))
+        for relative, before, target, _ in steps:
+            _apply_step(resource, directory, relative, before, target)
     if journal["worker"]["before"] is not None and journal["worker"]["after"] is None:
         _prune_empty(resource, WORKER_BIN_DIR)
     if journal["startup_mode"] == "uninstall":
@@ -1845,11 +2060,12 @@ def _replay(resource, directory, journal, steps):
     # A crash while removing staged data cannot leave an active, truncated
     # journal. The renamed directory is no longer a replay candidate.
     finished = directory.parent.parent / f".finished-{directory.name}"
-    _atomic_replace(directory, finished)
-    _fsync_directory(directory.parent)
-    _fsync_directory(finished.parent)
-    shutil.rmtree(finished)
-    _fsync_directory(finished.parent)
+    with _directory_handle(resource, TRANSACTION_RELATIVE):
+        _atomic_replace(directory, finished)
+        _fsync_directory(directory.parent)
+        _fsync_directory(finished.parent)
+        shutil.rmtree(finished)
+        _fsync_directory(finished.parent)
 
 
 def _recover_locked(resource):
@@ -1871,24 +2087,26 @@ def _execute_generation(resource, journal, stages):
     if not steps:
         return False
     root = _transaction_root(resource)
-    with _directory_handle(resource, TRANSACTION_RELATIVE, create=True):
-        pass
     directory = root / journal["transaction_id"]
     preparing = root.parent / f".prepare-{directory.name}"
-    preparing.mkdir(mode=0o700)
-    try:
-        staging = preparing / "staging"
-        staging.mkdir(mode=0o700)
-        for name, data in stages.items():
-            _atomic_write(staging / name, data, 0o600)
-        _fsync_directory(staging)
-        _atomic_write(preparing / "transaction.json", _json_bytes(journal), 0o600)
-        _atomic_replace(preparing, directory)
-        _fsync_directory(root)
-        _fsync_directory(preparing.parent)
-    finally:
-        if preparing.is_dir():
-            shutil.rmtree(preparing)
+    with _directory_handle(resource, TRANSACTION_RELATIVE, create=True):
+        if os.name == "nt":
+            _windows_filesystem().mkdir_private(preparing)
+        else:
+            preparing.mkdir(mode=0o700)
+        try:
+            staging = preparing / "staging"
+            with _directory_handle(resource, staging.relative_to(resource).parts, create=True):
+                for name, data in stages.items():
+                    _atomic_write(staging / name, data, 0o600)
+                _fsync_directory(staging)
+                _atomic_write(preparing / "transaction.json", _json_bytes(journal), 0o600)
+            _atomic_replace(preparing, directory)
+            _fsync_directory(root)
+            _fsync_directory(preparing.parent)
+        finally:
+            if preparing.is_dir():
+                shutil.rmtree(preparing)
     _replay(resource, directory, journal, steps)
     return True
 
@@ -1962,18 +2180,19 @@ def _plan_generation(resource, *, records=None, version=None, bridge_digest=None
         after_worker, desired = _new_worker(verified_worker, after_main)
         worker_report = _worker_report(after_worker, "installed")
     elif not uninstalling and before_main and before_worker \
-            and before_main["manifest_sha256"] == bridge_digest and os.name != "nt":
+            and before_main["manifest_sha256"] == bridge_digest:
         try:
             _validate_installed_pair(
-                before_main, before_worker, _resource_file(resource, WORKER_MANIFEST_RELATIVE),
-                _resource_file(resource, before_worker["executable_path"]))
+                before_main, before_worker,
+                _resource_file(resource, WORKER_MANIFEST_RELATIVE, private=os.name == "nt"),
+                _resource_file(resource, before_worker["executable_path"], private=os.name == "nt"))
         except Conflict:
             # The old bytes cannot authorize the target. Treat them as retired.
             pass
         else:
             after_worker = before_worker
             worker_report = _worker_report(after_worker, "existing_verified")
-    if require_companion and (after_worker is None or os.name == "nt" or not os.access("/usr/bin/perl", os.X_OK)):
+    if require_companion and after_worker is None:
         raise MissingPrerequisite(
             "--require-companion needs a verified installed pair; provide a matched --companion on a supported host.")
     if after_worker:
@@ -1995,6 +2214,7 @@ def _plan_generation(resource, *, records=None, version=None, bridge_digest=None
 
     target_modules = {record["destination"]: record["data"] for record in records or ()}
     after_owned = _owned_files(after_main, after_worker)
+    _check_transaction_paths(resource, before_owned.keys() | after_owned.keys())
     for relative in sorted(before_owned.keys() | after_owned.keys()):
         current = _resource_file(resource, relative)
         sha = None if current[0] is None else sha256_bytes(current[0])
@@ -2057,6 +2277,7 @@ def _plan_generation(resource, *, records=None, version=None, bridge_digest=None
 
 
 def _pending_preview(resource, action):
+    _check_transaction_paths(resource)
     directories = _pending_directories(resource)
     if directories:
         return {"ok": False, "action": action, "dry_run": True, "blocked": True,
@@ -2066,6 +2287,10 @@ def _pending_preview(resource, action):
 
 
 def _generation_report(resource, *, dry_run=False, **options):
+    _check_transaction_paths(resource)
+    if options.get("require_companion") and os.name != "nt" and not (
+            POSIX_WORKER_VERIFIER.is_file() and os.access(POSIX_WORKER_VERIFIER, os.X_OK)):
+        raise MissingPrerequisite("--require-companion needs an executable /usr/bin/perl on this host.")
     if dry_run:
         journal, stages, result = _plan_generation(resource, **options)
         result.update(dry_run=True, recovered=[])
@@ -2143,6 +2368,7 @@ def status(resource_dir):
 
 def recover(resource_dir):
     resource = _canonical_resource(resource_dir)
+    _check_transaction_paths(resource)
     with ResourceLock(resource):
         outcomes = _recover_locked(resource)
         identity, _, receipt, _, _, _ = _read_install_state(resource, None)

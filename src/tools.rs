@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::LazyLock;
 
+use jsonschema::Validator;
 use serde_json::{Map, Value, json};
 
-use crate::bridge::Bridge;
+use crate::bridge::{Bridge, EDIT_OUTCOME_UNCERTAIN};
 
 mod schema;
 
@@ -12,6 +14,23 @@ const MAX_NOTES: usize = 1024;
 
 static LEGACY_SCHEMAS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(LEGACY_TOOLS_JSON).expect("Invalid embedded legacy tool records")
+});
+
+static LEGACY_OUTPUT_VALIDATORS: LazyLock<HashMap<String, Validator>> = LazyLock::new(|| {
+    LEGACY_SCHEMAS
+        .iter()
+        .map(|schema| {
+            let name = schema["name"]
+                .as_str()
+                .expect("Legacy tool must declare a name");
+            let output_schema = schema
+                .get("outputSchema")
+                .expect("Legacy tool must declare an output schema");
+            let output = jsonschema::draft202012::new(output_schema)
+                .expect("Invalid embedded legacy output schema");
+            (name.to_owned(), output)
+        })
+        .collect()
 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,11 +279,40 @@ impl LegacyTool {
         } else {
             bridge.request(&request, self.mutating())?
         };
-        if matches!(self, Self::ProjectName) {
-            return Ok(json!({ "name": response }));
+        let result = if matches!(self, Self::ProjectName) {
+            // Legacy project-name calls return plain text; wrap it without
+            // parsing it as JSON, then apply the published output schema.
+            Ok(json!({ "name": response }))
+        } else {
+            parse_bridge_object(&response)
         }
+        .and_then(|value| {
+            self.validate_output(&value)?;
+            Ok(value)
+        });
 
-        parse_bridge_object(&response)
+        match result {
+            Ok(value) => Ok(value),
+            Err(message) if self.mutating() => Err(format!("{message}{EDIT_OUTCOME_UNCERTAIN}")),
+            Err(message) => Err(message),
+        }
+    }
+
+    fn validate_output(self, value: &Value) -> Result<(), String> {
+        let validator = LEGACY_OUTPUT_VALIDATORS
+            .get(self.name())
+            .expect("Legacy tool must have an embedded output schema");
+        validator.validate(value).map_err(|error| {
+            let path = error.instance_path().as_str();
+            if path.is_empty() {
+                format!("Invalid result from the REAPER bridge: {}", error.masked())
+            } else {
+                format!(
+                    "Invalid result from the REAPER bridge at {path}: {}",
+                    error.masked()
+                )
+            }
+        })
     }
 }
 
@@ -445,4 +493,71 @@ fn write_note(request: &mut String, note: &Value) -> Result<(), String> {
     )
     .unwrap();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TRACK_GUID: &str = "{D49FCA96-4D05-4EDF-9811-48B52D059C16}";
+    const ITEM_GUID: &str = "{A4911C1C-7BF8-489C-B1E4-D8ACE7820321}";
+
+    #[test]
+    fn every_legacy_tool_has_a_compiled_output_validator() {
+        for tool in LEGACY_TOOLS {
+            assert!(
+                LEGACY_OUTPUT_VALIDATORS.contains_key(tool.name()),
+                "{} has no output validator",
+                tool.name()
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_output_validators_accept_published_shapes() {
+        let positives = [
+            (LegacyTool::ProjectName, json!({"name": "project.rpp"})),
+            (
+                LegacyTool::InspectTracks,
+                json!({"tracks": [{"index": 1, "name": "Track", "track_guid": TRACK_GUID}]}),
+            ),
+            (
+                LegacyTool::CreateMidiItem,
+                json!({
+                    "item_guid": ITEM_GUID, "track_guid": TRACK_GUID,
+                    "start_seconds": 0, "length_seconds": 1
+                }),
+            ),
+            (
+                LegacyTool::CreateMidiNotes,
+                json!({"item_guid": ITEM_GUID, "inserted_count": 1}),
+            ),
+        ];
+        for (tool, value) in positives {
+            assert!(
+                tool.validate_output(&value).is_ok(),
+                "{} rejected {value}",
+                tool.name()
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_output_validators_reject_schema_invalid_shapes() {
+        assert!(
+            LegacyTool::InspectTracks
+                .validate_output(&json!({"tracks": "not-an-array"}))
+                .is_err()
+        );
+        assert!(
+            LegacyTool::CreateMidiItem
+                .validate_output(&json!({}))
+                .is_err()
+        );
+        assert!(
+            LegacyTool::CreateMidiNotes
+                .validate_output(&json!({"item_guid": ITEM_GUID, "inserted_count": 0}))
+                .is_err()
+        );
+    }
 }

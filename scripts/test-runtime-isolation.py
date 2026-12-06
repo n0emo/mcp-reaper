@@ -14,8 +14,7 @@ Exit codes: 0 passed measured cells, 1 violated budget/interruption invariant,
 import argparse
 import array
 import copy
-from contextlib import contextmanager
-import errno
+from contextlib import ExitStack, contextmanager
 import hashlib
 import importlib.util
 import json
@@ -25,7 +24,6 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import stat
 import struct
 import subprocess
 import sys
@@ -1834,74 +1832,13 @@ def verify_companion_build(observation, build_identity):
 
 STARTUP_DIAGNOSTIC_FILES = ("startup.log", "reaper.log", "startup-error",
                             "probe-started", "ready", "bootstrap-started")
-STARTUP_DIAGNOSTIC_LIMIT = 65536
-
-
-def _stat_token(info):
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-            info.st_mode)
-
-
-def _read_bounded_startup_file(path, limit=STARTUP_DIAGNOSTIC_LIMIT):
-    """Read at most ``limit`` prefix bytes from a regular file without following links."""
-    try:
-        link_info = path.lstat()
-    except FileNotFoundError:
-        return {"exists": False}
-    except OSError as error:
-        return {"exists": True, "unsafe": f"lstat: {type(error).__name__}: {error}"}
-    if stat.S_ISLNK(link_info.st_mode):
-        return {"exists": True, "unsafe": "symbolic link"}
-    if not stat.S_ISREG(link_info.st_mode):
-        return {"exists": True, "unsafe": "not a regular file",
-                "original_bytes": link_info.st_size, "retained_bytes": 0}
-    flags = os.O_RDONLY
-    flags |= getattr(os, "O_NOFOLLOW", 0)
-    flags |= getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_BINARY", 0)
-    try:
-        descriptor = os.open(path, flags)
-    except OSError as error:
-        unsafe = "symbolic link" if error.errno == getattr(errno, "ELOOP", None) else None
-        return {"exists": True, "unsafe": unsafe or f"open: {type(error).__name__}: {error}"}
-    try:
-        before = os.fstat(descriptor)
-        if not stat.S_ISREG(before.st_mode):
-            return {"exists": True, "unsafe": "not a regular file",
-                    "original_bytes": before.st_size, "retained_bytes": 0}
-        chunks = []
-        remaining = limit
-        while remaining > 0:
-            chunk = os.read(descriptor, remaining)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        after = os.fstat(descriptor)
-        data = b"".join(chunks)
-        concurrent = _stat_token(before) != _stat_token(after)
-        return {"exists": True, "data": data, "original_bytes": after.st_size,
-                "retained_bytes": len(data), "truncated": after.st_size > len(data),
-                "concurrent_change": concurrent,
-                "stat_before": {"dev": before.st_dev, "ino": before.st_ino,
-                                "size": before.st_size, "mtime_ns": before.st_mtime_ns,
-                                "ctime_ns": before.st_ctime_ns},
-                "stat_after": {"dev": after.st_dev, "ino": after.st_ino,
-                               "size": after.st_size, "mtime_ns": after.st_mtime_ns,
-                               "ctime_ns": after.st_ctime_ns}}
-    except OSError as error:
-        return {"exists": True, "unsafe": f"read: {type(error).__name__}: {error}"}
-    finally:
-        os.close(descriptor)
-
-
 def archive_startup_diagnostics(evidence, run_id, resource, folder="startup"):
     """Archive bounded startup diagnostics and explicit missing/unsafe-file state."""
     resource = Path(resource)
     entries = {}
     for name in STARTUP_DIAGNOSTIC_FILES:
         path = resource / name
-        info = _read_bounded_startup_file(path)
+        info = common.read_bounded_startup_file(path)
         if not info.get("exists"):
             entries[name] = {"exists": False, "bytes": 0,
                              "original_bytes": 0, "retained_bytes": 0}
@@ -1949,7 +1886,7 @@ def verified_startup_target(mcp, host, watchdog_events):
 
 
 def restart_attempt(evidence, reaper, binary, scratch, run_id, target, first_build_identity,
-                    first_native_path, first_state, first_cleanup):
+                    first_native_path, first_state, first_cleanup, *, registration_cleanup=None):
     """Launch a second clean process and archive its own phase/run evidence.
 
     This distinguishes first-use scanning from a full process restart. It uses a fresh
@@ -1983,8 +1920,9 @@ def restart_attempt(evidence, reaper, binary, scratch, run_id, target, first_bui
         with runtime.launch_host(reaper, scratch, scratch / "restart-bridge",
                                  fixtures=(ISOLATION_FIXTURES[1],), grace_seconds=SHUTDOWN_GRACE_SECONDS,
                                  phase_log=phases, preserve_profile=True,
-                                 resource_path=scratch,
-                                 bridge_source=installed_bridge,
+                                  resource_path=scratch,
+                                  bridge_source=installed_bridge,
+                                  registration_cleanup=registration_cleanup,
                                  startup_timeout=STARTUP_TIMEOUT_SECONDS) as host:
             with runtime.client(binary, host.spool, startup_deadline=host.startup_deadline) as mcp:
                 first, project = verified_startup_target(mcp, host, watchdogs)
@@ -2123,6 +2061,12 @@ def native_run(args):
     if evidence is None:
         evidence = scratch / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as registration_cleanup:
+        return native_attempts(
+            evidence, reaper, binary, scratch, run_id, target, phases, registration_cleanup)
+
+
+def native_attempts(evidence, reaper, binary, scratch, run_id, target, phases, registration_cleanup):
     spool = scratch / "bridge"
     started_utc = common.utc_now()
     profile = None
@@ -2157,9 +2101,10 @@ def native_run(args):
         with runtime.launch_host(reaper, resource, spool,
                                   fixtures=(ISOLATION_FIXTURES[1],),
                                  grace_seconds=SHUTDOWN_GRACE_SECONDS, phase_log=phases,
-                                 startup_timeout=STARTUP_TIMEOUT_SECONDS,
-                                 resource_path=resource,
-                                 bridge_source=provisioned["module_dir"]) as host:
+                                  startup_timeout=STARTUP_TIMEOUT_SECONDS,
+                                  resource_path=resource,
+                                  registration_cleanup=registration_cleanup,
+                                  bridge_source=provisioned["module_dir"]) as host:
             with runtime.client(binary, host.spool, startup_deadline=host.startup_deadline) as mcp:
                 first, project = verified_startup_target(mcp, host, watchdog_events)
                 startup_identity = host.identity
@@ -2425,7 +2370,8 @@ def native_run(args):
     try:
         restart = restart_attempt(
             evidence, reaper, binary, scratch / "host", run_id, target, build_identity,
-            first_native_path, native["state"], native["cleanup"])
+            first_native_path, native["state"], native["cleanup"],
+            registration_cleanup=registration_cleanup)
     except Exception as error:
         # The first attempt's evidence is already archived; never lose it because the
         # diagnostic restart could not record its own attempt.
@@ -2452,6 +2398,108 @@ def native_run(args):
     return 1 if combined == "failed" else 2
 
 
+def _python_executable():
+    """Return an interpreter that does not re-launch itself on Windows.
+
+    A venv ``python.exe`` on Windows is a launcher that spawns the base
+    interpreter as a child.  Tests that own the returned PID must execute the
+    base interpreter directly.
+    """
+    if os.name == "nt":
+        return getattr(sys, "_base_executable", None) or sys.executable
+    return sys.executable
+
+
+def private_provisioning_blocker(binary, installer):
+    """Return a missing prerequisite; let corrupt embedded identities fail."""
+    try:
+        data = binary.read_bytes()
+    except FileNotFoundError:
+        return "selected binary is missing"
+    if installer.BUILD_IDENTITY_MARKER not in data:
+        return "embedded build identity is absent"
+    identity = installer.extract_build_identity(data)
+    if common.host_target() is None:
+        return "host has no installer target"
+    current_source = installer.source_provenance.canonical_source_digest(ROOT)
+    if identity["source"]["sha256"] != current_source:
+        return "selected binary source identity does not match the current source tree"
+    return None
+
+
+def self_test_route_log(scratch):
+    coverage_path = scratch / "coverage.jsonl"
+    os.environ["MCP_REAPER_COVERAGE_FILE"] = str(coverage_path)
+
+    class OfflineMcp(common.Mcp):
+        def __init__(self):
+            pass
+
+        def call(self, method, params=None):
+            return {"structuredContent": {"job_id": "a" * 32 + "-" + "b" * 32}}
+
+    mcp = OfflineMcp()
+    result = mcp.tool_result("start_artifact_export", {})
+    assert result["structuredContent"]["job_id"].endswith("-" + "b" * 32)
+    assert json.loads(coverage_path.read_text(encoding="utf-8").splitlines()[0]) == {
+        "tool": "start_artifact_export"}
+    malformed_coverage = scratch / "coverage-malformed.jsonl"
+    os.environ["MCP_REAPER_COVERAGE_FILE"] = str(malformed_coverage)
+
+    class MalformedMcp(common.Mcp):
+        def __init__(self):
+            pass
+
+        def call(self, method, params=None):
+            return {"structuredContent": {}}
+
+    try:
+        MalformedMcp().tool_result("start_artifact_export", {})
+    except common.McpProtocolError:
+        pass
+    else:
+        raise AssertionError("A malformed successful tool payload earned coverage.")
+    assert not malformed_coverage.exists() or malformed_coverage.stat().st_size == 0
+
+    class TooManyPropertiesMcp(common.Mcp):
+        def __init__(self):
+            pass
+
+        def call(self, method, params=None):
+            return {"structuredContent": {
+                "status": "ok", "started": True,
+                "values": [{f"k{index}": index for index in range(4097)}],
+                "log": "", "log_truncated": False}}
+
+    try:
+        TooManyPropertiesMcp().tool_result("execute_lua", {})
+    except common.McpProtocolError:
+        pass
+    else:
+        raise AssertionError("A maxProperties-invalid execute_lua payload earned coverage.")
+    assert not malformed_coverage.exists() or malformed_coverage.stat().st_size == 0
+    os.environ.pop("MCP_REAPER_COVERAGE_FILE", None)
+
+    def rejects(schema, value):
+        try:
+            common._validate_tool_schema(value, schema, schema)
+        except AssertionError:
+            return True
+        return False
+
+    assert rejects({"type": "object", "properties": {"x": {"const": False}},
+                    "required": ["x"]}, {"x": 0})
+    assert not rejects({"type": "object", "properties": {"x": {"const": False}},
+                        "required": ["x"]}, {"x": False})
+    assert rejects({"type": "array", "uniqueItems": True}, [1, 1])
+    assert rejects({"type": "object", "properties": {"x": {}},
+                    "if": {"required": ["kind"], "properties": {"kind": {"const": "a"}}},
+                    "then": {"required": ["a"]}}, {"kind": "a"})
+    assert rejects({"type": "object", "not": {"required": ["x"]}}, {"x": 1})
+    assert rejects({"$defs": {"base": {"type": "object", "required": ["x"]}},
+                    "$ref": "#/$defs/base", "required": ["y"]}, {"x": 1})
+
+
 def self_test(native_binary):
     """Deterministic offline coverage for the watchdog, percentiles and record validators."""
     results = []
@@ -2466,7 +2514,7 @@ time.sleep(120)
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-isolation-offline-") as temporary:
         scratch = Path(temporary)
         pid_file = scratch / "child.pid"
-        with common.run_process([sys.executable, "-c", fixture, str(pid_file)],
+        with common.run_process([_python_executable(), "-c", fixture, str(pid_file)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 grace_seconds=0.2) as fixture_process:
             watch_until(lambda: pid_file.is_file() and pid_file.read_text().strip(), 5)
@@ -2474,8 +2522,14 @@ time.sleep(120)
             assert fixture_process.verify_owned()
             disposition = fixture_process.terminate(grace_seconds=0.2)
             assert disposition["cleanup"] == "confirmed", disposition
-            assert disposition["kill_sent"], disposition
-            watch_until(lambda: not _pid_alive(child_pid), 3)
+            if os.name == "nt":
+                # Job cleanup is only confirmed after the whole tree is gone.
+                assert disposition["scope"] == "windows_job_object", disposition
+                assert disposition["term_sent"] or disposition["kill_sent"], disposition
+                assert not _pid_alive(child_pid), disposition
+            else:
+                assert disposition["kill_sent"], disposition
+                watch_until(lambda: not _pid_alive(child_pid), 3)
         # A leader that exits while a child remains must still resolve the owned group,
         # rather than reporting success solely because the direct child was reaped.
         orphan_fixture = """
@@ -2485,15 +2539,20 @@ open(sys.argv[1], "w").write(str(child.pid))
 time.sleep(0.05)
 """
         orphan_file = scratch / "orphan.pid"
-        with common.run_process([sys.executable, "-c", orphan_fixture, str(orphan_file)],
+        with common.run_process([_python_executable(), "-c", orphan_fixture, str(orphan_file)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 grace_seconds=0.2) as orphan_process:
             watch_until(lambda: orphan_file.is_file() and orphan_file.read_text().strip(), 5)
             orphan_child = int(orphan_file.read_text().strip())
             watch_until(lambda: orphan_process.poll() is not None, 3)
-        orphan_disposition = orphan_process.disposition
-        assert orphan_disposition["cleanup"] == "confirmed", orphan_disposition
-        watch_until(lambda: not _pid_alive(orphan_child), 3)
+            if os.name == "nt":
+                assert _pid_alive(orphan_child), "orphan fixture exited before termination"
+            orphan_disposition = orphan_process.terminate(grace_seconds=0.2)
+            assert orphan_disposition["cleanup"] == "confirmed", orphan_disposition
+            if os.name == "nt":
+                assert not _pid_alive(orphan_child), orphan_disposition
+            else:
+                watch_until(lambda: not _pid_alive(orphan_child), 3)
         if os.name == "posix":
             rows = common._posix_process_rows()
             assert rows is not None and os.getpid() in rows, "macOS/POSIX process identity is unavailable"
@@ -2830,15 +2889,17 @@ time.sleep(0.05)
         for schema_name, schema_value in output_schemas.items():
             common._check_schema_keywords(schema_value, schema_name)
         results.append("workflow observation cards and evidence references")
+        self_test_route_log(scratch)
+        results.append("route log and output schema validation")
 
         # H2.4: production installer provisions private copied bridge + verified companion.
-        provisioning_identity_present = (
-            native_binary.is_file() and common.host_target()
-            and b"MCP_REAPER_BUILD_IDENTITY_V1\n" in native_binary.read_bytes())
-        if not provisioning_identity_present:
-            if native_binary.is_file() and common.host_target():
-                results.append("private production provisioning blocked: embedded build identity absent")
-        else:
+        installer = runtime._module(ROOT / "scripts/install-bridge.py", "offline_install_bridge")
+        provisioning_blocked = provisioning_failed = None
+        try:
+            provisioning_blocked = private_provisioning_blocker(native_binary, installer)
+        except installer.Conflict as error:
+            provisioning_failed = str(error)
+        if provisioning_blocked is None and provisioning_failed is None:
             provision_root = scratch / "provisioned-resource"
             provisioned = runtime.provision_private_bridge(provision_root, binary=native_binary)
             provision_evidence = make_provision_evidence(provision_root, provisioned)
@@ -2848,8 +2909,6 @@ time.sleep(0.05)
             assert provision_evidence["module_dir"] == "Scripts/mcp-reaper"
             assert provision_evidence["receipt"].endswith(
                 ".mcp-reaper/artifact-worker-receipt.json")
-            installer = runtime._module(ROOT / "scripts/install-bridge.py",
-                                        "offline_install_bridge")
             verified = installer._verify_worker_source(
                 provisioned["manifest"], provisioned["manifest"].parent,
                 expected_version=provisioned["version"], companion=provisioned["worker"])
@@ -2858,93 +2917,25 @@ time.sleep(0.05)
             assert verified["binary_sha256"] == common.sha256_file(provisioned["worker"])
             assert verified["owner"]["kind"] == "mcp-reaper-install"
             mutated = scratch / "mutated-worker"
-            (mutated / "bin").mkdir(parents=True)
+            mutated_worker = mutated / provisioned["worker"].relative_to(provisioned["module_dir"])
+            mutated_worker.parent.mkdir(parents=True)
             shutil.copy2(provisioned["manifest"], mutated / "artifact-worker.json")
-            shutil.copy2(provisioned["worker"], mutated / "bin" / "mcp-reaper")
-            with (mutated / "bin" / "mcp-reaper").open("ab") as handle:
+            shutil.copy2(provisioned["worker"], mutated_worker)
+            with mutated_worker.open("ab") as handle:
                 handle.write(b"tampered")
             try:
                 installer._verify_worker_source(
                     mutated / "artifact-worker.json", mutated,
                     expected_version=provisioned["version"],
-                    companion=mutated / "bin" / "mcp-reaper")  # manifest root is mutated/
-            except installer.Conflict:
-                pass
+                    companion=mutated_worker)
+            except installer.Conflict as error:
+                assert "executable digest does not match" in str(error), error
             else:
                 raise AssertionError("A mutated companion digest was accepted.")
-            coverage_path = scratch / "coverage.jsonl"
-            os.environ["MCP_REAPER_COVERAGE_FILE"] = str(coverage_path)
-
-            class OfflineMcp(common.Mcp):
-                def __init__(self):
-                    pass
-
-                def call(self, method, params=None):
-                    return {"structuredContent": {"job_id": "a" * 32 + "-" + "b" * 32}}
-
-            mcp = OfflineMcp()
-            result = mcp.tool_result("start_artifact_export", {})
-            assert result["structuredContent"]["job_id"].endswith("-" + "b" * 32)
-            assert json.loads(coverage_path.read_text(encoding="utf-8").splitlines()[0]) == {
-                "tool": "start_artifact_export"}
-            malformed_coverage = scratch / "coverage-malformed.jsonl"
-            os.environ["MCP_REAPER_COVERAGE_FILE"] = str(malformed_coverage)
-
-            class MalformedMcp(common.Mcp):
-                def __init__(self):
-                    pass
-
-                def call(self, method, params=None):
-                    return {"structuredContent": {}}
-
-            try:
-                MalformedMcp().tool_result("start_artifact_export", {})
-            except common.McpProtocolError:
-                pass
-            else:
-                raise AssertionError("A malformed successful tool payload earned coverage.")
-            assert not malformed_coverage.exists() or malformed_coverage.stat().st_size == 0
-
-            class TooManyPropertiesMcp(common.Mcp):
-                def __init__(self):
-                    pass
-
-                def call(self, method, params=None):
-                    return {"structuredContent": {
-                        "status": "ok", "started": True,
-                        "values": [{f"k{index}": index for index in range(4097)}],
-                        "log": "", "log_truncated": False}}
-
-            try:
-                TooManyPropertiesMcp().tool_result("execute_lua", {})
-            except common.McpProtocolError:
-                pass
-            else:
-                raise AssertionError("A maxProperties-invalid execute_lua payload earned coverage.")
-            assert not malformed_coverage.exists() or malformed_coverage.stat().st_size == 0
-            os.environ.pop("MCP_REAPER_COVERAGE_FILE", None)
-
-            def rejects(schema, value):
-                try:
-                    common._validate_tool_schema(value, schema, schema)
-                except AssertionError:
-                    return True
-                return False
-
-            assert rejects({"type": "object", "properties": {"x": {"const": False}},
-                            "required": ["x"]}, {"x": 0})
-            assert not rejects({"type": "object", "properties": {"x": {"const": False}},
-                                "required": ["x"]}, {"x": False})
-            assert rejects({"type": "array", "uniqueItems": True}, [1, 1])
-            assert rejects({"type": "object", "properties": {"x": {}},
-                            "if": {"required": ["kind"], "properties": {"kind": {"const": "a"}}},
-                            "then": {"required": ["a"]}}, {"kind": "a"})
-            assert rejects({"type": "object", "not": {"required": ["x"]}}, {"x": 1})
-            assert rejects({"$defs": {"base": {"type": "object", "required": ["x"]}},
-                            "$ref": "#/$defs/base", "required": ["y"]}, {"x": 1})
+            results.append("private production provisioning and verified manifest")
             lua = shutil.which("lua")
-            worker_status_ok = False
-            if lua and os.name == "posix":
+            worker_status_skipped = not lua or os.name != "posix"
+            if not worker_status_skipped:
                 script = f"""\
 local module_dir = {json.dumps(str(provisioned["module_dir"]))} .. "/"
 local json = dofile(module_dir .. "mcp_reaper_json.lua")
@@ -2971,7 +2962,6 @@ print(status.available and "AVAILABLE" or "UNAVAILABLE", status.code or "", stat
                                        capture_output=True, text=True, check=False, timeout=15)
                 assert valid.returncode == 0 and valid.stdout.startswith("AVAILABLE"), (
                     valid.returncode, valid.stdout, valid.stderr)
-                worker_status_ok = True
                 manifest = provisioned["manifest"]
                 mutated_manifest = dict(json.loads(manifest.read_bytes()), sha256="0" * 64)
                 manifest.write_text(json.dumps(mutated_manifest), encoding="utf-8")
@@ -2980,6 +2970,7 @@ print(status.available and "AVAILABLE" or "UNAVAILABLE", status.code or "", stat
                 assert rejected.returncode == 0 and rejected.stdout.startswith("UNAVAILABLE") \
                     and "digest" in rejected.stdout.lower(), (
                         rejected.returncode, rejected.stdout, rejected.stderr)
+                results.append("Lua worker status and manifest tamper rejection")
         diag_root = scratch / "startup-diagnostics"
         diag_root.mkdir()
         (diag_root / "startup.log").write_text("startup phase\n", encoding="utf-8")
@@ -2991,16 +2982,44 @@ print(status.available and "AVAILABLE" or "UNAVAILABLE", status.code or "", stat
         assert diag_entries["reaper.log"]["truncated"]
         assert diag_entries["startup-error"]["exists"] is False
         assert (scratch / "evidence" / diag_ref["path"]).is_file()
-        if provisioning_identity_present and (not lua or worker_status_ok):
-            results.append("private production provisioning, verified manifest and route log")
+        results.append("bounded startup diagnostic archive")
 
     for result in results:
         print(f"ok - {result}")
+    if provisioning_failed is not None:
+        print(f"fail - private production provisioning: {provisioning_failed}")
+        return 1
+    if provisioning_blocked is not None:
+        print(f"blocked - private production provisioning: {provisioning_blocked}")
+        return 2
+    if worker_status_skipped:
+        print("skip - synchronous worker status and manifest tamper check requires POSIX and Lua")
     print("RT-04 offline harness self-test passed.")
     return 0
 
 
 def _pid_alive(pid):
+    if os.name == "nt":
+        # os.kill(pid, 0) is not a probe on Windows: it terminates the process.
+        # Query the handle instead.
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+            kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+            kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+            handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: exists
+            try:
+                return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+            finally:
+                kernel32.CloseHandle(handle)
+        except (AttributeError, OSError):
+            return False
     try:
         os.kill(pid, 0)
         return True

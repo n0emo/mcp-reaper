@@ -23,22 +23,116 @@
 //! * `finished.json` or `error.json` -- terminal worker result.
 //!
 //! All control files are limited to 16 KiB and every replacement is atomic
-//! inside the private job directory.  An exclusive POSIX `flock` per job
-//! prevents two helpers from publishing for the same job.  Secure locking is
-//! qualified only on Unix targets; every other platform fails closed with
-//! `worker_unavailable` and must not be claimed as a Windows secure
-//! qualification.
+//! inside the private job directory.  An exclusive per-job OS lock prevents
+//! two helpers from publishing for the same job.  Unix uses `flock`; Windows
+//! uses a no-sharing handle plus an exclusive `LockFileEx` byte-range lock,
+//! both released by the kernel on process death.
+//!
+//! Windows opens the volume root and every component down to the job
+//! directory relative to the previous handle with reparse-point access
+//! disabled and without delete sharing.  Each directory must be owned by the
+//! current user with a private DACL; each file must also have a single hard
+//! link and no alternate data streams. New objects grant access to the
+//! current user and SYSTEM only; existing legacy worker ACLs are accepted.
+//! A broader ACL, junction, symbolic link, rename or substituted file is
+//! rejected with `path_denied`; the worker never follows it.
+//!
+//! This module implements native Windows worker mechanics.  It does not claim
+//! REAPER host qualification, and it does not by itself enable the Windows
+//! bridge producer: the bridge must still be updated and qualified separately.
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(windows)]
+#[path = "analysis_worker_win.rs"]
+mod windows;
+
+#[cfg(all(windows, test))]
+pub mod windows_test_support {
+    use std::cell::RefCell;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    /// Restrict a test fixture directory to the current user and SYSTEM with
+    /// a protected DACL. Test-only.
+    pub fn secure_directory(path: &Path) -> io::Result<()> {
+        super::windows::secure_test_directory(path)
+    }
+
+    pub fn add_callback_read_ace(path: &Path, current_user: bool) -> io::Result<()> {
+        super::windows::add_test_callback_read_ace(path, current_user)
+    }
+
+    /// Test-only job handles that permit the owning test to rename the job
+    /// directory after the handles are opened.  Production handles deny delete
+    /// sharing from every ancestor.
+    pub struct TestJob {
+        inner: super::windows::JobHandles,
+        lock: RefCell<Option<super::windows::JobLock>>,
+    }
+
+    impl TestJob {
+        pub fn open_allow_delete(
+            bridge_dir: &Path,
+            instance_id: &str,
+            job_id: &str,
+        ) -> Result<Self, String> {
+            super::windows::JobHandles::open_allow_delete_for_tests(bridge_dir, instance_id, job_id)
+                .map(|inner| Self {
+                    inner,
+                    lock: RefCell::new(None),
+                })
+                .map_err(|error| error.to_string())
+        }
+
+        pub fn atomic_write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.atomic_write_before_commit(name, bytes, || {})
+        }
+
+        pub fn atomic_write_before_commit(
+            &self,
+            name: &str,
+            bytes: &[u8],
+            before_commit: impl FnOnce(),
+        ) -> Result<(), String> {
+            let mut lock = self.lock.borrow_mut();
+            if lock.is_none() {
+                *lock = Some(
+                    self.inner
+                        .acquire_lock(None)
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+            self.inner
+                .atomic_write_before_commit(lock.as_ref().unwrap(), name, bytes, before_commit)
+                .map_err(|error| error.to_string())
+        }
+
+        pub fn read_job(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+            self.inner
+                .read_job(name, limit)
+                .map_err(|error| error.to_string())
+        }
+
+        pub fn current_job_dir(&self) -> Result<PathBuf, String> {
+            self.inner
+                .current_job_dir()
+                .map_err(|error| error.to_string())
+        }
+    }
+}
 
 pub const PROTOCOL: u64 = 1;
 pub const SUBCOMMAND: &str = "artifact-worker";
@@ -490,25 +584,24 @@ pub fn run_with_config(
     job_id: &str,
     config: &WorkerConfig,
 ) -> WorkerResult<WorkerOutcome> {
-    run_job(bridge_dir, job_id, config, None)
+    run_job(bridge_dir, job_id, config, false, None)
 }
 
 fn run_job(
     bridge_dir: &Path,
     job_id: &str,
     config: &WorkerConfig,
+    supervised: bool,
     inherited_lock: Option<i32>,
 ) -> WorkerResult<WorkerOutcome> {
     let started = Instant::now();
-    let supervised = inherited_lock.is_some();
-    let paths = resolve_paths(bridge_dir, job_id, supervised)?;
-    let _lock = JobLock::acquire(&paths.job_dir, inherited_lock)?;
+    let paths = resolve_paths(bridge_dir, job_id, supervised, inherited_lock)?;
     let _maintenance = MaintenanceGuard::start(bridge_dir, config.maintenance_interval);
 
     // The request is the sole source of the immutable owner and all analysis
     // parameters.  It is read exactly once as bytes so a later replacement can
     // be detected before publication.
-    let request_bytes = match read_bounded(&paths.job_dir.join(REQUEST), CONTROL_LIMIT) {
+    let request_bytes = match job_read(&paths, REQUEST, CONTROL_LIMIT) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
             return Err(WorkerError::new(
@@ -555,7 +648,7 @@ fn run_job(
         Err(error) if supervised => {
             // The live owner reclaims the entire directory after verified
             // exit and full inventory preflight. Keep its evidence intact.
-            if !paths.job_dir.join(FINISHED).exists() {
+            if !job_exists(&paths, FINISHED).unwrap_or(true) {
                 write_terminal_error(&paths, &capture.owner, &error);
             }
             Err(error)
@@ -582,7 +675,7 @@ fn run_locked(
 
     // Reject a stale ready record from another owner before replacing our own
     // worker-owned control files.
-    if let Some(bytes) = read_bounded(&paths.job_dir.join(READY), CONTROL_LIMIT)? {
+    if let Some(bytes) = job_read(paths, READY, CONTROL_LIMIT)? {
         let value = parse_json(&bytes, READY)?;
         let owner = parse_owner_message(&value, "ready", "ready")?;
         if owner != capture.owner {
@@ -593,21 +686,15 @@ fn run_locked(
         }
     }
 
-    let input_path = paths.job_dir.join(INPUT);
-    let mut input = if supervised {
-        open_new_private(&input_path)?
-    } else {
+    if !supervised {
         reset_staging(paths)?;
-        open_truncate_private(&input_path)?
-    };
+    }
+    let mut input = job_open_input(paths)?;
+    let mut capture_hash = Sha256::new();
     // Re-check immediately before the ready publication.  A worker may never
     // advertise readiness without a live, matching owner session.
     session.check_now(paths, config)?;
-    atomic_write(
-        &paths.job_dir,
-        READY,
-        &json_bytes(&ready_value(&capture.owner))?,
-    )?;
+    job_atomic_write(paths, READY, &json_bytes(&ready_value(&capture.owner))?)?;
     write_progress(&paths, &capture.owner, 1, 0)?;
     let mut progress = ProgressWriter::new(config.heartbeat_interval);
     let mut next_sequence = 2_u64;
@@ -622,15 +709,13 @@ fn run_locked(
     let sealed_bytes = loop {
         check_controls(paths, capture, &mut session, started, config)?;
 
-        if let Some(bytes) = read_bounded(
-            &paths.job_dir.join(block_name(sequence)),
-            capture_block_limit(capture),
-        )? {
+        if let Some(bytes) = job_read(paths, &block_name(sequence), capture_block_limit(capture))? {
             let frames = validate_block(capture, &bytes, captured_frames, block_frames, sequence)?;
             input
                 .write_all(&bytes)
                 .map_err(|error| io_error("Could not append a capture block", error))?;
-            remove_regular(&paths.job_dir.join(block_name(sequence)))?;
+            capture_hash.update(&bytes);
+            job_remove(paths, &block_name(sequence))?;
             captured_frames += frames;
             if block_frames.is_none() {
                 block_frames = Some(frames);
@@ -642,18 +727,15 @@ fn run_locked(
             continue;
         }
 
-        if let Some(bytes) = read_bounded(&paths.job_dir.join(SEALED), CONTROL_LIMIT)? {
+        if let Some(bytes) = job_read(paths, SEALED, CONTROL_LIMIT)? {
             if captured_frames != capture.frames {
                 return Err(WorkerError::new(
                     "corrupt",
                     "Sealed capture does not contain the expected number of frames.",
                 ));
             }
-            if paths.job_dir.join(block_name(sequence)).exists()
-                || paths
-                    .job_dir
-                    .join(block_name(sequence).replace(".pcm", ".part"))
-                    .exists()
+            if job_exists(paths, &block_name(sequence))?
+                || job_exists(paths, &block_name(sequence).replace(".pcm", ".part"))?
             {
                 return Err(WorkerError::new(
                     "corrupt",
@@ -672,9 +754,8 @@ fn run_locked(
     input
         .sync_all()
         .map_err(|error| io_error("Could not flush captured samples", error))?;
-    drop(input);
-
-    let input_meta = fs::metadata(&input_path)
+    let input_meta = input
+        .metadata()
         .map_err(|error| io_error("Could not inspect captured samples", error))?;
     if !input_meta.is_file() || input_meta.len() != capture.total_input_bytes() {
         return Err(WorkerError::new(
@@ -682,7 +763,7 @@ fn run_locked(
             "Captured sample bytes do not match the sealed lengths.",
         ));
     }
-    let current_request = read_bounded(&paths.job_dir.join(REQUEST), CONTROL_LIMIT)?
+    let current_request = job_read(paths, REQUEST, CONTROL_LIMIT)?
         .ok_or_else(|| WorkerError::new("invalid_request", "The capture request disappeared."))?;
     if current_request != request_bytes {
         return Err(WorkerError::new(
@@ -691,8 +772,9 @@ fn run_locked(
         ));
     }
 
-    let analysis = analyze_file(
+    let (analysis, analyzed_hash) = analyze_file(
         paths,
+        &mut input,
         capture,
         &mut session,
         started,
@@ -700,8 +782,18 @@ fn run_locked(
         &mut progress,
         &mut next_sequence,
     )?;
+    // The Windows handle excludes other writers. Unix opens and renames do
+    // not honor a mandatory share mode, so verify the bytes actually fed to
+    // DSP against the accepted blocks before publishing any result.
+    if analyzed_hash != <[u8; 32]>::from(capture_hash.finalize()) {
+        return Err(WorkerError::new(
+            "corrupt",
+            "Captured samples changed before or during analysis.",
+        ));
+    }
+    progress.force(paths, capture, capture.frames, &mut next_sequence)?;
 
-    let sealed_now = read_bounded(&paths.job_dir.join(SEALED), CONTROL_LIMIT)?
+    let sealed_now = job_read(paths, SEALED, CONTROL_LIMIT)?
         .ok_or_else(|| WorkerError::new("corrupt", "The sealed capture record disappeared."))?;
     if sealed_now != sealed_bytes {
         return Err(WorkerError::new(
@@ -718,9 +810,8 @@ fn run_locked(
         ));
     }
     let digest = sha256_hex(&analysis.waveform);
-    atomic_write(&paths.job_dir, WAVEFORM, &analysis.waveform)?;
-    let waveform_meta = fs::metadata(paths.job_dir.join(WAVEFORM))
-        .map_err(|error| io_error("Could not inspect staged waveform", error))?;
+    job_atomic_write(paths, WAVEFORM, &analysis.waveform)?;
+    let waveform_meta = job_metadata(paths, WAVEFORM)?;
     if !waveform_meta.is_file() || waveform_meta.len() != capture.waveform_bytes() {
         return Err(WorkerError::new(
             "corrupt",
@@ -740,7 +831,7 @@ fn run_locked(
         "sha256": digest,
         "metrics": analysis.metrics.iter().map(Metric::to_value).collect::<Vec<_>>(),
     });
-    atomic_write(&paths.job_dir, FINISHED, &json_bytes(&finished)?)?;
+    job_atomic_write(paths, FINISHED, &json_bytes(&finished)?)?;
 
     Ok(WorkerOutcome {
         frames: capture.frames,
@@ -752,7 +843,7 @@ fn run_locked(
     })
 }
 
-/// Parse `artifact-worker --bridge-dir ABS --job-id ID [--lock-fd FD]`.
+/// Parse `artifact-worker --bridge-dir ABS --job-id ID [--supervised] [--lock-fd FD]`.
 ///
 /// Only the fixed internal invocation is accepted.  Flag values may contain
 /// spaces and Unicode; unrepresentable non-UTF-8 flag names and job IDs are
@@ -772,6 +863,7 @@ where
     }
     let mut bridge_dir = None;
     let mut job_id = None;
+    let mut supervised = false;
     let mut inherited_lock = None;
     while let Some(argument) = args.next() {
         let flag = argument
@@ -810,6 +902,12 @@ where
                     .ok_or("--lock-fd requires an inherited descriptor of at least 3")?;
                 inherited_lock = Some(descriptor);
             }
+            "--supervised" => {
+                if supervised {
+                    return Err("--supervised may only be supplied once".to_owned());
+                }
+                supervised = true;
+            }
             _ => {
                 return Err(format!(
                     "unknown artifact-worker argument {flag:?}; see --help"
@@ -825,6 +923,7 @@ where
     Ok(WorkerCommand {
         bridge_dir,
         job_id,
+        supervised: supervised || inherited_lock.is_some(),
         inherited_lock,
     })
 }
@@ -839,6 +938,7 @@ where
         &command.bridge_dir,
         &command.job_id,
         &WorkerConfig::default(),
+        command.supervised,
         command.inherited_lock,
     )
     .map(|_| ())
@@ -861,6 +961,7 @@ pub fn fixed_argv(bridge_dir: &Path, job_id: &str) -> Vec<OsString> {
 pub struct WorkerCommand {
     pub bridge_dir: PathBuf,
     pub job_id: String,
+    pub supervised: bool,
     pub inherited_lock: Option<i32>,
 }
 
@@ -978,15 +1079,17 @@ pub fn analyze_interleaved(
 
 fn analyze_file(
     paths: &JobPaths,
+    file: &mut File,
     capture: &Capture,
     session: &mut SessionWatch,
     started: Instant,
     config: &WorkerConfig,
     progress: &mut ProgressWriter,
     next_sequence: &mut u64,
-) -> WorkerResult<Analysis> {
-    let path = paths.job_dir.join(INPUT);
-    let mut file = open_read_private(&path)?;
+) -> WorkerResult<(Analysis, [u8; 32])> {
+    file.rewind()
+        .map_err(|error| io_error("Could not rewind captured samples", error))?;
+    let mut hash = Sha256::new();
     let frame_bytes = capture.frame_bytes() as usize;
     let chunk_bytes = config
         .analysis_bytes
@@ -1024,6 +1127,7 @@ fn analyze_file(
         let bytes = frames * frame_bytes;
         file.read_exact(&mut raw[..bytes])
             .map_err(|error| io_error("Could not read immutable capture samples", error))?;
+        hash.update(&raw[..bytes]);
         samples.clear();
         samples.reserve(frames * channels);
         for chunk in raw[..bytes].chunks_exact(8) {
@@ -1077,8 +1181,6 @@ fn analyze_file(
         metrics[channel].rms = (sum_squares[channel] / total_frames as f64).sqrt();
         metrics[channel].dc_offset = sums[channel] / total_frames as f64;
     }
-    progress.force(paths, capture, capture.frames, next_sequence)?;
-
     let mut waveform = Vec::with_capacity(channels * bins * 8);
     for channel in 0..channels {
         for bin in 0..bins {
@@ -1091,16 +1193,42 @@ fn analyze_file(
             waveform.extend_from_slice(&(maximum as f32).to_le_bytes());
         }
     }
-    Ok(Analysis { metrics, waveform })
+    Ok((Analysis { metrics, waveform }, hash.finalize().into()))
 }
 
-#[derive(Debug)]
 struct JobPaths {
+    #[cfg(unix)]
+    _lock: File,
+    #[cfg(unix)]
     job_dir: PathBuf,
+    #[cfg(unix)]
     manifest: PathBuf,
+    #[cfg(windows)]
+    lock: windows::JobLock,
+    #[cfg(windows)]
+    windows: windows::JobHandles,
 }
 
-fn resolve_paths(bridge_dir: &Path, job_id: &str, supervised: bool) -> WorkerResult<JobPaths> {
+#[cfg(windows)]
+fn resolve_paths(
+    bridge_dir: &Path,
+    job_id: &str,
+    supervised: bool,
+    inherited_lock: Option<i32>,
+) -> WorkerResult<JobPaths> {
+    let instance = parse_job_id(job_id)?;
+    let windows = windows::JobHandles::open(bridge_dir, &instance, job_id, supervised)?;
+    let lock = windows.acquire_lock(inherited_lock)?;
+    Ok(JobPaths { windows, lock })
+}
+
+#[cfg(unix)]
+fn resolve_paths(
+    bridge_dir: &Path,
+    job_id: &str,
+    supervised: bool,
+    inherited_lock: Option<i32>,
+) -> WorkerResult<JobPaths> {
     let instance = parse_job_id(job_id)?;
     if !bridge_dir.is_absolute() {
         return Err(WorkerError::new(
@@ -1118,11 +1246,13 @@ fn resolve_paths(bridge_dir: &Path, job_id: &str, supervised: bool) -> WorkerRes
     )?;
     let job_dir = ensure_directory(&artifact_root.join(job_id), !supervised, supervised)?;
     Ok(JobPaths {
+        _lock: acquire_unix_job_lock(&job_dir, inherited_lock)?,
         job_dir,
         manifest: instances.join(format!("{instance}.json")),
     })
 }
 
+#[cfg(unix)]
 fn ensure_directory(path: &Path, create: bool, supervised: bool) -> WorkerResult<PathBuf> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -1190,6 +1320,107 @@ fn ensure_directory(path: &Path, create: bool, supervised: bool) -> WorkerResult
     Ok(path.to_path_buf())
 }
 
+fn job_read(paths: &JobPaths, name: &str, limit: u64) -> WorkerResult<Option<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        return paths.windows.read_job(name, limit);
+    }
+    #[cfg(unix)]
+    {
+        read_bounded(&paths.job_dir.join(name), limit)
+    }
+}
+
+fn manifest_read(paths: &JobPaths) -> WorkerResult<Option<Vec<u8>>> {
+    #[cfg(windows)]
+    {
+        paths.windows.read_manifest(CONTROL_LIMIT)
+    }
+    #[cfg(unix)]
+    {
+        read_bounded(&paths.manifest, CONTROL_LIMIT)
+    }
+}
+
+fn job_atomic_write(paths: &JobPaths, name: &str, bytes: &[u8]) -> WorkerResult<()> {
+    #[cfg(windows)]
+    {
+        return paths.windows.atomic_write(&paths.lock, name, bytes);
+    }
+    #[cfg(unix)]
+    {
+        atomic_write(&paths.job_dir, name, bytes)
+    }
+}
+
+fn job_open_input(paths: &JobPaths) -> WorkerResult<File> {
+    #[cfg(windows)]
+    {
+        return paths.windows.open_input_new();
+    }
+    #[cfg(unix)]
+    {
+        open_new_private(&paths.job_dir.join(INPUT))
+    }
+}
+
+fn job_remove(paths: &JobPaths, name: &str) -> WorkerResult<()> {
+    #[cfg(windows)]
+    {
+        return paths.windows.remove(name);
+    }
+    #[cfg(unix)]
+    {
+        remove_regular(&paths.job_dir.join(name))
+    }
+}
+
+fn job_exists(paths: &JobPaths, name: &str) -> WorkerResult<bool> {
+    #[cfg(windows)]
+    {
+        return paths.windows.file_exists(name);
+    }
+    #[cfg(unix)]
+    {
+        match fs::symlink_metadata(paths.job_dir.join(name)) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || !metadata.is_file() {
+                    return Err(WorkerError::new(
+                        "path_denied",
+                        "A private worker path is not a regular file.",
+                    ));
+                }
+                Ok(true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(io_error("Could not inspect a private worker file", error)),
+        }
+    }
+}
+
+fn job_metadata(paths: &JobPaths, name: &str) -> WorkerResult<fs::Metadata> {
+    #[cfg(windows)]
+    {
+        return paths.windows.metadata(name);
+    }
+    #[cfg(unix)]
+    {
+        fs::metadata(paths.job_dir.join(name))
+            .map_err(|error| io_error("Could not inspect private worker staging", error))
+    }
+}
+
+fn job_current_dir(paths: &JobPaths) -> WorkerResult<PathBuf> {
+    #[cfg(windows)]
+    {
+        return paths.windows.current_job_dir();
+    }
+    #[cfg(unix)]
+    {
+        Ok(paths.job_dir.clone())
+    }
+}
+
 fn reset_staging(paths: &JobPaths) -> WorkerResult<()> {
     for name in [
         READY,
@@ -1201,15 +1432,14 @@ fn reset_staging(paths: &JobPaths) -> WorkerResult<()> {
         ".finished.json.tmp",
         ".waveform.part.tmp",
     ] {
-        remove_regular(&paths.job_dir.join(name))?;
+        job_remove(paths, name)?;
     }
-    remove_regular(&paths.job_dir.join(WAVEFORM))?;
+    job_remove(paths, WAVEFORM)?;
     // A restarted helper never resumes a partially captured accessor.  Leave
     // capture blocks untouched (they may be freshly pre-published by a bridge)
-    // but always truncate the assembled input.  A stale block sequence will
-    // therefore fail its contiguity check instead of being treated as a resume.
-    let _ = open_truncate_private(&paths.job_dir.join(INPUT))?;
-    Ok(())
+    // but replace the assembled input with a fresh file. Reopening an old file
+    // could expose the new capture to descriptors left over from an older run.
+    job_remove(paths, INPUT)
 }
 
 fn check_controls(
@@ -1219,7 +1449,7 @@ fn check_controls(
     started: Instant,
     config: &WorkerConfig,
 ) -> WorkerResult<()> {
-    if let Some(bytes) = read_bounded(&paths.job_dir.join(CANCEL), CONTROL_LIMIT)? {
+    if let Some(bytes) = job_read(paths, CANCEL, CONTROL_LIMIT)? {
         let value = parse_json(&bytes, CANCEL)?;
         let owner = parse_owner_message(&value, "cancel", "cancel")?;
         if owner != capture.owner {
@@ -1387,7 +1617,7 @@ fn parse_owner_message(value: &Value, event: &str, what: &str) -> WorkerResult<O
 }
 
 fn read_finished(paths: &JobPaths, capture: &Capture) -> WorkerResult<Option<WorkerOutcome>> {
-    let Some(bytes) = read_bounded(&paths.job_dir.join(FINISHED), CONTROL_LIMIT)? else {
+    let Some(bytes) = job_read(paths, FINISHED, CONTROL_LIMIT)? else {
         return Ok(None);
     };
     let value = parse_json(&bytes, FINISHED)?;
@@ -1451,7 +1681,7 @@ fn read_finished(paths: &JobPaths, capture: &Capture) -> WorkerResult<Option<Wor
             .ok_or_else(|| WorkerError::new("corrupt", "finished message is missing metrics."))?,
         capture.channels,
     )?;
-    let waveform = read_bounded(&paths.job_dir.join(WAVEFORM), capture.waveform_bytes())?
+    let waveform = job_read(paths, WAVEFORM, capture.waveform_bytes())?
         .ok_or_else(|| WorkerError::new("corrupt", "finished waveform staging is missing."))?;
     if waveform.len() as u64 != byte_count || sha256_hex(&waveform) != sha256 {
         return Err(WorkerError::new(
@@ -1528,7 +1758,7 @@ fn write_progress(
         "frame_count": frame_count,
         "sequence": sequence,
     });
-    atomic_write(&paths.job_dir, PROGRESS, &json_bytes(&value)?)
+    job_atomic_write(paths, PROGRESS, &json_bytes(&value)?)
 }
 
 struct ProgressWriter {
@@ -1600,17 +1830,12 @@ impl SessionWatch {
     }
 
     /// Verify the live originating session registry entry.  The worker never
-    /// proceeds on ownership assumptions: a missing, unreadable, replaced or
-    /// stale owner heartbeat is `worker_lost`.
+    /// proceeds without a fresh heartbeat from the exact originating owner.
     fn check_now(&mut self, paths: &JobPaths, config: &WorkerConfig) -> WorkerResult<()> {
         self.last_check = Some(Instant::now());
-        let bytes = read_bounded(&paths.manifest, CONTROL_LIMIT)?.ok_or_else(|| {
-            WorkerError::new(
-                "worker_lost",
-                "The originating bridge session heartbeat is not available.",
-            )
-        })?;
         let lost = |message: &str| WorkerError::new("worker_lost", message.to_owned());
+        let bytes = manifest_read(paths)?
+            .ok_or_else(|| lost("The originating bridge session heartbeat is not available."))?;
         let value = serde_json::from_slice::<Value>(&bytes)
             .map_err(|_| lost("The session registry entry is invalid."))?;
         let object = value
@@ -1660,7 +1885,7 @@ fn write_terminal_error(paths: &JobPaths, owner: &Owner, error: &WorkerError) {
         "message": error.message,
     });
     if let Ok(bytes) = json_bytes(&value) {
-        let _ = atomic_write(&paths.job_dir, ERROR, &bytes);
+        let _ = job_atomic_write(paths, ERROR, &bytes);
     }
 }
 
@@ -1673,7 +1898,7 @@ fn fail_and_cleanup(
         // A failure after the idempotent-success check can only observe a
         // malformed or foreign finished record.  Never leave both terminal
         // records visible to the store.
-        let _ = remove_regular(&paths.job_dir.join(FINISHED));
+        let _ = job_remove(paths, FINISHED);
     }
     if let Some(capture) = capture {
         write_terminal_error(paths, &capture.owner, error);
@@ -1692,9 +1917,10 @@ fn fail_and_cleanup(
 
 fn cleanup_staging(paths: &JobPaths) -> WorkerResult<()> {
     for name in [INPUT, WAVEFORM, ".waveform.part.tmp", ".finished.json.tmp"] {
-        remove_regular(&paths.job_dir.join(name))?;
+        job_remove(paths, name)?;
     }
-    let entries = match fs::read_dir(&paths.job_dir) {
+    let job_dir = job_current_dir(paths)?;
+    let entries = match fs::read_dir(&job_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(io_error("Could not enumerate private staging", error)),
@@ -1707,7 +1933,7 @@ fn cleanup_staging(paths: &JobPaths) -> WorkerResult<()> {
             continue;
         };
         if is_block_file(name) {
-            remove_regular(&entry.path())?;
+            job_remove(paths, name)?;
         }
     }
     Ok(())
@@ -1757,6 +1983,7 @@ fn parse_json(bytes: &[u8], what: &str) -> WorkerResult<Value> {
         .map_err(|error| WorkerError::new("corrupt", format!("{what} is not valid JSON: {error}")))
 }
 
+#[cfg(unix)]
 fn read_bounded(path: &Path, limit: u64) -> WorkerResult<Option<Vec<u8>>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -1781,8 +2008,11 @@ fn read_bounded(path: &Path, limit: u64) -> WorkerResult<Option<Vec<u8>>> {
             "A private worker file exceeds its size limit.",
         ));
     }
-    let mut file = open_read_nofollow(path)
-        .map_err(|error| io_error("Could not open a private worker file", error))?;
+    let mut file = match open_read_nofollow(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error("Could not open a private worker file", error)),
+    };
     let opened = file
         .metadata()
         .map_err(|error| io_error("Could not inspect an opened worker file", error))?;
@@ -1803,7 +2033,7 @@ fn read_bounded(path: &Path, limit: u64) -> WorkerResult<Option<Vec<u8>>> {
         }
     }
     let mut bytes = Vec::new();
-    let mut reader = &mut file;
+    let reader = &mut file;
     reader
         .take(limit + 1)
         .read_to_end(&mut bytes)
@@ -1817,6 +2047,7 @@ fn read_bounded(path: &Path, limit: u64) -> WorkerResult<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+#[cfg(unix)]
 fn open_read_nofollow(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -1830,67 +2061,10 @@ fn apply_no_follow(options: &mut OpenOptions) {
     options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
 }
 
-#[cfg(not(unix))]
-fn apply_no_follow(_options: &mut OpenOptions) {}
-
-fn open_read_private(path: &Path) -> WorkerResult<File> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| io_error("Could not inspect private staging", error))?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(WorkerError::new(
-            "path_denied",
-            "Private staging is not a regular file.",
-        ));
-    }
-    let file = open_read_nofollow(path)
-        .map_err(|error| io_error("Could not open private staging", error))?;
-    let opened = file
-        .metadata()
-        .map_err(|error| io_error("Could not inspect open private staging", error))?;
-    if !opened.is_file() {
-        return Err(WorkerError::new(
-            "path_denied",
-            "Private staging changed while opening.",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.dev() != opened.dev() || metadata.ino() != opened.ino() {
-            return Err(WorkerError::new(
-                "path_denied",
-                "Private staging was substituted while opening.",
-            ));
-        }
-    }
-    Ok(file)
-}
-
-fn open_truncate_private(path: &Path) -> WorkerResult<File> {
-    if let Ok(metadata) = fs::symlink_metadata(path) {
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(WorkerError::new(
-                "path_denied",
-                "Private staging is not a regular file.",
-            ));
-        }
-    }
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(true);
-    apply_no_follow(&mut options);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-        .open(path)
-        .map_err(|error| io_error("Could not create private sample staging", error))
-}
-
+#[cfg(unix)]
 fn open_new_private(path: &Path) -> WorkerResult<File> {
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     apply_no_follow(&mut options);
     #[cfg(unix)]
     {
@@ -1902,6 +2076,7 @@ fn open_new_private(path: &Path) -> WorkerResult<File> {
         .map_err(|error| io_error("Could not exclusively create private sample staging", error))
 }
 
+#[cfg(unix)]
 fn atomic_write(directory: &Path, name: &str, bytes: &[u8]) -> WorkerResult<()> {
     if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         return Err(WorkerError::new(
@@ -1941,42 +2116,39 @@ fn atomic_write(directory: &Path, name: &str, bytes: &[u8]) -> WorkerResult<()> 
     Ok(())
 }
 
+#[cfg(all(windows, test))]
 fn replace_file(source: &Path, destination: &Path) -> WorkerResult<()> {
-    match fs::rename(source, destination) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            // Windows does not replace an existing destination atomically with
-            // rename, so perform the narrow remove-and-retry there.  Never
-            // follow a link when removing the destination.
-            if let Ok(metadata) = fs::symlink_metadata(destination) {
-                if metadata.file_type().is_symlink() || !metadata.is_file() {
-                    return Err(WorkerError::new(
-                        "path_denied",
-                        "A worker control destination is not a regular file.",
-                    ));
-                }
-                fs::remove_file(destination)
-                    .map_err(|error| io_error("Could not replace a worker control", error))?;
-                fs::rename(source, destination)
-                    .map_err(|error| io_error("Could not publish a worker control", error))
-            } else {
-                Err(io_error("Could not publish a worker control", error))
-            }
-        }
-    }
+    windows::replace_file(source, destination)
 }
 
+#[cfg(unix)]
+fn replace_file(source: &Path, destination: &Path) -> WorkerResult<()> {
+    // A single rename replaces an existing destination atomically.  Never
+    // remove the destination and retry: that would expose an absent file and
+    // destroy the previous record if the second rename fails.
+    fs::rename(source, destination)
+        .map_err(|error| io_error("Could not publish a worker control", error))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn replace_file(source: &Path, destination: &Path) -> WorkerResult<()> {
+    fs::rename(source, destination)
+        .map_err(|error| io_error("Could not publish a worker control", error))
+}
+
+#[cfg(test)]
+pub fn replace_file_for_tests(source: &Path, destination: &Path) -> WorkerResult<()> {
+    replace_file(source, destination)
+}
+
+#[cfg(unix)]
 fn sync_directory(directory: &Path) {
-    #[cfg(unix)]
-    {
-        if let Ok(file) = File::open(directory) {
-            let _ = file.sync_all();
-        }
+    if let Ok(file) = File::open(directory) {
+        let _ = file.sync_all();
     }
-    #[cfg(not(unix))]
-    let _ = directory;
 }
 
+#[cfg(unix)]
 fn remove_regular(path: &Path) -> WorkerResult<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -2193,41 +2365,24 @@ fn io_error(context: &str, error: io::Error) -> WorkerError {
 // Exclusive per-job OS lock
 // ---------------------------------------------------------------------------
 
-/// Only POSIX `flock` is lock-qualified.  Other targets fail closed with
-/// `worker_unavailable`; they must not claim secure Windows qualification until
-/// a native handle-based lock with equivalent crash semantics is implemented.
+/// Unix `flock` and native Windows `LockFileEx` are both lock-qualified.
+/// Other targets fail closed with `worker_unavailable` and never claim secure
+/// locking.
 pub fn secure_lock_supported() -> bool {
-    cfg!(unix)
+    cfg!(any(unix, windows))
 }
 
-struct JobLock {
-    #[cfg(unix)]
-    _file: File,
-}
-
-impl JobLock {
-    fn acquire(directory: &Path, inherited_lock: Option<i32>) -> WorkerResult<Self> {
-        let path = directory.join(LOCK);
-        #[cfg(unix)]
-        {
-            let file = match inherited_lock {
-                Some(descriptor) => open_inherited_lock(&path, descriptor)?,
-                None => open_lock_file(&path)?,
-            };
-            unix_flock(&file)?;
-            // Close rather than explicitly unlock. A supervising process
-            // retains the same locked description until it confirms exit.
-            Ok(Self { _file: file })
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (path, inherited_lock);
-            Err(WorkerError::new(
-                "worker_unavailable",
-                "Secure per-job worker locking is not qualified on this platform.",
-            ))
-        }
-    }
+#[cfg(unix)]
+fn acquire_unix_job_lock(directory: &Path, inherited_lock: Option<i32>) -> WorkerResult<File> {
+    let path = directory.join(LOCK);
+    let file = match inherited_lock {
+        Some(descriptor) => open_inherited_lock(&path, descriptor)?,
+        None => open_lock_file(&path)?,
+    };
+    unix_flock(&file)?;
+    // Close rather than explicitly unlock. A supervising process retains the
+    // same locked description until it confirms exit.
+    Ok(file)
 }
 
 #[cfg(unix)]
@@ -2382,115 +2537,9 @@ impl Drop for MaintenanceGuard {
     }
 }
 
-// ---------------------------------------------------------------------------
-// SHA-256 (small, dependency-free implementation used for waveform digests)
-// ---------------------------------------------------------------------------
-
 /// Lowercase hexadecimal SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = sha256(bytes);
-    let mut text = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut text, "{byte:02x}");
-    }
-    text
-}
-
-fn sha256(bytes: &[u8]) -> [u8; 32] {
-    const INITIAL: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    const ROUND: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-
-    let mut state = INITIAL;
-    let mut padded = Vec::with_capacity(bytes.len() + 72);
-    padded.extend_from_slice(bytes);
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&((bytes.len() as u64).wrapping_mul(8)).to_be_bytes());
-
-    for chunk in padded.chunks_exact(64) {
-        let mut words = [0_u32; 64];
-        for (index, word) in words.iter_mut().take(16).enumerate() {
-            let start = index * 4;
-            *word = u32::from_be_bytes([
-                chunk[start],
-                chunk[start + 1],
-                chunk[start + 2],
-                chunk[start + 3],
-            ]);
-        }
-        for index in 16..64 {
-            let s0 = words[index - 15].rotate_right(7)
-                ^ words[index - 15].rotate_right(18)
-                ^ (words[index - 15] >> 3);
-            let s1 = words[index - 2].rotate_right(17)
-                ^ words[index - 2].rotate_right(19)
-                ^ (words[index - 2] >> 10);
-            words[index] = words[index - 16]
-                .wrapping_add(s0)
-                .wrapping_add(words[index - 7])
-                .wrapping_add(s1);
-        }
-
-        let mut a = state[0];
-        let mut b = state[1];
-        let mut c = state[2];
-        let mut d = state[3];
-        let mut e = state[4];
-        let mut f = state[5];
-        let mut g = state[6];
-        let mut h = state[7];
-        for index in 0..64 {
-            let sigma1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let choose = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(sigma1)
-                .wrapping_add(choose)
-                .wrapping_add(ROUND[index])
-                .wrapping_add(words[index]);
-            let sigma0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let majority = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = sigma0.wrapping_add(majority);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        state[0] = state[0].wrapping_add(a);
-        state[1] = state[1].wrapping_add(b);
-        state[2] = state[2].wrapping_add(c);
-        state[3] = state[3].wrapping_add(d);
-        state[4] = state[4].wrapping_add(e);
-        state[5] = state[5].wrapping_add(f);
-        state[6] = state[6].wrapping_add(g);
-        state[7] = state[7].wrapping_add(h);
-    }
-
-    let mut digest = [0_u8; 32];
-    for (index, word) in state.iter().enumerate() {
-        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    digest
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[cfg(test)]
@@ -2561,7 +2610,7 @@ mod tests {
 
     #[test]
     fn analysis_worker_secure_lock_platform_contract() {
-        assert_eq!(secure_lock_supported(), cfg!(unix));
+        assert_eq!(secure_lock_supported(), cfg!(any(unix, windows)));
     }
 
     #[test]

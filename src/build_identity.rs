@@ -52,6 +52,30 @@ pub fn runtime_info() -> Value {
     identity().unwrap_or_else(|| json!({"schema_version": 1}))
 }
 
+/// The compiled bridge manifest digest from the fixed embedded record.
+///
+/// The record layout is `identity marker + JSON + LF + bridge marker + digest
+/// + LF`. This parses the final digest line without embedding a second copy of
+/// either marker literal in the executable, so installers that require exactly
+/// one marker occurrence keep working.
+pub fn bridge_manifest_sha256() -> Option<&'static str> {
+    let marker = marker();
+    let start = find(EMBEDDED, marker)? + marker.len();
+    let rest = &EMBEDDED[start..];
+    let json_end = rest.iter().position(|byte| *byte == b'\n')?;
+    let after_json = &rest[json_end + 1..];
+    let marker_end = after_json.iter().position(|byte| *byte == b'\n')?;
+    let digest_line = &after_json[marker_end + 1..];
+    let digest_end = digest_line.iter().position(|byte| *byte == b'\n')?;
+    let digest = &digest_line[..digest_end];
+    (digest.len() == 64
+        && digest
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)))
+    .then(|| std::str::from_utf8(digest).ok())
+    .flatten()
+}
+
 /// SHA-256 of the current executable, when it can be read.
 #[allow(dead_code)]
 pub fn binary_sha256() -> Option<String> {

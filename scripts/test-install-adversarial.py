@@ -898,7 +898,8 @@ def default_leaves_startup_alone(ctx):
     assert_startup_unchanged(resource, original, "uninstall after default install")
     assert_payload_absent(resource, package)
     assert not find_receipts(resource), "Uninstall left a receipt"
-    assert (startup_path(resource).stat().st_mode & 0o777) == 0o640, "Startup mode changed"
+    if os.name == "posix":
+        assert (startup_path(resource).stat().st_mode & 0o777) == 0o640, "Startup mode changed"
     assert_tree_equal(without_receipts(before), without_receipts(tree_snapshot(resource)), "default install/uninstall")
 
 
@@ -1030,7 +1031,8 @@ def startup_bom_and_crlf_round_trip(ctx):
 
     expect_ok(ctx.installer.run("uninstall", resource), "BOM/CRLF uninstall")
     assert_startup_unchanged(resource, original, "BOM/CRLF uninstall")
-    assert (startup_path(resource).stat().st_mode & 0o777) == 0o640, "Startup mode changed"
+    if os.name == "posix":
+        assert (startup_path(resource).stat().st_mode & 0o777) == 0o640, "Startup mode changed"
 
 
 @case
@@ -1341,7 +1343,8 @@ def startup_opt_out_restores_original(ctx):
         "explicit startup opt-out",
     )
     assert_startup_unchanged(resource, original, "startup opt-out")
-    assert (startup_path(resource).stat().st_mode & 0o777) == 0o640, "Opt-out changed mode"
+    if os.name == "posix":
+        assert (startup_path(resource).stat().st_mode & 0o777) == 0o640, "Opt-out changed mode"
     assert_payload(resource, package)
     _path, receipt = assert_receipt(package, resource, startup=None)
     assert receipt["startup"]["original_file"] == "present"
@@ -1560,6 +1563,25 @@ def interrupted_install_resumes(ctx):
     assert_startup_unchanged(resource, original, "uninstall after interrupted resume")
 
 
+if os.name == "nt":
+    @case
+    def long_windows_resource_is_blocked_before_staging(ctx):
+        """A valid resource path cannot fit a journal's 64-hex stage on Win32."""
+        resource = ctx.resource("long-" + "x" * max(16, 174 - len(str(ctx.temp))))
+        planned_stage = resource / ".mcp-reaper/transactions" / ("0" * 32) / "staging" / ("0" * 64)
+        assert len(str(resource / "Scripts/mcp-reaper/mcp_reaper_bridge.lua")) < 260
+        assert len(str(planned_stage)) >= 260
+        package = ctx.package("v1")
+        before = tree_snapshot(resource, include_dirs=True)
+        for options in (["--dry-run"], []):
+            result = expect_conflict(ctx.installer.run(
+                "install", resource, package.path, startup=True, extra=options),
+                "install when the resource fits but its stage path does not")
+            assert result.returncode == 2, result.describe()
+            assert result.payload["blocked"] and "MAX_PATH" in result.payload["reason"], result.describe()
+            assert_tree_equal(before, tree_snapshot(resource, include_dirs=True), "long resource preflight")
+
+
 @case
 def interrupted_install_rejects_tampered_target(ctx):
     """A late preimage conflict leaves all earlier destinations untouched."""
@@ -1730,7 +1752,7 @@ def competing_installers_same_package(ctx):
     assert_payload(resource, package)
     assert_receipt(package, resource, startup=True)
     data = read_startup(resource)
-    assert data and data.count(package.entry.encode()) >= 1, "No entry load remains"
+    assert data and data.count(Path(package.entry).name.encode()) >= 1, "No entry load remains"
     leftovers = [
         path for path in resource.rglob("*")
         if path.is_file() and (
@@ -1873,7 +1895,10 @@ def main():
     kept = []
     for function in selected:
         title = (function.__doc__ or function.__name__).strip().splitlines()[0]
-        temporary = tempfile.mkdtemp(prefix=f"mcp-reaper-install-{function.__name__}-")
+        # Keep Windows stage paths inside the legacy MAX_PATH limit: the stage
+        # name is a 64-character digest below a transaction id.
+        prefix = "mra-" if os.name == "nt" else f"mcp-reaper-install-{function.__name__}-"
+        temporary = tempfile.mkdtemp(prefix=prefix)
         context = Context(installer, temporary, verbose=args.verbose)
         try:
             function(context)

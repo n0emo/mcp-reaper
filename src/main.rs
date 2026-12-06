@@ -1,6 +1,7 @@
 mod analysis_worker;
 mod artifacts;
 mod bridge;
+mod bridge_fs;
 mod build_identity;
 mod inventory;
 mod mcp;
@@ -29,6 +30,15 @@ fn main() -> ExitCode {
             Err(error) => {
                 eprintln!("mcp-reaper: {error}");
                 ExitCode::FAILURE
+            }
+        };
+    }
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(bridge_fs::SUBCOMMAND)) {
+        return match bridge_fs::run_from_args(env::args_os().skip(1)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("mcp-reaper: {error}");
+                ExitCode::from(error.exit)
             }
         };
     }
@@ -63,6 +73,7 @@ fn run() -> Result<(), String> {
                      Control REAPER projects, media, FX and background jobs over MCP stdio.\n\
                      The bridge directory defaults to MCP_REAPER_BRIDGE_DIR or ~/.mcp-reaper/bridge.\n\
                      The response timeout defaults to {TIMEOUT_MS} ms.\n\
+                     bridge-fs is the internal Windows bridge filesystem helper.\n\
                      build-info prints the embedded build source identity JSON and exits."
                 );
                 return Ok(());

@@ -2,8 +2,13 @@
 //!
 //! The bridge registry supplies the exact process identity it captured.  This
 //! module only answers whether that identity is still alive.  It never signals
-//! a process and never treats a heartbeat, a changed session or a reused PID
-//! as death.
+//! a process and never treats a stale heartbeat, a changed session or a bare
+//! PID as death.
+//!
+//! Supported capture kinds are Linux `/proc` start ticks, POSIX `ps` start
+//! text, and the Windows process creation `FILETIME`.  Windows identity is read
+//! from a handle returned by `OpenProcess` for the exact PID, so a later PID
+//! reuse is rejected by the creation timestamp rather than by the PID alone.
 
 use serde_json::Value;
 
@@ -14,6 +19,18 @@ pub enum ProcessState {
     Unknown,
 }
 
+/// The process-start encodings the authoritative probe understands.
+pub const START_KINDS: [&str; 3] = [
+    "linux-proc-start",
+    "posix-ps-start",
+    "windows-creation-handle",
+];
+
+/// True when `kind` is a process-start encoding this build can evaluate.
+pub fn known_start_kind(kind: &str) -> bool {
+    START_KINDS.contains(&kind)
+}
+
 /// Probe a registry manifest carrying `process_id`, `process_start` and a
 /// `process_start_kind`-style field. Invalid or missing identity is `Unknown`,
 /// never `Dead`.
@@ -21,6 +38,8 @@ pub fn probe(manifest: &Value) -> ProcessState {
     let Some(pid) = manifest["process_id"]
         .as_str()
         .filter(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|pid| pid.parse::<u32>().ok())
+        .filter(|pid| *pid != 0)
     else {
         return ProcessState::Unknown;
     };
@@ -39,12 +58,12 @@ pub fn probe(manifest: &Value) -> ProcessState {
     ]
     .iter()
     .find_map(|field| manifest[*field].as_str());
-    let state = match kind {
+    match kind {
         Some("linux-proc-start") => probe_linux(pid, started),
         Some("posix-ps-start") => probe_posix_ps(pid, started),
+        Some("windows-creation-handle") => probe_windows(pid, started),
         _ => ProcessState::Unknown,
-    };
-    state
+    }
 }
 
 fn normalized_start(value: &str) -> String {
@@ -52,7 +71,10 @@ fn normalized_start(value: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn probe_linux(pid: &str, expected_start: &str) -> ProcessState {
+fn probe_linux(pid: u32, expected_start: &str) -> ProcessState {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return ProcessState::Unknown;
+    };
     linux_state(
         expected_start,
         std::fs::read_to_string(format!("/proc/{pid}/stat")),
@@ -60,7 +82,7 @@ fn probe_linux(pid: &str, expected_start: &str) -> ProcessState {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn probe_linux(_pid: &str, _expected_start: &str) -> ProcessState {
+fn probe_linux(_pid: u32, _expected_start: &str) -> ProcessState {
     ProcessState::Unknown
 }
 
@@ -85,11 +107,14 @@ fn linux_state(expected_start: &str, result: std::io::Result<String>) -> Process
 }
 
 #[cfg(unix)]
-fn probe_posix_ps(pid: &str, expected_start: &str) -> ProcessState {
+fn probe_posix_ps(pid: u32, expected_start: &str) -> ProcessState {
     use std::process::Command;
 
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return ProcessState::Unknown;
+    };
     let output = Command::new("ps")
-        .args(["-p", pid, "-o", "lstart="])
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
         .output()
@@ -102,7 +127,7 @@ fn probe_posix_ps(pid: &str, expected_start: &str) -> ProcessState {
 }
 
 #[cfg(not(unix))]
-fn probe_posix_ps(_pid: &str, _expected_start: &str) -> ProcessState {
+fn probe_posix_ps(_pid: u32, _expected_start: &str) -> ProcessState {
     ProcessState::Unknown
 }
 
@@ -136,6 +161,135 @@ fn ps_state(expected_start: &str, result: Result<PsOutput, ()>) -> ProcessState 
     }
 }
 
+/// Parse the decimal Windows creation `FILETIME` written by the bridge.
+#[cfg(windows)]
+fn parse_windows_filetime(value: &str) -> Option<u64> {
+    if value.is_empty() || value.len() > 20 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<u64>().ok().filter(|value| *value > 0)
+}
+
+#[cfg(target_os = "windows")]
+fn probe_windows(pid: u32, expected_start: &str) -> ProcessState {
+    let Some(expected) = parse_windows_filetime(expected_start) else {
+        return ProcessState::Unknown;
+    };
+    windows::probe(pid, expected)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn probe_windows(_pid: u32, _expected_start: &str) -> ProcessState {
+    ProcessState::Unknown
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use super::ProcessState;
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+    type Bool = i32;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: Bool, process_id: u32) -> Handle;
+        fn GetProcessTimes(
+            handle: Handle,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> Bool;
+        fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+        fn CloseHandle(handle: Handle) -> Bool;
+    }
+
+    // Query limited information is enough for GetProcessTimes and works against
+    // processes that do not grant full query access.
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_TIMEOUT: u32 = 258;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+
+    struct OwnedHandle(Handle);
+
+    impl OwnedHandle {
+        fn open(pid: u32) -> Result<Self, ProcessState> {
+            let handle =
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+            if handle.is_null() {
+                let code = std::io::Error::last_os_error().raw_os_error();
+                return Err(if code == Some(ERROR_INVALID_PARAMETER) {
+                    // The PID does not identify a live process object.
+                    ProcessState::Dead
+                } else {
+                    // Access denied and unexpected failures are never death.
+                    ProcessState::Unknown
+                });
+            }
+            Ok(Self(handle))
+        }
+    }
+
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    fn creation_time(handle: Handle) -> Option<u64> {
+        let mut creation = FileTime::default();
+        let mut exit = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        let ok =
+            unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+        if ok == 0 {
+            return None;
+        }
+        Some(((creation.high as u64) << 32) | u64::from(creation.low))
+    }
+
+    pub(super) fn probe(pid: u32, expected: u64) -> ProcessState {
+        let handle = match OwnedHandle::open(pid) {
+            Ok(handle) => handle,
+            Err(state) => return state,
+        };
+        let Some(creation) = creation_time(handle.0) else {
+            return ProcessState::Unknown;
+        };
+        if creation != expected {
+            // The PID now belongs to a different process (or never matched).
+            return ProcessState::Dead;
+        }
+        // A process object is signaled at exit, regardless of its exit code.
+        // A real exit code of 259 is indistinguishable from STILL_ACTIVE
+        // when querying the exit code alone.
+        match unsafe { WaitForSingleObject(handle.0, 0) } {
+            WAIT_OBJECT_0 => ProcessState::Dead,
+            WAIT_TIMEOUT => ProcessState::Alive,
+            _ => ProcessState::Unknown,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture(pid: u32) -> Option<u64> {
+        let handle = OwnedHandle::open(pid).ok()?;
+        creation_time(handle.0)
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn capture_for_tests(pid: u32) -> Option<(&'static str, String)> {
     #[cfg(target_os = "linux")]
@@ -145,7 +299,12 @@ pub(crate) fn capture_for_tests(pid: u32) -> Option<(&'static str, String)> {
         let started = rest.split_whitespace().nth(19)?.to_owned();
         return Some(("linux-proc-start", started));
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        return windows::capture(pid)
+            .map(|created| ("windows-creation-handle", created.to_string()));
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         use std::process::Command;
         let output = Command::new("ps")
@@ -163,10 +322,7 @@ pub(crate) fn capture_for_tests(pid: u32) -> Option<(&'static str, String)> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
 
-    #[cfg(unix)]
     fn identity(pid: u32) -> Option<(&'static str, String)> {
         capture_for_tests(pid)
     }
@@ -174,6 +330,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn live_child_is_alive_then_dead_and_a_mismatched_start_is_dead() {
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
         let mut child = Command::new("sleep")
             .arg("30")
             .stdin(Stdio::null())
@@ -201,6 +360,56 @@ mod tests {
         child.wait().unwrap();
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(probe(&live), ProcessState::Dead);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn live_child_is_alive_then_dead_and_a_mismatched_start_is_dead() {
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+
+        let mut child = Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let (kind, started) = identity(pid).expect("capture Windows child process identity");
+        assert_eq!(kind, "windows-creation-handle");
+        let live = json!({
+            "process_id": pid.to_string(),
+            "process_start": started,
+            "process_start_kind": kind
+        });
+        assert_eq!(probe(&live), ProcessState::Alive);
+
+        let mismatched = json!({
+            "process_id": pid.to_string(),
+            "process_start": "1",
+            "process_start_kind": kind
+        });
+        assert_eq!(probe(&mismatched), ProcessState::Dead);
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(probe(&live), ProcessState::Dead);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_creation_filetime_requires_a_decimal_identity() {
+        assert_eq!(parse_windows_filetime("0"), None);
+        assert_eq!(parse_windows_filetime(""), None);
+        assert_eq!(parse_windows_filetime("+1"), None);
+        assert_eq!(parse_windows_filetime("1.5"), None);
+        assert_eq!(parse_windows_filetime(&"9".repeat(21)), None);
+        assert_eq!(
+            parse_windows_filetime("134410436408499281"),
+            Some(134410436408499281)
+        );
     }
 
     #[test]
@@ -305,5 +514,14 @@ mod tests {
         ] {
             assert_eq!(probe(&manifest), ProcessState::Unknown);
         }
+    }
+
+    #[test]
+    fn start_kind_contract_covers_the_capture_formats() {
+        for kind in START_KINDS {
+            assert!(known_start_kind(kind), "{kind}");
+        }
+        assert!(!known_start_kind("windows-start"));
+        assert!(!known_start_kind(""));
     }
 }

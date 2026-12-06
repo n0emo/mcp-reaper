@@ -248,7 +248,10 @@ class SyntheticBridge:
             except OSError:
                 return
         reply = claimed.with_suffix(".reply")
-        reply.write_text("ok\n" + response, encoding="utf-8")
+        # The production bridge reads an exact LF-framed status line.  Text mode
+        # would expand that line to CRLF on Windows and make the synthetic
+        # server disagree with the real Lua wire contract.
+        reply.write_bytes(b"ok\n" + response.encode("utf-8"))
         reply.replace(claimed.with_suffix(".res"))
 
 

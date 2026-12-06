@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -23,6 +24,7 @@ import tempfile
 import time
 import traceback
 import urllib.parse
+from unittest import mock
 import zipfile
 
 
@@ -30,6 +32,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "x86_64-unknown-linux-gnu"
 COMMIT = "a" * 40
 VERSION = "0.1.5"
+find_lua = runpy.run_path(str(ROOT / "scripts/test-offline.py"))["find_lua"]
+
+
+class BlockedPrerequisite(RuntimeError):
+    pass
 
 
 def load_module(name, path):
@@ -57,7 +64,9 @@ def write_fixture_bridge(directory, *, modules=None):
         "mcp_reaper_extra.lua": "return 1\n",
     }
     for name, text in files.items():
-        (directory / name).write_text(text, encoding="utf-8")
+        # Keep fixture bytes identical on every host.  Text-mode writes would
+        # expand LF to CRLF on Windows and invalidate byte-level assertions.
+        (directory / name).write_bytes(text.encode("utf-8"))
     return directory
 
 
@@ -97,17 +106,13 @@ def fake_binary(target, *, version=VERSION, source_sha256="b" * 64,
         data = bytearray(b"\x7fELF" + b"\0" * 60)
         data[18:20] = (0x3E).to_bytes(2, "little")
         body = bytes(data)
-    elif platform == ("windows", "arm64"):
+    elif platform in (("windows", "arm64"), ("windows", "x86_64")):
         data = bytearray(b"MZ" + b"\0" * 126)
         data[0x3C:0x40] = (64).to_bytes(4, "little")
         data[64:68] = b"PE\0\0"
-        data[68:70] = (0xAA64).to_bytes(2, "little")
-        body = bytes(data)
-    elif platform == ("windows", "x86_64"):
-        data = bytearray(b"MZ" + b"\0" * 126)
-        data[0x3C:0x40] = (64).to_bytes(4, "little")
-        data[64:68] = b"PE\0\0"
-        data[68:70] = (0x8664).to_bytes(2, "little")
+        machine = 0xAA64 if platform[1] == "arm64" else 0x8664
+        data[68:70] = machine.to_bytes(2, "little")
+        data[88:90] = (0x20B).to_bytes(2, "little")  # PE32+
         body = bytes(data)
     else:
         raise AssertionError(f"no fixture binary for {target}")
@@ -172,7 +177,8 @@ def make_provision_source(scratch):
     return source, bridge, binary, target, digest
 
 
-def write_fake_indexer(path, *, version="1.2.6", omit=None, fail=False):
+def write_fake_indexer(path, *, version="1.2.6", omit=None, fail=False, invalid_xml=False,
+                       xml_encoding=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     script = f'''#!/usr/bin/env python3
@@ -185,6 +191,14 @@ if {fail!r}:
     sys.exit(1)
 args = sys.argv[1:]
 output = pathlib.Path(args[args.index("--output") + 1])
+if {invalid_xml!r}:
+    output.write_text("<index>", encoding="utf-8")
+    sys.exit(0)
+xml_encoding = {xml_encoding!r}
+if xml_encoding:
+    output.write_text(f'<?xml version="1.0" encoding="{{xml_encoding}}"?>'
+                      '<index version="1"></index>', encoding="ascii")
+    sys.exit(0)
 url_template = args[args.index("--url-template") + 1]
 repo = pathlib.Path(args[-1])
 category = repo / "mcp-reaper"
@@ -210,6 +224,8 @@ for module in modules:
 lines += ['      </version>', '    </reapack>', '  </category>', '</index>', '']
 output.write_text("\\n".join(lines), encoding="utf-8")
 '''
+    if os.name == "nt":
+        path = path.with_suffix(".py")
     path.write_text(script, encoding="utf-8")
     path.chmod(0o755)
     return path
@@ -235,6 +251,50 @@ def assert_conflict(function, *args, **keyword):
     except installer.Conflict:
         return
     raise AssertionError("expected a Conflict")
+
+
+def find_posix_bash():
+    """Locate a bash that understands POSIX paths (never the WSL launcher)."""
+    candidates = []
+    configured = os.environ.get("MCP_REAPER_BASH")
+    if configured:
+        candidates.append(configured)
+    if os.name == "nt":
+        git = shutil.which("git.exe")
+        if git:
+            git_root = Path(git).resolve().parent.parent
+            candidates.extend((git_root / "bin/bash.exe", git_root / "usr/bin/bash.exe"))
+        candidates.extend([
+            shutil.which("bash"),
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\msys64\usr\bin\bash.exe",
+            r"C:\cygwin64\bin\bash.exe",
+        ])
+    else:
+        candidates.append(shutil.which("bash") or "bash")
+    for candidate in candidates:
+        if not candidate:
+            continue
+        candidate = shutil.which(candidate) or candidate
+        if os.name == "nt":
+            path = Path(candidate).resolve()
+            windows = Path(os.environ.get("SystemRoot", r"C:\Windows")).resolve()
+            if path.is_relative_to(windows) or "windowsapps" in path.as_posix().lower().split("/"):
+                continue
+        try:
+            result = subprocess.run(
+                [candidate, "-c", "uname -s"], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        system = result.stdout.strip().lower()
+        if result.returncode == 0 and system:
+            if os.name == "nt" and not system.startswith(("mingw", "msys", "cygwin")):
+                continue
+            return candidate
+    return None
 
 
 def write_payload(path, files):
@@ -400,9 +460,36 @@ def test_incomplete_index_is_rejected(scratch):
         source_commit_value=COMMIT, server_archive=archive, server_target=TARGET,
         indexer=indexer,
     )
-    assert_equal(report["state"], "blocked")
+    assert_equal(report["state"], "failed")
     assert_equal(report["indexer"]["state"], "failed")
     assert_true("incomplete" in report["indexer"]["reason"])
+
+
+def test_executed_indexer_failures_are_reported(scratch):
+    bridge = write_fixture_bridge(scratch / "bridge")
+    for label, flags, reason in (
+            ("rebuild-failure", {"fail": True}, "did not generate"),
+            ("invalid-xml", {"invalid_xml": True}, "not valid XML"),
+            ("unknown-encoding", {"xml_encoding": "x-unknown"}, "not valid XML"),
+            ("shift-jis-encoding", {"xml_encoding": "shift_jis"}, "not valid XML")):
+        indexer = write_fake_indexer(scratch / label / "reapack-index", **flags)
+        output = scratch / label / "dist"
+        options = dict(output=output, bridge_dir=bridge, version=VERSION,
+                       source_commit_value=COMMIT, server_target=TARGET, indexer=indexer)
+        report = packaging.build(**options)
+        assert_equal(report["state"], "failed")
+        assert_equal(report["indexer"]["state"], "failed")
+        assert_equal(report["blocked"], ["companion"])
+        assert_true(reason in report["indexer"]["reason"], report["indexer"])
+        assert_equal(report["publication_tree"], None)
+        written = read_json(output / f"mcp-reaper-{TARGET}.bridge-companion.json")
+        assert_equal((written["state"], written["indexer"]["state"]), ("failed", "failed"))
+        try:
+            packaging.build(**options, strict=True)
+        except packaging.PackageError as error:
+            assert_true("validation failed" in str(error), error)
+        else:
+            raise AssertionError("strict packaging accepted a failed indexer")
 
 
 def test_missing_companion_is_blocked(scratch):
@@ -597,21 +684,31 @@ def test_reaperpkg_adapter(scratch):
 
 
 def test_packaging_cli(scratch):
-    output = scratch / "dist"
+    output = scratch / "dist space é %MCP_INDEXER_ARGUMENT%"
     bridge = write_fixture_bridge(scratch / "bridge")
     archive = make_server_archive(scratch / "server/mcp-reaper-x86_64-unknown-linux-gnu.tar.gz")
-    indexer = write_fake_indexer(scratch / "bin/reapack-index")
+    indexer = write_fake_indexer(scratch / "bin space é %MCP_INDEXER_ARGUMENT%/reapack-index")
+    template = "https://example.invalid/café/%MCP_INDEXER_ARGUMENT%/$path?first=1&second=2"
     command = [
         sys.executable, str(ROOT / "scripts/package-bridge.py"),
         "--format", "ReaPack", "--output", str(output),
         "--bridge-dir", str(bridge), "--version", VERSION,
         "--source-commit", COMMIT, "--server-archive", str(archive),
-        "--server-target", TARGET, "--indexer", str(indexer), "--strict",
+        "--server-target", TARGET, "--indexer", str(indexer), "--url-template", template, "--strict",
     ]
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            env={**os.environ, "MCP_INDEXER_ARGUMENT": "unexpected-expansion"})
     assert_equal(result.returncode, 0, result.stderr)
     report = json.loads(result.stdout)
     assert_equal(report["indexer"]["state"], "verified")
+    index = output / f"reapack-{VERSION}" / "index.xml"
+    assert_true("café/%MCP_INDEXER_ARGUMENT%/mcp-reaper/mcp_reaper_bridge.lua" in
+                index.read_text(encoding="utf-8"))
+    if os.name == "nt":
+        wrapper = indexer.with_suffix(".cmd")
+        wrapper.write_text("@exit /b 99\r\n", encoding="ascii")
+        assert_true("batch wrapper" in packaging._run_indexer(
+            wrapper, output, index, version=VERSION, entry=packaging.ENTRY, modules=())["reason"])
 
 
 # --------------------------------------------------------------------------- #
@@ -713,11 +810,12 @@ def test_startup_preserves_mixed_newlines_and_early_return(scratch):
     assert_true(installed.startswith(b"-- mcp-reaper managed startup v1 BEGIN"))
     assert_true(installed.endswith(b"-- one\n-- two\r\nlocal x = 1\r\nreturn\r\n"))
     assert_true(installed.index(b"mcp-reaper managed startup v1 BEGIN") < installed.index(b"return"))
-    lua = shutil.which("lua") or shutil.which("lua5.4")
+    lua, _ = find_lua()
     if lua:
         result = subprocess.run(
-            [lua, "-e", f"assert(loadfile({json.dumps(str(startup_path(resource)))}))"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            [lua, "-e", 'assert(loadfile(os.getenv("MCP_REAPER_STARTUP_FILE")))'],
+            env={**os.environ, "MCP_REAPER_STARTUP_FILE": str(startup_path(resource))},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10,
         )
         assert_equal(result.returncode, 0, result.stderr)
     installer.uninstall(resource)
@@ -1442,19 +1540,20 @@ def archive_pairs(scratch):
 
 
 def lua_worker_status(resource, bridge, *, fallback=False):
-    if os.name == "nt":
-        return None  # The worker does not support Windows.
-    lua = shutil.which("lua")
+    lua, _ = find_lua()
     if not lua:
-        raise AssertionError("This installed worker regression requires the Lua interpreter.")
+        raise BlockedPrerequisite("installed worker verification requires a native Lua interpreter")
     fixture = ROOT / "tests/fixtures/native-provisioning/worker_status.lua"
-    module_dir = resource / "Scripts/mcp-reaper"
+    module_dir = (resource / "Scripts/mcp-reaper").resolve()
     action = "fallback" if fallback else "preloaded"
-    run = subprocess.run(
-        [lua, str(fixture), str(bridge), str(module_dir), str(resource), action],
-        capture_output=True, text=True, timeout=30,
-        env={**os.environ, "NATIVE_PROVISIONING_FAKE_OS": "macOS-arm64" if sys.platform == "darwin" else "Linux"},
-    )
+    with tempfile.TemporaryDirectory(prefix="mcp-worker-inspect-") as directory:
+        run = subprocess.run(
+            [lua, str(fixture), str(bridge.resolve()), str(module_dir), str(resource.resolve()), action],
+            capture_output=True, encoding="utf-8", timeout=30,
+            env={**os.environ, "NATIVE_PROVISIONING_STATUS_DIR": directory,
+                 "NATIVE_PROVISIONING_FAKE_OS": "macOS-arm64" if sys.platform == "darwin"
+                 else "Windows" if os.name == "nt" else "Linux"},
+        )
     assert_equal(run.returncode, 0, run.stderr)
     return json.loads(run.stdout)
 
@@ -1469,10 +1568,181 @@ def assert_generation(resource, bridge, binary_data):
     for record in main["owned_files"]:
         assert_equal((resource / record["path"]).read_bytes(), (bridge / Path(record["path"]).name).read_bytes())
     status = lua_worker_status(resource, bridge)
-    if status is not None:
-        assert_equal(status["available"], True, status)
-        assert_equal(Path(status["path"]).resolve(), (resource / worker["executable_path"]).resolve())
+    assert_equal(status["available"], True, status)
+    assert_equal(Path(status["path"]).resolve(), (resource / worker["executable_path"]).resolve())
     return bound
+
+
+def test_windows_companion_rejects_writable_private_state(scratch):
+    (bridge, binary_data), _ = archive_pairs(scratch)
+    resource = scratch / "resource"
+    resource.mkdir()
+    installer_cli("install", resource, bridge, extra=("--companion", "--require-companion"))
+    verified = installer.validate_worker_against_main(resource)
+    assert_equal(verified["worker"]["executable_sha256"], installer.sha256_bytes(binary_data))
+    private = resource / ".mcp-reaper"
+    unrelated = private / "keep.txt"
+    unrelated.write_bytes(b"unrelated private state")
+
+    def acl(path, *args):
+        run = subprocess.run(["icacls.exe", str(path), *args], capture_output=True, check=True)
+        return run.stdout
+
+    for path in (resource / installer.MAIN_RECEIPT, private):
+        acl(path, "/grant", "*S-1-1-0:(W)")
+        try:
+            original = resource_snapshot(resource)
+            descriptors = [acl(entry) for entry in (path, unrelated)]
+            for mode in ((), ("--dry-run",)):
+                refusal = installer_cli("install", resource, bridge,
+                                        extra=("--require-companion", *mode), code=1)
+                assert_true("untrusted principal" in refusal["reason"], refusal)
+            assert_equal(resource_snapshot(resource), original)
+            assert_equal([acl(entry) for entry in (path, unrelated)], descriptors)
+        finally:
+            acl(path, "/remove:g", "*S-1-1-0")
+    assert_equal(installer_cli("install", resource, bridge,
+                               extra=("--require-companion",))["companion"]["state"],
+                 "existing_verified")
+
+
+def test_windows_install_pins_changed_destination_parent(scratch):
+    resource = scratch / "resource"
+    resource.mkdir()
+    payload = bridge_payload(scratch)
+    parent = resource / "Scripts/mcp-reaper"
+    parent.mkdir(parents=True)
+    outside = scratch / "outside"
+    outside.mkdir()
+    sentinel = outside / "sentinel.txt"
+    sentinel.write_bytes(b"outside resource")
+    original_replace = installer._atomic_replace
+    attempted = []
+
+    def assert_parent_pinned(source, destination, **kwargs):
+        if destination.parent == parent:
+            attempted.append(destination.name)
+            moved = outside / "renamed"
+            command = [sys.executable, "-c",
+                       "import os,sys; os.rename(sys.argv[1], sys.argv[2])", str(parent), str(moved)]
+            run = subprocess.run(command, capture_output=True, text=True, timeout=10)
+            assert_true(run.returncode != 0 and "[WinError 32]" in run.stderr, run.stderr)
+            assert_true(not moved.exists())
+        return original_replace(source, destination, **kwargs)
+
+    installer._atomic_replace = assert_parent_pinned
+    try:
+        installer.install(resource, payload, version=VERSION)
+    finally:
+        installer._atomic_replace = original_replace
+    assert_true(attempted)
+    assert_equal(sentinel.read_bytes(), b"outside resource")
+    assert_equal(list(outside.iterdir()), [sentinel])
+
+    # A parent swapped after transaction preflight but before the pin is
+    # acquired must be rejected before the first destination is changed.
+    replacement = bridge_payload(scratch, version="update")
+    (replacement / "mcp_reaper_bridge.lua").write_bytes(b"return 'changed'\n")
+    parked = resource / "Scripts/parked"
+    original_replay = installer._replay
+
+    def replay_after_swap(*args):
+        parent.rename(parked)
+        parent.symlink_to(outside, target_is_directory=True)
+        try:
+            return original_replay(*args)
+        finally:
+            parent.rmdir()
+            parked.rename(parent)
+
+    installer._replay = replay_after_swap
+    try:
+        assert_conflict(installer.install, resource, replacement, version=VERSION)
+    finally:
+        installer._replay = original_replay
+    assert_equal(list(outside.iterdir()), [sentinel])
+    assert_equal(sentinel.read_bytes(), b"outside resource")
+    installer.recover(resource)
+    assert_equal(payload_path(resource, "mcp_reaper_bridge.lua").read_bytes(), b"return 'changed'\n")
+
+
+def test_windows_replay_refuses_replaced_companion_parent(scratch):
+    (bridge, _), _ = archive_pairs(scratch)
+    resource = scratch / "resource"
+    parent = resource / installer.WORKER_BIN_DIR
+    parent.mkdir(parents=True)
+    original = parent.with_name("original-bin")
+    before_replay = installer._replay
+
+    def replay_after_replacement(*args):
+        parent.rename(original)
+        parent.mkdir()
+        subprocess.run(["icacls.exe", str(parent), "/grant", "*S-1-1-0:(OI)(CI)(W)"],
+                       capture_output=True, check=True)
+        return before_replay(*args)
+
+    with mock.patch.object(installer, "_replay", replay_after_replacement):
+        assert_conflict(installer.install, resource, bridge, companion="auto", require_companion=True)
+    assert_conflict(installer.recover, resource)
+    assert_equal(list(parent.iterdir()), [])
+    for relative in (installer.MAIN_RECEIPT, installer.WORKER_RECEIPT, installer.WORKER_MANIFEST_RELATIVE):
+        assert_true(not (resource / relative).exists(), relative)
+    assert_true(not payload_path(resource, "mcp_reaper_bridge.lua").exists())
+    parent.rmdir()
+    original.rename(parent)
+    assert_equal(installer.recover(resource)["outcomes"][0]["state"], "recovered")
+
+
+def test_require_companion_blocks_without_executable_perl(scratch):
+    (bridge, _), _ = archive_pairs(scratch)
+    verifier = scratch / "perl"
+    for existing in (False, True):
+        resource = scratch / f"resource-{existing}"
+        resource.mkdir()
+        if existing:
+            installer.install(resource, bridge, companion="auto")
+        original = resource_snapshot(resource)
+        for dry_run in (True, False):
+            with mock.patch.object(installer, "POSIX_WORKER_VERIFIER", verifier):
+                try:
+                    installer.install(resource, bridge, companion=None if existing else "auto",
+                                      require_companion=True, dry_run=dry_run)
+                except installer.MissingPrerequisite as error:
+                    assert_true("/usr/bin/perl" in str(error), error)
+                else:
+                    raise AssertionError("required companion was accepted without executable Perl")
+            assert_equal(resource_snapshot(resource), original)
+        verifier.write_bytes(b"not executable")
+        verifier.chmod(0o600)
+
+
+def test_provisioning_prerequisite_classification(scratch):
+    lua, _ = find_lua()
+    if lua is None:
+        raise BlockedPrerequisite("configured Lua regression requires a local Lua >= 5.3 executable")
+    lua = str(Path(lua).resolve())
+    script = ROOT / "scripts/test-native-provisioning.py"
+    native = load_module("test_native_provisioning_prerequisites", script)
+    with mock.patch.dict(os.environ, {"PATH": "", "MCP_REAPER_LUA": lua, "LUA": ""}):
+        for resolve in (find_lua, native.find_lua):
+            selected, version = resolve()
+            assert_equal(Path(selected).resolve() if selected else None, Path(lua))
+            assert_true(version)
+        target = installer._host_target()
+        binary = scratch / ("worker.exe" if os.name == "nt" else "worker")
+        for data, code, status, diagnostic in (
+                (b"no embedded marker", 2, "blocked", "identity is absent"),
+                (installer.BUILD_IDENTITY_MARKER + b"{not-json}\n", 1, "failed", "malformed build identity"),
+                (fake_binary(target, version="0.0.1"), 2, "blocked", "version or target does not match")):
+            binary.write_bytes(data)
+            run = subprocess.run(
+                [sys.executable, str(script)],
+                env={**os.environ, "MCP_REAPER_STATIC_BINARY": str(binary)},
+                capture_output=True, encoding="utf-8", timeout=30,
+            )
+            assert_equal(run.returncode, code, (run.stdout, run.stderr))
+            assert_equal(json.loads(run.stdout)["status"], status)
+            assert_true(diagnostic in run.stdout, run.stdout)
 
 
 def test_cli_same_version_companion_binding(scratch):
@@ -1488,23 +1758,25 @@ def test_cli_same_version_companion_binding(scratch):
     stale_manifest.write_text(json.dumps(claimed), encoding="utf-8")
     fresh = scratch / "fresh"
     fresh.mkdir()
-    if os.name != "nt":
-        assert_equal(installer_cli("install", fresh, original, extra=("--require-companion",), code=2)["blocked"], True)
-        assert_equal(resource_snapshot(fresh), {})
+    assert_equal(installer_cli(
+        "install", fresh, original, extra=("--require-companion",), code=2)["blocked"], True)
+    assert_equal(resource_snapshot(fresh), {})
     assert_true("complete bridge manifest" in installer_cli(
         "install", fresh, stale / "bridge", extra=("--companion",), code=1)["reason"])
     assert_equal(resource_snapshot(fresh), {})
 
-    required = ("--require-companion",) if os.name != "nt" else ()
+    required = ("--require-companion",)
     for action in ("install", "upgrade"):
         resource = scratch / action
         resource.mkdir()
         selected = ("--companion", "--startup", "--install-id", "fixture:mcp-reaper", *required)
         installer_cli("install", resource, original, extra=selected)
         before = assert_generation(resource, original, old_binary)
+        repeat = installer_cli(action, resource, original, extra=required)
+        assert_equal(repeat["companion"]["state"], "existing_verified")
         if os.name != "nt":
-            repeat = installer_cli(action, resource, original, extra=required)
-            assert_equal(repeat["companion"]["state"], "existing_verified")
+            # POSIX mode bits can make the retained executable unreadable as a
+            # private file.  Windows has no equivalent mode transition.
             executable = resource / before["worker"]["executable_path"]
             executable.chmod(0o600)
             unusable = resource_snapshot(resource)
@@ -1537,9 +1809,8 @@ def test_cli_same_version_companion_binding(scratch):
         assert_true(not (resource / before["worker"]["manifest_path"]).exists())
         assert_equal(payload_path(resource).read_bytes(), (matched / "mcp_reaper_json.lua").read_bytes())
         lua = lua_worker_status(resource, matched, fallback=True)
-        if lua is not None:
-            assert_equal(lua["available"], False, lua)
-            assert_equal(lua["legacy_fallback"], True, lua)
+        assert_equal(lua["available"], False, lua)
+        assert_equal(lua["legacy_fallback"], True, lua)
 
 
 def test_cli_companion_conflict_preflights_every_destination(scratch):
@@ -1604,8 +1875,7 @@ def test_cli_companion_transaction_boundaries(scratch):
                 assert_equal((resource / binding["worker"]["executable_path"]).read_bytes(), expected_binary)
             else:
                 lua = lua_worker_status(resource, original if action == "uninstall" else matched)
-                if lua is not None:
-                    assert_equal(lua["available"], False, (action, boundary, lua))
+                assert_equal(lua["available"], False, (action, boundary, lua))
             assert_equal(len(installer_cli("recover", resource)["outcomes"]), 1, boundary)
             assert_equal(installer_cli("recover", resource)["outcomes"], [], boundary)
             state = installer_cli("status", resource)
@@ -1644,8 +1914,12 @@ def test_package_rebuild_removes_only_exact_target_sidecars(scratch):
         path.write_bytes(b"stale")
     environment = {**os.environ, "MCP_REAPER_OUTPUT_DIR": str(output),
                    "MCP_REAPER_CLEAN_SIDECARS_ONLY": "1"}
+    bash = find_posix_bash()
+    if bash is None:
+        raise BlockedPrerequisite("package.sh sidecar cleanup requires a usable local POSIX Bash "
+                                  "(Git Bash, MSYS or Cygwin on Windows)")
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/package.sh"), target],
+        [bash, "scripts/package.sh", target], cwd=ROOT,
         env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     assert_equal(result.returncode, 0, result.stderr)
@@ -1925,6 +2199,7 @@ OFFLINE_TESTS = (
     test_missing_indexer_is_blocked,
     test_wrong_indexer_version_is_blocked,
     test_incomplete_index_is_rejected,
+    test_executed_indexer_failures_are_reported,
     test_missing_companion_is_blocked,
     test_worker_identity_can_be_blocked,
     test_public_mode_refuses_local_and_staging_commit_templates,
@@ -1965,22 +2240,33 @@ OFFLINE_TESTS = (
     test_manifest_digest_and_omitted_module,
     test_uninstall_handles_deleted_owned_file_and_status_is_read_only,
     test_installer_cli,
+    test_provisioning_prerequisite_classification,
 )
+if os.name == "nt":
+    OFFLINE_TESTS += (test_windows_companion_rejects_writable_private_state,
+                      test_windows_install_pins_changed_destination_parent,
+                      test_windows_replay_refuses_replaced_companion_parent)
+else:
+    OFFLINE_TESTS += (test_require_companion_blocks_without_executable_perl,)
 
 
 def run_offline():
     failures = []
+    blocked = []
     for test in OFFLINE_TESTS:
         with tempfile.TemporaryDirectory(prefix="mcp-reaper-package-") as temporary:
             scratch = Path(temporary)
             try:
                 test(scratch)
+            except BlockedPrerequisite as error:
+                blocked.append((test.__name__, str(error)))
+                print(f"BLOCKED {test.__name__}: {error}")
             except Exception:
                 failures.append((test.__name__, traceback.format_exc()))
                 print(f"FAIL {test.__name__}")
             else:
                 print(f"ok   {test.__name__}")
-    return failures
+    return failures, blocked
 
 
 def main(argv=None):
@@ -1990,7 +2276,7 @@ def main(argv=None):
     parser.add_argument("--require-native", action="store_true",
                         help="Fail when the native host is unavailable.")
     arguments = parser.parse_args(argv)
-    failures = run_offline()
+    failures, blocked = run_offline()
     native = None
     if arguments.native_startup:
         with tempfile.TemporaryDirectory(prefix="mcp-reaper-native-package-") as temporary:
@@ -2008,8 +2294,8 @@ def main(argv=None):
         for name, detail in failures:
             print(f"\n--- {name} ---\n{detail}")
         return 1
-    print(f"\n{len(OFFLINE_TESTS)} offline packaging/installer tests passed")
-    return 0
+    print(f"\n{len(OFFLINE_TESTS) - len(blocked)} offline packaging/installer tests passed")
+    return 2 if blocked else 0
 
 
 if __name__ == "__main__":

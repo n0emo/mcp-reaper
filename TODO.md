@@ -38,8 +38,9 @@ The current unreleased work adds two offline-validated surfaces alongside the pu
 - **Immutable artifacts.** A private spool and typed range-read tools expose bounded render, packed-MIDI and pre-FX
   waveform snapshots. Exports are managed jobs; `get_job` publishes a committed artifact only after matching terminal
   evidence and otherwise reports `artifact_error`. Payloads are capped at 256 MiB, range reads at 65,536 bytes, leases
-  at 5 minutes and 24 hours after publication. The current Rust store and analysis worker require POSIX filesystem and
-  locking support; **Windows is explicitly unsupported** (`unavailable`/`worker_unavailable`). See the
+  at 5 minutes and 24 hours after publication. The Rust store and analysis worker have native Windows filesystem and
+  locking backends alongside POSIX. Windows maintenance pins non-empty non-artifact metadata when the subsystem-specific
+  cleanup proof is not implemented. Native Windows workflow qualification remains open. See the
   [artifact tool guide](docs/artifact-tools.md), [public schemas](schemas/artifact-tools.json) and
   [lifecycle plan](docs/plans/artifacts-workflows.md).
 - **Application preferences.** Instance-only read/list and guarded runtime/persist write contracts are implemented with

@@ -39,9 +39,17 @@ def prepare_worker_source(resource, executable, *, bridge_dir=None, version=None
     repository bridge or a user-global resource directory.
     """
     resource = Path(resource)
-    resource.mkdir(mode=0o700, parents=True, exist_ok=True)
     bridge_dir = Path(bridge_dir) if bridge_dir else ROOT / "bridge"
     installer = _module(ROOT / "scripts/install-bridge.py", "mcp_reaper_install_bridge")
+    if os.name == "nt":
+        resource.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            installer._windows_filesystem().mkdir_private(resource)
+        except FileExistsError:
+            if not resource.is_dir():
+                raise
+    else:
+        resource.mkdir(mode=0o700, parents=True, exist_ok=True)
     if version is None:
         text = (bridge_dir / "mcp_reaper_runtime_store.lua").read_text(encoding="utf-8")
         match = re.search(r'bridge_version\s*=\s*"([^"]+)"', text)
@@ -63,9 +71,9 @@ def prepare_worker_source(resource, executable, *, bridge_dir=None, version=None
         source_commit_value=source_commit, source_root=source_root, install_id=install_id)
     module_dir = Path(result["source_directory"])
     manifest = Path(result["manifest"])
-    worker = module_dir / "bin" / "mcp-reaper"
-    if not (module_dir / "mcp_reaper_bridge.lua").is_file() or not manifest.is_file():
-        raise RuntimeError("Production installer did not place the bridge and worker manifest.")
+    worker = resource / installer._worker_binary_relative(target)
+    if not (module_dir / "mcp_reaper_bridge.lua").is_file() or not manifest.is_file() or not worker.is_file():
+        raise RuntimeError("Production installer did not place the bridge, worker manifest and executable.")
     result.update({"module_dir": module_dir, "worker": worker, "manifest": manifest,
                    "receipt": Path(result["receipt"]) if result.get("receipt") else None,
                    "version": version, "target": target,
@@ -143,14 +151,44 @@ class Host:
         return self.process.terminate(grace_seconds=grace_seconds)
 
 
-def seed_private_profile(resource):
-    """Create the disposable INI without copying any state from another profile."""
-    settings = "[reaper]\naudiomode=5\nnewprojdo=0\nvstpathlinux=\n"
+def seed_private_profile(resource, *, registration_cleanup=None):
+    """Create a disposable INI and copy only local registration state."""
+    # Registration state is the one exception: without it Windows opens a
+    # modal evaluation window before startup scripts can run.  Copy only the
+    # local license/registration files into the private tree.
+    resource = Path(resource)
+    if os.environ.get("REAPER_RESOURCE_DIR"):
+        local_resources = Path(os.environ["REAPER_RESOURCE_DIR"])
+    elif sys.platform == "darwin":
+        local_resources = Path.home() / "Library/Application Support/REAPER"
+    elif os.name == "nt":
+        local_resources = Path(os.environ.get("APPDATA", Path.home())) / "REAPER"
+    else:
+        local_resources = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "REAPER"
+    for name in ("reaper-license.rk", "reaper-reginfo2.ini"):
+        source = local_resources / name
+        if source.is_file():
+            destination = resource / name
+            with source.open("rb") as original:
+                try:
+                    copy = destination.open("xb")
+                except FileExistsError:
+                    continue
+                with copy:
+                    if registration_cleanup is not None:
+                        registration_cleanup.callback(destination.unlink, missing_ok=True)
+                    shutil.copyfileobj(original, copy)
+    settings = "[reaper]\nnewprojdo=0\nvstpathlinux=\n"
     if sys.platform == "darwin":
         settings += "audiocfgopen=0\ncoreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\n"
     elif sys.platform.startswith("linux"):
         settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
                      "linux_audio_nch_in=2\nlinux_audio_nch_out=2\n")
+    elif os.name == "nt":
+        # Use the noninteractive dummy device instead of selecting real
+        # Windows hardware, which can block startup on a device-error dialog.
+        settings += ("audiocfgopen=0\n[audioconfig]\nmode=4\nallow_sr_override=1\n"
+                     "dummy_srate=44100\ndummy_blocksize=1024\n")
     profile = resource / "reaper.ini"
     profile.write_text(settings, encoding="utf-8")
     return profile
@@ -361,11 +399,12 @@ def verify_startup(scratch, resource, profile, project, spool, process, nonce, p
 def launch_host(reaper, scratch, spool, user_plugins=(), *, preserve_profile=False, reuse_profile=False,
                 fixtures=(), env_extra=None, grace_seconds=2.0, phase_log=None,
                 startup_timeout=common.WAIT_SECONDS, resource_path=None, startup_lua=None,
-                bridge_source=None):
+                bridge_source=None, registration_cleanup=None):
     """Launch a disposable REAPER inside a private profile and own its process group.
 
     ``preserve_profile``/``reuse_profile`` reopen an existing verified ``reaper.ini`` without
     reseeding it; callers that need a restart must use this path and compare the file digest.
+    ``registration_cleanup`` may span multiple launches of the same private profile.
     """
     scratch = private_launch_directory(scratch)
     spool = Path(spool).resolve()
@@ -381,7 +420,7 @@ def launch_host(reaper, scratch, spool, user_plugins=(), *, preserve_profile=Fal
     if preserve and profile.is_file():
         profile_sha256 = common.sha256_file(profile)
     else:
-        profile = seed_private_profile(resource)
+        profile = seed_private_profile(resource, registration_cleanup=registration_cleanup)
         profile_sha256 = common.sha256_file(profile) if profile.is_file() else None
     if user_plugins and not preserve:
         plugins = resource / "UserPlugins"

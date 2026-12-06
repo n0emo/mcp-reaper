@@ -243,12 +243,24 @@ def missing_prerequisites(
     *,
     lua_path: Optional[str],
     release_binary: Path,
+    lua_version: Optional[str] = None,
 ) -> List[str]:
     missing: List[str] = []
     for requirement in check.requires:
         if requirement == "lua":
             if lua_path is None:
                 missing.append("Lua >= 5.3 is not available")
+            continue
+        if requirement == "lua54":
+            if lua_path is None:
+                missing.append("Lua >= 5.4 is not available")
+            else:
+                try:
+                    major, minor = (int(part) for part in (lua_version or "0.0").split(".", 1))
+                except ValueError:
+                    major, minor = 0, 0
+                if (major, minor) < (5, 4):
+                    missing.append(f"Lua >= 5.4 is required (found {lua_version or 'unknown'})")
             continue
         if requirement == "release-binary":
             if not release_binary.is_file():
@@ -455,9 +467,10 @@ def run_check(
     base_environment: Dict[str, str],
     diagnostic_lines: int,
     diagnostic_bytes: int,
+    lua_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     missing = missing_prerequisites(
-        check, lua_path=lua_path, release_binary=release_binary
+        check, lua_path=lua_path, release_binary=release_binary, lua_version=lua_version
     )
     record: Dict[str, Any] = {
         "id": check.id,
@@ -637,12 +650,32 @@ def build_checks(
             category="runtime",
             description="Offline runtime journal, wire, callback, cancellation, shutdown and retention checks",
             command=(python, "scripts/test-runtime-journal.py"),
-            timeout=180,
+            timeout=420 if os.name == "nt" else 180,
             blocked_exit_codes=(2,),
             requires=(
-                "lua",
+                "lua54",
                 "file:scripts/test-runtime-journal.py",
                 "file:tests/fixtures/runtime-journal.lua",
+                "dir:bridge",
+            ),
+        ),
+        Check(
+            id="runtime.async-dispatch",
+            category="runtime",
+            description="Offline deferred scheduler, terminal durability and fake-helper takeover framing checks; not native Rust/REAPER",
+            command=(python, "scripts/test-runtime-async.py"),
+            timeout=700,
+            blocked_exit_codes=(2,),
+            requires=(
+                "lua54",
+                "file:scripts/test-runtime-async.py",
+                "file:tests/fixtures/runtime-async-dispatch.lua",
+                "file:tests/fixtures/runtime-helper-takeover.lua",
+                "file:bridge/mcp_reaper_async.lua",
+                "file:bridge/mcp_reaper_runtime.lua",
+                "file:bridge/mcp_reaper_bridge.lua",
+                "file:bridge/mcp_reaper_bridge_fs.lua",
+                "file:bridge/mcp_reaper_runtime_store.lua",
                 "dir:bridge",
             ),
         ),
@@ -732,6 +765,7 @@ def build_checks(
             description="RT-04 launcher, watchdog, percentile and record validator self-test",
             command=(python, "scripts/test-runtime-isolation.py", "--self-test"),
             timeout=300,
+            blocked_exit_codes=(2,),
             requires=("file:scripts/test-runtime-isolation.py",),
         ),
         Check(
@@ -748,9 +782,10 @@ def build_checks(
         Check(
             id="packaging.offline",
             category="packaging",
-            description="DIST-01/DIST-02 offline packaging metadata and installer tests",
+            description="DIST-01/DIST-02 offline packaging and installer tests; sidecars require native POSIX Bash",
             command=(python, "scripts/test-packaging.py"),
             timeout=600,
+            blocked_exit_codes=(2,),
             requires=(
                 "file:scripts/test-packaging.py",
                 "file:scripts/package.sh",
@@ -1067,26 +1102,21 @@ def build_checks(
         checks.append(Check(
             id="artifact.worker-smoke",
             category="conditional-artifact",
-            description="ART-03 direct worker smoke with synthetic samples and a private scratch bridge",
+            description="ART-03 direct worker smoke with synthetic samples and a shared private evidence root",
             command=(
                 python,
-                "scripts/artifact_worker_driver.py",
+                "tests/fixtures/native-provisioning/worker_driver_reuse.py",
                 "--binary",
                 str(release_binary_path()),
                 "--bridge-dir",
                 str(scratch / "artifact-worker"),
-                "--frames",
-                "4096",
-                "--bins",
-                "64",
-                "--timeout",
-                "120",
                 "--report",
                 str(scratch / "artifact-worker-report.json"),
             ),
             timeout=180,
             requires=(
                 "file:scripts/artifact_worker_driver.py",
+                "file:tests/fixtures/native-provisioning/worker_driver_reuse.py",
                 "release-binary",
             ),
         ))
@@ -1161,7 +1191,8 @@ def run_registry(args: argparse.Namespace, scratch: Path) -> int:
             "lua": {"path": lua_path, "version": lua_version},
             "checks": [
                 check.as_json(missing_prerequisites(
-                    check, lua_path=lua_path, release_binary=release
+                    check, lua_path=lua_path, release_binary=release,
+                    lua_version=lua_version,
                 ))
                 for check in checks
             ],
@@ -1182,6 +1213,7 @@ def run_registry(args: argparse.Namespace, scratch: Path) -> int:
             base_environment=base_environment,
             diagnostic_lines=args.diagnostic_lines,
             diagnostic_bytes=args.diagnostic_bytes,
+            lua_version=lua_version,
         )
         records.append(record)
         if not args.quiet:
@@ -1257,7 +1289,7 @@ def run_self_test(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-offline-self-test-") as temporary:
         scratch = Path(temporary)
         environment = clean_environment(scratch)
-        lua_path, _ = find_lua()
+        lua_path, lua_version = find_lua()
         release = release_binary_path()
         cases = [
             fake_check("fake.pass", exit_code=0, stdout="fake pass\n"),
@@ -1293,6 +1325,7 @@ def run_self_test(args: argparse.Namespace) -> int:
                 base_environment=environment,
                 diagnostic_lines=5,
                 diagnostic_bytes=200,
+                lua_version=lua_version,
             )
             for check in cases
         ]
@@ -1400,7 +1433,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.self_test:
         return run_self_test(args)
 
-    with tempfile.TemporaryDirectory(prefix="mcp-reaper-offline-") as temporary:
+    # Windows fixture trees nest transaction ids and 64-character stage names;
+    # a short runner root keeps their absolute paths inside MAX_PATH.
+    prefix = "mro-" if os.name == "nt" else "mcp-reaper-offline-"
+    with tempfile.TemporaryDirectory(prefix=prefix) as temporary:
         return run_registry(args, Path(temporary))
 
 

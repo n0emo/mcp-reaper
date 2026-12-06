@@ -122,7 +122,13 @@ def scrub(text: str, redactions: Iterable[object] = ()) -> str:
         marker = str(secret)
         if marker:
             value = value.replace(marker, "<redacted>")
-    home = str(Path.home())
+    home = ""
+    try:
+        home = str(Path.home())
+    except RuntimeError:
+        # A deliberately minimal subprocess environment may omit HOME /
+        # USERPROFILE; there is then no operator home path to redact.
+        home = ""
     if home and home != "/":
         value = value.replace(home, "~")
     value = re.sub(
@@ -234,6 +240,31 @@ def base_record(target: str, archive: Path, base: Path) -> Dict[str, Any]:
     }
 
 
+def tool_environment() -> dict:
+    """Return an environment that native crypto tools can actually use.
+
+    Harnesses sometimes invoke this CLI with a deliberately minimal
+    environment.  Windows OpenSSL cannot seed its DRBG without ``SystemRoot``
+    (the error is "entropy source strength too weak"), so restore the system
+    directory from the OS rather than inheriting a broken child environment.
+    """
+    env = os.environ.copy()
+    if os.name == "nt" and not env.get("SystemRoot"):
+        try:
+            import ctypes
+
+            buffer = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.kernel32.GetWindowsDirectoryW(buffer, len(buffer)):
+                env["SystemRoot"] = buffer.value
+                env.setdefault("WINDIR", buffer.value)
+                drive, _ = os.path.splitdrive(buffer.value)
+                if drive:
+                    env.setdefault("SystemDrive", drive + "\\")
+        except (AttributeError, OSError):
+            pass
+    return env
+
+
 def run_tool(
     command: Sequence[str],
     *,
@@ -250,6 +281,7 @@ def run_tool(
             timeout=timeout,
             text=text,
             encoding="utf-8" if text else None,
+            env=tool_environment(),
         )
     except FileNotFoundError:
         raise Blocked(f"{command[0]} is not installed")
@@ -268,6 +300,19 @@ def minisign_command() -> str:
     executable = shutil.which("minisign")
     if not executable:
         raise Blocked("minisign is not installed")
+    return executable
+
+
+def platform_tool_command(name: str) -> str:
+    """Resolve a platform tool once so native command shims are usable.
+
+    On Windows ``CreateProcess`` only appends ``.exe`` to an extensionless
+    name, so a ``.cmd`` fixture (or wrapper) must be resolved by ``which``
+    before it is handed to ``subprocess``.
+    """
+    executable = shutil.which(name)
+    if not executable:
+        raise Blocked(f"{name} is not installed")
     return executable
 
 
@@ -637,13 +682,14 @@ def codesign_identity(executable: Path) -> str:
 
 def gatekeeper_check(artifact: Path, base: Path) -> Tuple[Dict[str, Any], bool]:
     suffix = artifact.suffix.lower()
+    spctl = platform_tool_command("spctl")
     if suffix in {".dmg", ".pkg"}:
         command = [
-            "spctl", "--assess", "--type", "open",
+            spctl, "--assess", "--type", "open",
             "--context", "context:primary-signature", "--verbose=4", str(artifact),
         ]
     else:
-        command = ["spctl", "--assess", "--type", "execute", "--verbose=4", str(artifact)]
+        command = [spctl, "--assess", "--type", "execute", "--verbose=4", str(artifact)]
     result = run_tool(command, timeout=120)
     transcript = scrub(
         "spctl:\n" + (result.stdout or "") + (result.stderr or ""),

@@ -1,5 +1,6 @@
 local json, check, common, root_directory, source_directory = ...
 local runtime = {handlers = {}}
+local windows = package.config:sub(1, 1) == "\\"
 local handlers = runtime.handlers
 local artifacts
 local write_job, register_job_artifact
@@ -17,11 +18,100 @@ if not instance_id:match("^[0-9a-f]+$") or #instance_id ~= 32 then
     reaper.SetExtState(host_section, host_key, instance_id, false)
 end
 runtime.instance_id, runtime.session_id = instance_id, new_id()
+-- Cheap process-local generation guard. The instance ID survives a bridge
+-- reload in the same REAPER process, so a newer Lua session invalidates every
+-- older callback immediately without a filesystem/manifest probe. The spool
+-- path is hashed into the key so an unrelated spool (which reuses the process
+-- instance ID) cannot evict this bridge. The native helper still owns the
+-- durable generation fence for actual writes.
+local function path_key(value)
+    local hash = 2166136261
+    value = tostring(value):gsub("\\", "/"):lower()
+    for index = 1, #value do
+        hash = ((hash ~ value:byte(index)) * 16777619) & 0xffffffff
+    end
+    return string.format("%08x", hash)
+end
+local session_generation_key = "session-generation:" .. instance_id .. ":" .. path_key(root_directory)
+reaper.SetExtState(host_section, session_generation_key, runtime.session_id, false)
+local function generation_current()
+    return reaper.GetExtState(host_section, session_generation_key) == runtime.session_id
+end
+runtime.generation_current = generation_current
 local function submodule(filename, ...)
     return assert(loadfile(source_directory .. filename))(...)
 end
 local store = submodule("mcp_reaper_runtime_store.lua", json, check, root_directory, instance_id, runtime.session_id)
 local wire = submodule("mcp_reaper_runtime_wire.lua", json, check)
+local async = submodule("mcp_reaper_async.lua", check)
+runtime.async = async
+local bridge_fs = submodule("mcp_reaper_bridge_fs.lua", json, check, {new_id = new_id})
+local helper = bridge_fs.new(store)
+helper.nonce = new_id()
+local function trimmed(value)
+    return (value:gsub("[/\\]+$", ""))
+end
+local function companion_manifest()
+    if type(reaper.file_exists) ~= "function" then return nil end
+    local source = trimmed(source_directory)
+    local parent = source:gsub("[/\\][^/\\]+$", "")
+    for _, directory in ipairs({source, parent}) do
+        local candidate = directory .. "/artifact-worker.json"
+        local ok, present = pcall(reaper.file_exists, candidate)
+        if ok and present then return candidate end
+    end
+end
+local function installed_source(resource)
+    if type(resource) ~= "string" or resource == "" then return false end
+    local expected = trimmed(resource):gsub("\\", "/") .. "/Scripts/mcp-reaper"
+    return trimmed(source_directory):gsub("\\", "/"):lower() == expected:lower()
+end
+helper.companion = companion_manifest()
+-- No verified companion candidate is an explicit Lua-only degraded install.
+-- Presence is not trust: the verified supervisor still validates the archive
+-- manifest/image before the helper is launched.
+if helper.companion == nil then helper.candidate_missing = true end
+helper.launch = function()
+    -- Presence is only a candidate signal. The already verified asynchronous
+    -- supervisor validates the manifest, build identity, receipt and executable
+    -- image before starting it; the Lua bridge never executes or trusts the
+    -- candidate on its own. An archive Layout has no GetResourcePath identity,
+    -- so a nil resource is deliberate and must not skip bridge-fs.
+    if not helper.companion then return nil end
+    local resource
+    if type(reaper.GetResourcePath) == "function" then
+        local ok, value = pcall(reaper.GetResourcePath)
+        if ok and installed_source(value) then resource = value end
+    end
+    return bridge_fs.command(store, source_directory, {nonce = helper.nonce, resource = resource})
+end
+runtime.bridge_fs = helper
+store.bridge_fs = helper
+function runtime.async_available()
+    return windows and type(helper) == "table" and type(helper.enqueue) == "function"
+        and type(helper.await) == "function" and type(helper.step) == "function"
+        and not helper.candidate_missing
+end
+function runtime.bridge_mode()
+    if type(helper.mode) == "function" then return helper:mode() end
+    if helper.attached and helper:attached() then return "fast" end
+    if helper.candidate_missing then return "degraded" end
+    return "pending"
+end
+function runtime.step_client(allow_launch)
+    if not windows or type(helper) ~= "table" or type(helper.step) ~= "function" then return false end
+    if allow_launch ~= false and not helper:attached() and type(helper.enabled) == "function" and helper:enabled()
+        and type(helper.ensure) == "function" then
+        -- One bounded bootstrap attempt per turn. The supervisor owns the child
+        -- process; this never waits for it and never falls back to per-operation
+        -- PowerShell after a verified fast-mode candidate was selected.
+        pcall(helper.ensure, helper)
+    end
+    if not helper:attached() then return false end
+    local ok, problem = pcall(helper.step, helper)
+    if not ok then helper.last_error = tostring(problem) end
+    return ok
+end
 runtime.directory = store.directory
 runtime.store = store
 runtime.root_directory = root_directory
@@ -112,6 +202,50 @@ function runtime.observe_project_changes()
     resources.sweep()
 end
 
+-- Track REAPER's native undo/UI critical sections cheaply. The wrappers are
+-- installed once per REAPER process and only count nesting; a filesystem wait
+-- must never be entered while either count is non-zero. If the host API table
+-- is not writable, the edit-group probe in common still fails closed.
+local native_guards = rawget(_G, "__mcp_reaper_native_guards_v1")
+if not native_guards then
+    native_guards = {undo = 0, ui = 0}
+    local begin_block, end_block = reaper.Undo_BeginBlock2, reaper.Undo_EndBlock2
+    local prevent_ui = reaper.PreventUIRefresh
+    if type(begin_block) == "function" then
+        pcall(function()
+            reaper.Undo_BeginBlock2 = function(...)
+                native_guards.undo = native_guards.undo + 1
+                return begin_block(...)
+            end
+        end)
+    end
+    if type(end_block) == "function" then
+        pcall(function()
+            reaper.Undo_EndBlock2 = function(...)
+                if native_guards.undo > 0 then native_guards.undo = native_guards.undo - 1 end
+                return end_block(...)
+            end
+        end)
+    end
+    if type(prevent_ui) == "function" then
+        pcall(function()
+            reaper.PreventUIRefresh = function(delta)
+                native_guards.ui = math.max(0, native_guards.ui + (tonumber(delta) or 0))
+                return prevent_ui(delta)
+            end
+        end)
+    end
+    rawset(_G, "__mcp_reaper_native_guards_v1", native_guards)
+end
+
+local function native_guard_active()
+    if common.in_edit_group and common.in_edit_group() then return true, "edit group" end
+    if native_guards.undo > 0 then return true, "undo block" end
+    if native_guards.ui > 0 then return true, "UI refresh suppression" end
+    return false
+end
+runtime.native_guard_active = native_guard_active
+
 local function check_target(target)
     if target then
         check(json.is_object(target), "Invalid REAPER target.")
@@ -136,26 +270,136 @@ function runtime.project(target)
     return target_project(target).pointer
 end
 
-local function selected(project, callback, always_restore)
-    local previous = active_project
-    if not previous or previous ~= project then
-        reaper.SelectProjectInstance(project.pointer)
-        check(reaper.EnumProjects(-1) == project.pointer, "REAPER could not activate the requested project.")
-    end
-    local outcome = table.pack(pcall(callback, project.pointer))
+local function restore_selection(previous, project, always_restore)
     sync_projects()
     if previous and projects_by_id[previous.id] and active_project ~= previous
         and (always_restore or (previous ~= project and (active_project == project or not projects_by_id[project.id]))) then
         reaper.SelectProjectInstance(previous.pointer)
         sync_projects()
     end
+end
+
+-- Validate the borrowed project entry by ID *and* pointer identity before any
+-- native step resumes. A closed/replaced tab is a hard failure rather than a
+-- silent native edit on whichever project happens to be active now.
+local function validate_target(project)
+    sync_projects()
+    local live = projects_by_id[project.id]
+    check(live and live.pointer == project.pointer,
+        "The requested REAPER project tab closed or was replaced while the bridge waited; the request was not resumed.")
+    if active_project ~= live then
+        reaper.SelectProjectInstance(live.pointer)
+        sync_projects()
+        local selected_now = active_project
+        check(selected_now and selected_now.id == project.id and selected_now.pointer == project.pointer,
+            "REAPER could not reactivate the requested project after the bridge wait.")
+    end
+    return live
+end
+
+local target_guards = setmetatable({}, {__mode = "k"})
+function runtime.target_guard(thread)
+    return target_guards[thread or coroutine.running()]
+end
+
+-- Terminal job finalization and journal publication are metadata-only waits.
+-- They may outlive the originating tab (a deleted target still needs a durable
+-- terminal record), but they must never authorize another native edit.
+function runtime.metadata_resume(enabled)
+    local guard = target_guards[coroutine.running()]
+    if not guard then return false end
+    guard.metadata = enabled ~= false
+    return true
+end
+
+local function selected_direct(project, callback, always_restore)
+    local previous = active_project
+    if not previous or previous ~= project then
+        reaper.SelectProjectInstance(project.pointer)
+        check(reaper.EnumProjects(-1) == project.pointer, "REAPER could not activate the requested project.")
+    end
+    local outcome = table.pack(pcall(callback, project.pointer))
+    restore_selection(previous, project, always_restore)
     if not outcome[1] then error(outcome[2], 0) end
     return table.unpack(outcome, 2, outcome.n)
+end
+
+-- Windows can suspend a handler on a bridge-fs ticket. Execute the callback in
+-- a private coroutine so this scope can restore the original tab selection
+-- *before* yielding, then validate and reselect the intended target *before*
+-- resuming any further native work.
+local function selected_deferred(project, callback, always_restore)
+    local previous = active_project
+    if not previous or previous ~= project then
+        reaper.SelectProjectInstance(project.pointer)
+        check(reaper.EnumProjects(-1) == project.pointer, "REAPER could not activate the requested project.")
+    end
+    local thread = coroutine.create(function() return callback(project.pointer) end)
+    target_guards[thread] = {project = project, previous = previous, always_restore = always_restore}
+    while true do
+        local returned = table.pack(coroutine.resume(thread))
+        if not returned[1] then
+            target_guards[thread] = nil
+            restore_selection(previous, project, always_restore)
+            error(returned[2], 0)
+        end
+        if coroutine.status(thread) == "dead" then
+            target_guards[thread] = nil
+            restore_selection(previous, project, always_restore)
+            return table.unpack(returned, 2, returned.n)
+        end
+        local yielded = returned[2]
+        -- Native guards must not span the wait. Always put the user's tab
+        -- selection back first, even when a guard forces an immediate failure.
+        restore_selection(previous, project, always_restore)
+        if async.is_wait(yielded) then
+            local guarded, guard = native_guard_active()
+            if guarded then
+                async.settle(yielded.ticket,
+                    "The bridge cannot suspend while a native " .. guard .. " is open; the request was not deferred.")
+                local valid, problem = pcall(validate_target, project)
+                if not valid then
+                    pcall(coroutine.close, thread)
+                    target_guards[thread] = nil
+                    error(problem, 0)
+                end
+                -- Resume once so the await raises and the native scope unwinds
+                -- and rolls back in this same deferred turn.
+            else
+                coroutine.yield(yielded)
+                local guard = target_guards[thread]
+                local valid, problem = true, nil
+                if not (guard and guard.metadata) then
+                    valid, problem = pcall(validate_target, project)
+                end
+                if not valid then
+                    -- Mark the ticket itself as failed before dropping the
+                    -- suspended waiter; it must never look like a durable reply
+                    -- for a project that is no longer the intended target.
+                    yielded.ticket.error = problem
+                    yielded.ticket.ready = true
+                    pcall(coroutine.close, thread)
+                    target_guards[thread] = nil
+                    error(problem, 0)
+                end
+            end
+        else
+            pcall(coroutine.close, thread)
+            target_guards[thread] = nil
+            error("The REAPER bridge handler suspended without a bridge-fs ticket.", 0)
+        end
+    end
+end
+
+local function selected(project, callback, always_restore)
+    if windows then return selected_deferred(project, callback, always_restore) end
+    return selected_direct(project, callback, always_restore)
 end
 
 function runtime.with_target(target, callback)
     local project = target_project(target)
     if target and target.project_id then return selected(project, callback, false) end
+    if windows then return selected(project, callback, false) end
     return callback(project.pointer)
 end
 
@@ -354,6 +598,7 @@ function handlers.execute_lua_typed(args, target)
         return result
     end
     if target and target.project_id then return selected(project, run, false) end
+    if windows then return selected(project, run, false) end
     return run()
 end
 
@@ -391,6 +636,7 @@ function runtime.call_api(callback, args, target, validate, namespace, name)
         return result
     end
     if target and target.project_id then return selected(project, run, false) end
+    if windows then return selected(project, run, false) end
     return run()
 end
 
@@ -425,6 +671,20 @@ local function public_job(record)
 end
 runtime.public_job = public_job
 
+local function copy_public(public)
+    local result = {}
+    for key, value in pairs(public) do result[key] = value end
+    return result
+end
+
+-- A live job's in-memory record may be ahead of its authoritative journal while
+-- an asynchronous store.write_job is awaiting a native durability ack. Public
+-- reads project only the last acknowledged snapshot until persistence settles.
+local function job_view(record, job)
+    if job and job.durable_public then return copy_public(job.durable_public) end
+    return public_job(record)
+end
+
 local function artifact_pending(record)
     local producer = record and record.artifact_producer
     if type(producer) ~= "table" or type(producer.artifact_ids) ~= "table"
@@ -449,6 +709,7 @@ write_job = function(job)
         return false
     end
     job.persistence_error = nil
+    job.durable_public = public_job(record)
     return true
 end
 
@@ -523,6 +784,7 @@ local function apply_progress(job, progress, message)
 end
 
 local function admit(project, args, inputs, factory, handles)
+    check(generation_current(), "The bridge session generation was replaced; reload the bridge before native work.")
     local limit = instruction_limit(args.instruction_limit) or 1000000
     local deadline = args.deadline_seconds
     check(deadline == nil or common.finite(deadline) and deadline > 0 and deadline <= 86400,
@@ -579,6 +841,7 @@ local function admit(project, args, inputs, factory, handles)
 end
 
 function runtime.start_native_job(pointer, args, callback)
+    check(generation_current(), "The bridge session generation was replaced; reload the bridge before native work.")
     sync_projects()
     local project = project_entries[pointer]
     check(project, "The requested REAPER project tab has closed.")
@@ -613,8 +876,8 @@ local function find_job(args, target)
 end
 
 function handlers.get_job(args, target)
-    local record = find_job(args, target)
-    return {job = public_job(record)}
+    local record, job = find_job(args, target)
+    return {job = job_view(record, job)}
 end
 
 function handlers.list_jobs(args, target)
@@ -623,7 +886,7 @@ function handlers.list_jobs(args, target)
     local jobs = json.array()
     for _, record in ipairs(store.jobs(false, max_job_records, target and target.project_id)) do
         local live = live_jobs[record.job_id]
-        local summary = public_job(live and live.record or record)
+        local summary = job_view(record, live)
         summary.values = nil
         local log, truncated = bounded_text(summary.log, 1024)
         summary.log, summary.log_truncated = log, summary.log_truncated or truncated
@@ -641,18 +904,25 @@ end
 
 function handlers.cancel_job(args, target)
     local record, job = find_job(args, target)
-    if store.terminal[record.state] then return {job = public_job(record)} end
+    local view = job_view(record, job)
+    -- Once finish() has fixed the terminal result, cancellation is too late and
+    -- must not replace a completed/failed/cancelled outcome while its terminal
+    -- acknowledgement is pending.
+    if job and (job.finishing or job.finalized or job.persistence_pending) then return {job = view} end
+    if store.terminal[view.state] then return {job = view} end
     check(job, "Select the job's originating live REAPER instance to cancel it.")
     request_cancel(job, "cancelled")
-    return {job = public_job(record)}
+    return {job = job_view(record, job)}
 end
 
 function handlers.forget_job(args, target)
     local record, job = find_job(args, target)
     check(record.instance_id == instance_id, "Select the originating REAPER instance to forget this Lua job.")
-    check(store.terminal[record.state], "Only a terminal Lua job can be forgotten.")
-    check(not job or not job.persistence_pending,
-        "The terminal job journal is not durable yet; resolve persistence before forgetting it.")
+    if job and job.persistence_pending then
+        check(false, "The terminal job journal is not durable yet; resolve persistence before forgetting it.")
+    end
+    local view = job_view(record, job)
+    check(store.terminal[view.state], "Only a terminal Lua job can be forgotten.")
     check(not artifact_pending(record),
         "This terminal artifact job retains producer commit evidence and cannot be forgotten yet.")
     check(store.remove_job(record.job_id), "Could not forget the Lua job record.")
@@ -662,7 +932,9 @@ end
 local function finish(job, state, failure, values, primary_error)
     local record = job.record
     if job.finalized then
+        job.persistence_pending = true
         if write_job(job) then
+            job.persistence_pending = nil
             live_jobs[record.job_id], terminal_retry[record.job_id] = nil, nil
         else
             terminal_retry[record.job_id] = job
@@ -670,6 +942,10 @@ local function finish(job, state, failure, values, primary_error)
         return
     end
     job.finishing = true
+    job.wait_ticket = nil
+    -- Finalization/journal waits are metadata-only and must stay durable even
+    -- when the originating project tab closed while the job was pending.
+    runtime.metadata_resume(true)
     record.persistence_phase = "finalizing"
     local errors = {}
     local ok, closed, problem = pcall(coroutine.close, job.thread)
@@ -696,13 +972,17 @@ local function finish(job, state, failure, values, primary_error)
     record.state, record.error, record.values = state, failure, values
     record.persistence_phase = "terminal"
     job.finalized = true
+    -- Mark the terminal state unacknowledged *before* the potentially yielding
+    -- write. Public reads keep projecting the last durable snapshot while this
+    -- is true; forget/cancel cannot race the acknowledgement window.
+    job.persistence_pending = true
     if write_job(job) then
+        job.persistence_pending = nil
         live_jobs[record.job_id], terminal_retry[record.job_id] = nil, nil
     else
         -- Keep the terminal in-memory record until the journal write succeeds.
         -- A crash leaves the previous queued/running state, which store.read_job
         -- promotes to an authoritative lost/expired terminal record.
-        job.persistence_pending = true
         live_jobs[record.job_id], terminal_retry[record.job_id] = job, job
     end
 end
@@ -710,6 +990,7 @@ end
 local function retry_terminal_writes()
     for id, job in pairs(terminal_retry) do
         if write_job(job) then
+            job.persistence_pending = nil
             live_jobs[id], terminal_retry[id] = nil, nil
         end
     end
@@ -732,6 +1013,12 @@ end
 local function advance(job, now)
     if job.finishing then return end
     local project, record = job.project, job.record
+    if not generation_current() then
+        finish(job, job.cancel_state or "failed",
+            job.cancel_error or "The bridge session generation was replaced; native work was not resumed.")
+        return
+    end
+    sync_projects()
     local project_open = projects_by_id[project.id]
     if not project_open then
         request_cancel(job, "failed", "The originating REAPER project tab closed.")
@@ -739,7 +1026,20 @@ local function advance(job, now)
         request_cancel(job, "expired", "Lua job deadline elapsed.")
     end
     local stop = job.cancel_state and (not job.cooperative_cancel or not job.started)
-    if now < job.awake and not stop then return end
+    if stop then
+        -- Cancellation/expiry/ownership loss closes a suspended fs waiter
+        -- without resuming the body.
+    elseif job.wait_ticket then
+        if not async.ready(job.wait_ticket) then return end
+        job.wait_ticket = nil
+        if not projects_by_id[project.id] then
+            finish(job, job.cancel_state or "failed",
+                job.cancel_error or "The originating REAPER project tab closed while the job waited.")
+            return
+        end
+    elseif now < job.awake then
+        return
+    end
     local function execute()
         if stop then
             finish(job, job.cancel_state, job.cancel_error)
@@ -779,6 +1079,11 @@ local function advance(job, now)
             else
                 finish(job, "failed", failure, nil, returned[2])
             end
+        elseif coroutine.status(job.thread) ~= "dead" and async.is_wait(returned[2]) then
+            -- The same bridge-fs ticket marker used by request and maintenance
+            -- coroutines. Keep the body suspended and never re-run its prefix.
+            job.wait_ticket = returned[2].ticket
+            write_job(job)
         elseif coroutine.status(job.thread) == "dead" then
             if job.cancel_state then
                 finish(job, job.cancel_state, job.cancel_error)
@@ -870,34 +1175,83 @@ function handlers.start_reaimgui_size_callback(args, target)
 end
 
 local next_heartbeat, next_sweep = 0, 0
-function runtime.tick()
-    if stopped then return end
+local maintenance = async.maintenance(function()
+    if windows and not runtime.async_available() then
+        local ok, problem = pcall(helper.tick, helper)
+        if not ok and not helper.last_error then helper.last_error = tostring(problem) end
+    end
     local now = reaper.time_precise()
+    local degraded_windows = windows and not runtime.async_available()
+    local heartbeat_interval = degraded_windows and 3 or 1
+    local heartbeat_ran = false
     if now >= next_heartbeat then
-        next_heartbeat = now + 1
         check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
+        next_heartbeat = reaper.time_precise() + heartbeat_interval
+        heartbeat_ran = true
     end
     if now >= next_sweep then
         next_sweep = now + 0.25
         runtime.observe_project_changes()
     end
-    native_scripts.tick()
+    -- In degraded Windows mode, stagger native-script inventory scans away from
+    -- heartbeat turns so one deferred callback never stacks two PowerShell
+    -- calls past the bridge request timeout.
+    native_scripts.tick(degraded_windows and heartbeat_ran)
     retry_terminal_writes()
     local job = table.remove(queue, 1)
     if job then
-        if job.awake <= now or job.cancel_state or (job.deadline and job.deadline <= now) then sync_projects() end
         advance(job, now)
         if live_jobs[job.record.job_id] and not job.finishing then queue[#queue + 1] = job end
     end
+    -- Degraded-mode startup/recovery scans can take several seconds on Windows;
+    -- refresh the heartbeat before returning if the interval already elapsed.
+    if degraded_windows and reaper.time_precise() >= next_heartbeat then
+        check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
+        next_heartbeat = reaper.time_precise() + heartbeat_interval
+    end
+end)
+
+-- Exactly one maintenance pass runs per deferred turn. A pass may suspend on a
+-- bridge-fs ticket; later turns resume it only after the ticket settles, never
+-- overlapping it with another tick.
+local async_was_available = false
+function runtime.tick()
+    if stopped or not generation_current() then return end
+    local available = runtime.async_available()
+    if available then
+        async_was_available = true
+    elseif async_was_available and maintenance:waiting() then
+        -- A verified fast-mode candidate that had been available disappeared
+        -- during bootstrap. Do not leave the single maintenance pass pinned to
+        -- a ticket that can never settle; abandon and fail closed.
+        maintenance:abandon()
+        runtime.last_maintenance_error =
+            "The bridge-fs fast-mode candidate became unavailable during maintenance."
+        return "error", runtime.last_maintenance_error
+    end
+    local status, problem = maintenance:step()
+    if status == "error" then
+        runtime.last_maintenance_error = diagnostic(problem)
+    end
+    return status
 end
 
-function runtime.shutdown(reason)
-    if stopped then return end
-    stopped = true
-    if reason ~= "bridge_replaced" and reason ~= "shutdown" then
-        local manifest = store.manifest(instance_id)
-        reason = manifest and manifest.session_id ~= runtime.session_id and "bridge_replaced" or "shutdown"
+local shutdown_thread, shutdown_state, shutdown_pending, shutdown_failure, shutdown_finished
+
+local function normalize_shutdown_reason(reason)
+    if reason == "bridge_replaced" or reason == "shutdown" then return reason end
+    if runtime.async_available() then
+        return generation_current() and "shutdown" or "bridge_replaced"
     end
+    local manifest = store.manifest(instance_id)
+    return manifest and manifest.session_id ~= runtime.session_id and "bridge_replaced" or "shutdown"
+end
+
+-- One resumable body owns journal/job cleanup and then the native stop proof.
+-- Deferred callers drive it until done or until their own deadline/atexit
+-- boundary. A ticket is never resumed early and an unacknowledged drain is
+-- always uncertainty, never durable success.
+local function shutdown_body(reason, state)
     -- Global hooks run before any live job finalization. They may write worker
     -- cancel records for jobs that are no longer live, but never confirm exit.
     for index = #global_shutdown_hooks, 1, -1 do
@@ -953,17 +1307,173 @@ function runtime.shutdown(reason)
     end
     native_scripts.shutdown()
     resources.shutdown()
-    store.heartbeat(true)
-    -- Bridge-owned Lua producer writes have stopped on this serialized path.
-    -- External worker deletion still requires its own free-lock proof.
-    if not store.retire_generation(reason) and store.process_start_kind then
-        report_cleanup("Could not publish the generation retirement proof.")
+    if not windows or not helper then
+        state.uncertain = false
+        return
     end
+    local attached = helper.attached and helper:attached()
+    local degraded = helper.candidate_missing
+        or type(helper.degraded) == "function" and helper:degraded()
+    if degraded then
+        -- A Lua-only compatibility installation has no native fence to bind a
+        -- retirement proof to. Publish the existing durable Lua proof only
+        -- after the local writer has stopped.
+        local stopped_ok, stopped = pcall(store.heartbeat, true)
+        if type(helper.drain) == "function" then
+            pcall(helper.drain, helper, reason)
+        end
+        local retired = store.retire_generation and store.retire_generation(reason)
+        if retired == false and store.process_start_kind then
+            report_cleanup("Could not publish the generation retirement proof.")
+        end
+        state.stopping_ack = stopped_ok and stopped ~= false
+        state.drain_ack = not attached
+        state.uncertain = retired == false or not state.stopping_ack
+        return
+    end
+    if not runtime.async_available() then
+        -- A candidate exists but this transitional client cannot acknowledge a
+        -- native stop. Send the bounded legacy stop and leave retirement
+        -- unclaimed rather than publishing a stale Lua proof.
+        pcall(store.heartbeat, true)
+        if type(helper.drain) == "function" then pcall(helper.drain, helper, reason) end
+        state.uncertain = true
+        report_cleanup("The bridge-fs client cannot acknowledge a native stop; retirement was not claimed.")
+        return
+    end
+    -- Verified fast mode: the native helper owns the durable stopping fence.
+    -- Queue the explicit tick(0) stopping heartbeat, wait for its durable ack,
+    -- then drain with the canonical retirement proof. The client normalizes
+    -- bridge_replaced to a shutdown drain with the retirement reason retained.
+    helper.tick_sequence = (helper.tick_sequence or 0) + 1
+    local stopped_reply = helper:await("tick", {
+        tick_unix_ms = 0, tick_seq = helper.tick_sequence,
+    }, {timeout_ms = 3000, retries = 0})
+    check(type(stopped_reply) == "table" and stopped_reply.status == "applied",
+        "The bridge-fs helper did not acknowledge the stopping heartbeat.")
+    state.stopping_ack = true
+    local reply = helper:await("drain", {reason = reason, retire_generation_reason = reason},
+        {timeout_ms = 3000, retries = 0})
+    check(type(reply) == "table" and reply.status == "draining",
+        "The bridge-fs helper rejected the retirement drain.")
+    state.drain_ack = true
+    state.uncertain = false
+end
+
+function runtime.begin_shutdown(reason)
+    if shutdown_finished then return shutdown_state end
+    if shutdown_thread then return shutdown_state end
+    if not stopped then
+        stopped = true
+        maintenance:abandon()
+    end
+    reason = normalize_shutdown_reason(reason)
+    shutdown_state = {stopping_ack = false, drain_ack = false, uncertain = true, reason = reason}
+    runtime.shutdown_state = shutdown_state
+    shutdown_thread = coroutine.create(function()
+        shutdown_body(reason, shutdown_state)
+        shutdown_state.completed = true
+    end)
+    return shutdown_state
+end
+
+-- One bounded deferred pass. It performs at most one client:step outside the
+-- waiting coroutine and resumes only a settled ticket.
+function runtime.step_shutdown()
+    if not shutdown_thread then return shutdown_finished and "done" or "idle" end
+    if coroutine.status(shutdown_thread) == "dead" then
+        shutdown_state.completed = true
+        shutdown_thread, shutdown_pending = nil, nil
+        return "done"
+    end
+    if shutdown_pending then
+        if not async.ready(shutdown_pending) then
+            local ok, problem = pcall(runtime.step_client, false)
+            if not ok then
+                shutdown_failure = problem
+                shutdown_state.uncertain = true
+                shutdown_state.error = diagnostic(problem)
+                return "waiting", problem
+            end
+            if not async.ready(shutdown_pending) then return "waiting" end
+        end
+        shutdown_pending = nil
+    end
+    local returned = table.pack(coroutine.resume(shutdown_thread))
+    if not returned[1] then
+        shutdown_failure = returned[2]
+        shutdown_state.uncertain = true
+        shutdown_state.error = diagnostic(returned[2])
+        shutdown_thread, shutdown_pending = nil, nil
+        return "error", returned[2]
+    end
+    if coroutine.status(shutdown_thread) == "dead" then
+        shutdown_state.completed = true
+        shutdown_thread, shutdown_pending = nil, nil
+        return "done"
+    end
+    if not async.is_wait(returned[2]) then
+        shutdown_failure = "The bridge shutdown suspended without a bridge-fs ticket."
+        shutdown_state.uncertain = true
+        pcall(coroutine.close, shutdown_thread)
+        shutdown_thread, shutdown_pending = nil, nil
+        return "error", shutdown_failure
+    end
+    shutdown_pending = returned[2].ticket
+    return "waiting", shutdown_pending
+end
+
+local shutdown_reported, shutdown_best_effort_sent
+function runtime.finish_shutdown()
+    if not shutdown_finished then
+        shutdown_finished = true
+        if shutdown_thread then
+            pcall(coroutine.close, shutdown_thread)
+            shutdown_thread, shutdown_pending = nil, nil
+            shutdown_state.uncertain = true
+        end
+    end
+    if shutdown_state and not shutdown_state.drain_ack and shutdown_state.uncertain then
+        -- Best effort only: enqueue the stopping tick and drain behind whatever
+        -- the unfinished journal pass already queued. No acknowledgement means
+        -- no persistence claim; two bounded client passes just give the helper
+        -- a chance to observe the requests before the supervisor cleans up.
+        if not shutdown_best_effort_sent and runtime.async_available() and helper:attached()
+            and type(helper.heartbeat) == "function" and type(helper.drain) == "function" then
+            shutdown_best_effort_sent = true
+            pcall(helper.heartbeat, helper, true, {timeout_ms = 3000})
+            pcall(helper.drain, helper, shutdown_state.reason, {
+                retire_generation_reason = shutdown_state.reason, timeout_ms = 3000,
+            })
+            for _ = 1, 2 do pcall(runtime.step_client, false) end
+        end
+        if not shutdown_reported then
+            shutdown_reported = true
+            report_cleanup(shutdown_failure
+                or "The bridge-fs helper did not acknowledge stopping and retirement; "
+                .. "no durable retirement proof was claimed.")
+        end
+    end
+    return shutdown_state
+end
+
+-- Atexit/bounded compatibility entry point. While REAPER is alive the bridge
+-- uses begin/step/finish across deferred turns instead. Here only a handful of
+-- immediate passes are attempted: persistence remains explicitly uncertain if
+-- tick(0)/drain have not settled, and the supervisor owns child cleanup.
+function runtime.shutdown(reason)
+    local state = runtime.begin_shutdown(reason)
+    for _ = 1, 8 do
+        local status = runtime.step_shutdown()
+        if status == "done" or status == "error" or status == "idle" then break end
+    end
+    return runtime.finish_shutdown()
 end
 
 function runtime.dispatch(tool, args, target)
     local handler = handlers[tool]
     check(handler, "Unknown REAPER runtime tool.")
+    check(generation_current(), "The bridge session generation was replaced; reload the bridge before native work.")
     return handler(args, target)
 end
 
@@ -976,7 +1486,10 @@ local edit_requests = submodule("mcp_reaper_edit_requests.lua", json, check, com
     end,
 })
 handlers.get_edit_request = edit_requests.get_edit_request
-runtime.apply_edit_request = edit_requests.apply_edit_request
+function runtime.apply_edit_request(...)
+    check(generation_current(), "The bridge session generation was replaced; reload the bridge before native work.")
+    return edit_requests.apply_edit_request(...)
+end
 
 local workflow_tools
 local function workflow_handler(name)

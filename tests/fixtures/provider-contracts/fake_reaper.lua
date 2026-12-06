@@ -358,8 +358,16 @@ function fake.new()
         return nil
     end
 
-    function reaper.RecursiveCreateDirectory()
-        return 1
+    function reaper.RecursiveCreateDirectory(path)
+        if package.config:sub(1, 1) == "\\" then
+            local native = path:gsub("/", "\\")
+            local quoted = '"' .. native:gsub('"', '""') .. '"'
+            local ok = os.execute("cmd.exe /D /C mkdir " .. quoted .. " >NUL 2>NUL")
+            return ok == true or ok == 0
+        end
+        local quoted = "'" .. path:gsub("'", "'\\''") .. "'"
+        local ok = os.execute("mkdir -p -- " .. quoted .. " 2>/dev/null")
+        return ok == true or ok == 0
     end
 
     function reaper.file_exists()

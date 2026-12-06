@@ -69,7 +69,9 @@ def api_row(namespace: str, name: str, provider: str, *, source: str = "runtime"
 
 class Fixture:
     def __init__(self) -> None:
-        self._temporary = tempfile.TemporaryDirectory(prefix="mcp-reaper-evd-")
+        # Some fixtures are also opened directly by the test and its subprocesses.
+        prefix = "mre-" if os.name == "nt" else "mcp-reaper-evd-"
+        self._temporary = tempfile.TemporaryDirectory(prefix=prefix)
         self.temp = Path(self._temporary.name)
         self.root = self.temp / "native-evidence"
         self.root.mkdir()
@@ -732,6 +734,20 @@ class ManifestAndShardTests(unittest.TestCase):
 
     def tearDown(self):
         self.fixture.close()
+
+    def test_long_bundle_path_supports_assembly_and_verification(self):
+        relative = Path("published") / ("workspace-" + "a" * 100) / ("release-" + "b" * 100)
+        output = self.fixture.temp / relative
+        self.assertGreater(len(str(output / "profiles" / ("c" * 64) / "profile.json")), 260)
+        cleanup_root = bc._filesystem_path(self.fixture.temp / "published")
+        try:
+            _, summary = self.fixture.build(output=str(relative))
+            result = bc.verify_bundle(output)
+            self.assertEqual(result["profiles"], 1)
+            self.assertEqual(result["rows"], summary["total_expected_contexts"])
+        finally:
+            if cleanup_root.exists():
+                shutil.rmtree(cleanup_root)
 
     def test_manifest_tamper_missing_file_and_count_mismatch_fail_closed(self):
         manifest, _ = self.fixture.build()

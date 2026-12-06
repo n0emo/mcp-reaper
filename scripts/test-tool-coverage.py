@@ -30,6 +30,9 @@ PREFERENCE_SURFACE = ROOT / "scripts" / "test-preference-surface.py"
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
+    # Python 3.14 dataclasses resolve their defining module through
+    # sys.modules, so an unregistered spec would fail at class creation.
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -39,6 +42,7 @@ surface_spec = importlib.util.spec_from_file_location(
     "preference_surface", PREFERENCE_SURFACE
 )
 surface = importlib.util.module_from_spec(surface_spec)
+sys.modules["preference_surface"] = surface
 surface_spec.loader.exec_module(surface)
 
 CASES = []

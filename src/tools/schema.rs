@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+#[cfg(not(windows))]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -619,7 +620,14 @@ fn read_private_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn read_private_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    crate::artifacts::windows_metadata::read_metadata_file(path, limit)
+        .ok()
+        .flatten()
+}
+
+#[cfg(not(any(unix, windows)))]
 fn read_private_bounded(_path: &Path, _limit: u64) -> Option<Vec<u8>> {
     None
 }
@@ -651,9 +659,24 @@ fn trusted_directory(path: &Path, private: bool) -> bool {
     })
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn trusted_directory(path: &Path, _private: bool) -> bool {
+    crate::artifacts::windows_metadata::trusted_metadata_directory(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn trusted_directory(_path: &Path, _private: bool) -> bool {
     false
+}
+
+#[cfg(windows)]
+fn metadata_entries(path: &Path) -> Result<impl Iterator<Item = PathBuf>, ArtifactError> {
+    crate::artifacts::windows_metadata::list_metadata_directory(path).map(Vec::into_iter)
+}
+
+#[cfg(not(windows))]
+fn metadata_entries(path: &Path) -> std::io::Result<impl Iterator<Item = PathBuf>> {
+    Ok(fs::read_dir(path)?.flatten().map(|entry| entry.path()))
 }
 
 pub(super) fn maintain_artifacts(bridge: &Bridge) {
@@ -684,9 +707,8 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
         *last = Some(std::time::Instant::now());
     }
     let mut evidence = MaintenanceEvidence::default();
-    if let Ok(entries) = fs::read_dir(&instances) {
-        for entry in entries.flatten() {
-            let path = entry.path();
+    if let Ok(entries) = metadata_entries(&instances) {
+        for path in entries {
             if path.extension().and_then(|value| value.to_str()) != Some("json") {
                 continue;
             }
@@ -713,9 +735,8 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
             }
         }
     }
-    if let Ok(entries) = fs::read_dir(&instances) {
-        for entry in entries.flatten() {
-            let path = entry.path();
+    if let Ok(entries) = metadata_entries(&instances) {
+        for path in entries {
             if !trusted_directory(&path, false) {
                 continue;
             }
@@ -724,10 +745,9 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
             };
             let retired_dir = path.join("retired-generations-v1");
             if trusted_directory(&retired_dir, false)
-                && let Ok(retired) = fs::read_dir(&retired_dir)
+                && let Ok(retired) = metadata_entries(&retired_dir)
             {
-                for entry in retired.flatten() {
-                    let proof_path = entry.path();
+                for proof_path in retired {
                     if proof_path.extension().and_then(|value| value.to_str()) != Some("json") {
                         continue;
                     }
@@ -762,7 +782,7 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
                         && proof["process_start"]
                             .as_str()
                             .is_some_and(|start| !start.is_empty())
-                        && matches!(kind, Some("posix-ps-start" | "linux-proc-start"))
+                        && kind.is_some_and(crate::process_identity::known_start_kind)
                     {
                         let key = (instance_id.to_owned(), session_id.to_owned());
                         evidence.dead_generations.insert(key.clone());
@@ -778,13 +798,13 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
             if !trusted_directory(&jobs, true) {
                 continue;
             }
-            let Ok(jobs) = fs::read_dir(jobs) else {
+            let Ok(jobs) = metadata_entries(&jobs) else {
                 continue;
             };
             let mut terminal_artifacts: BTreeMap<String, Option<MaintenanceOwnerEvidence>> =
                 BTreeMap::new();
-            for entry in jobs.flatten() {
-                let Some((owner, record)) = canonical_job_record(&entry.path(), instance_id) else {
+            for path in jobs {
+                let Some((owner, record)) = canonical_job_record(&path, instance_id) else {
                     continue;
                 };
                 let state = record["state"].as_str().unwrap_or_default();
@@ -946,18 +966,18 @@ fn scan_instance_staging(root: &Path, instance_id: &str, project_id: &str) -> Ve
         .join("instances")
         .join(instance_id)
         .join("artifacts-v1");
-    let Ok(entries) = fs::read_dir(&directory) else {
+    let Ok(entries) = metadata_entries(&directory) else {
         return Vec::new();
     };
     let mut staged = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
+    for path in entries {
         let Some(artifact_id) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
         if !is_artifact_id(artifact_id) {
             continue;
         }
+        #[cfg(not(windows))]
         if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
             continue;
         }
@@ -1231,7 +1251,21 @@ fn sync_private_json(
         .map_err(|error| format!("{label} fsync failed: {error}"))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn sync_private_json(
+    path: &Path,
+    limit: u64,
+    label: &str,
+    validate: impl Fn(&Value) -> bool,
+) -> Result<(), String> {
+    if injected_sync_failure(label) {
+        return Err(format!("injected fsync failure for {label}"));
+    }
+    crate::artifacts::windows_metadata::sync_metadata_json(path, limit, validate)
+        .map_err(|error| format!("{label} sync failed: {}", error.message()))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn sync_private_json(
     _path: &Path,
     _limit: u64,
@@ -1263,7 +1297,15 @@ fn sync_private_directory(path: &Path, label: &str) -> Result<(), String> {
             .sync_all()
             .map_err(|error| format!("{label} fsync failed: {error}"))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        if injected_sync_failure(label) {
+            return Err(format!("injected fsync failure for {label}"));
+        }
+        crate::artifacts::windows_metadata::sync_metadata_directory(path)
+            .map_err(|error| format!("{label} sync failed: {}", error.message()))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, label);
         Err("artifact durability requires a supported secure store".to_owned())
@@ -1370,6 +1412,7 @@ fn sync_completed_job_journal(root: &Path, owner: &Owner, completed: &Value) -> 
                 && value["state"].as_str() == Some("completed")
                 && [
                     "artifact_producer",
+                    "artifact_export_request",
                     "artifact",
                     "artifacts",
                     "artifact_error",
@@ -1378,62 +1421,138 @@ fn sync_completed_job_journal(root: &Path, owner: &Owner, completed: &Value) -> 
                 .all(|field| value.get(field) == completed.get(field))
         },
     )?;
-    // The matching producer request record is part of the same authoritative
-    // publication. It is read through the private nofollow path and synced,
-    // never rewritten by core. Direct fixture or legacy jobs may predate the
-    // request journal, so absence is tolerated; a present record must match.
     let requests = instance.join("artifact-requests-v1");
-    let mut synced_request = false;
-    if let Ok(entries) = fs::read_dir(&requests) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(request_id) = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_suffix(".json"))
-                .filter(|name| {
-                    name.len() == 32
-                        && name
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                })
-            else {
-                continue;
-            };
-            let Some(bytes) = read_private_request(&path) else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-                continue;
-            };
-            if value["request_id"].as_str() != Some(request_id)
+    sync_completed_request(&requests, owner, completed.get("artifact_export_request"))?;
+    sync_private_directory(&jobs, "artifact-jobs-directory")?;
+    sync_private_directory(&instance, "artifact-instance-directory")
+}
+
+fn private_request_entries(path: &Path) -> Result<Vec<PathBuf>, String> {
+    let failed = || "The private artifact request directory could not be enumerated.".to_owned();
+    #[cfg(windows)]
+    {
+        crate::artifacts::windows_metadata::list_optional_metadata_directory(path)
+            .map(Option::unwrap_or_default)
+            .map_err(|_| failed())
+    }
+    #[cfg(not(windows))]
+    {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Ok(_) if trusted_directory(path, true) => {}
+            _ => return Err(failed()),
+        }
+        fs::read_dir(path)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect()
+            })
+            .map_err(|_| failed())
+    }
+}
+
+fn request_entry_id(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    // On Windows a backup-only key means publication is in progress, not
+    // that the legacy job has no request. Require the primary to sync.
+    #[cfg(windows)]
+    let name = name.strip_suffix(".previous").unwrap_or(name);
+    name.strip_suffix(".json").filter(|id| is_hex_id(id))
+}
+
+fn matching_request(value: &Value, request_id: &str, owner: &Owner) -> bool {
+    value["version"].as_u64() == Some(1)
+        && value["state"].as_str() == Some("job")
+        && value["request_id"].as_str() == Some(request_id)
+        && value["instance_id"].as_str() == Some(owner.instance_id.as_str())
+        && value["session_id"].as_str() == Some(owner.session_id.as_str())
+        && value["project_id"].as_str() == Some(owner.project_id.as_str())
+        && value["job_id"].as_str() == Some(owner.job_id.as_str())
+}
+
+fn sync_completed_request(
+    requests: &Path,
+    owner: &Owner,
+    link: Option<&Value>,
+) -> Result<(), String> {
+    let invalid = || "The private artifact request journal could not be verified.".to_owned();
+    let mut matched = false;
+    if let Some(link) = link {
+        let request_id = link["request_id"]
+            .as_str()
+            .filter(|id| is_hex_id(id))
+            .ok_or_else(invalid)?;
+        if link["version"].as_u64() != Some(1)
+            || link["job_id"].as_str() != Some(&owner.job_id)
+            || !link["launch_id"].as_str().is_some_and(is_hex_id)
+            || !link["canonical"].is_string()
+            || !matches!(
+                link["source_kind"].as_str(),
+                Some("midi" | "render" | "waveform")
+            )
+            || !link["artifact_id"].as_str().is_some_and(is_artifact_id)
+            || !trusted_directory(requests, true)
+        {
+            return Err(invalid());
+        }
+        sync_private_json(
+            &requests.join(format!("{request_id}.json")),
+            MAX_REQUEST_RECORD_BYTES,
+            "artifact-completed-request",
+            |value| {
+                matching_request(value, request_id, owner)
+                    && ["launch_id", "canonical", "source_kind", "artifact_id"]
+                        .into_iter()
+                        .all(|field| value.get(field) == link.get(field))
+            },
+        )?;
+        matched = true;
+    } else {
+        // Legacy producers may have no request. Without a persisted link, an
+        // unreadable canonical entry cannot be excluded from this job.
+        let entries = private_request_entries(requests)?;
+        let ids: BTreeSet<_> = entries
+            .iter()
+            .filter_map(|path| request_entry_id(path))
+            .collect();
+        for request_id in ids {
+            let path = requests.join(format!("{request_id}.json"));
+            let bytes = read_private_request(&path).ok_or_else(invalid)?;
+            let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            let job_id = value.get("job_id").filter(|value| !value.is_null());
+            if value["version"].as_u64() != Some(1)
+                || value["request_id"].as_str() != Some(request_id)
                 || value["instance_id"].as_str() != Some(owner.instance_id.as_str())
-                || value["session_id"].as_str() != Some(owner.session_id.as_str())
-                || value["project_id"].as_str() != Some(owner.project_id.as_str())
-                || value["job_id"].as_str() != Some(owner.job_id.as_str())
+                || !value["session_id"].as_str().is_some_and(is_hex_id)
+                || !value["project_id"].as_str().is_some_and(is_hex_id)
+                || (value["state"] == "job" && job_id.is_none())
+                || job_id.is_some_and(|job_id| {
+                    !job_id
+                        .as_str()
+                        .and_then(|id| id.strip_prefix(owner.instance_id.as_str()))
+                        .and_then(|suffix| suffix.strip_prefix('-'))
+                        .is_some_and(is_hex_id)
+                })
             {
+                return Err(invalid());
+            }
+            if value["job_id"].as_str() != Some(owner.job_id.as_str()) {
                 continue;
             }
             sync_private_json(
                 &path,
                 MAX_REQUEST_RECORD_BYTES,
                 "artifact-completed-request",
-                |value| {
-                    value["request_id"].as_str() == Some(request_id)
-                        && value["instance_id"].as_str() == Some(owner.instance_id.as_str())
-                        && value["session_id"].as_str() == Some(owner.session_id.as_str())
-                        && value["project_id"].as_str() == Some(owner.project_id.as_str())
-                        && value["job_id"].as_str() == Some(owner.job_id.as_str())
-                },
+                |value| matching_request(value, request_id, owner),
             )?;
-            synced_request = true;
+            matched = true;
         }
     }
-    if synced_request {
-        sync_private_directory(&requests, "artifact-requests-directory")?;
+    if matched {
+        sync_private_directory(requests, "artifact-requests-directory")?;
     }
-    sync_private_directory(&jobs, "artifact-jobs-directory")?;
-    sync_private_directory(&instance, "artifact-instance-directory")
+    Ok(())
 }
 
 fn projection_path(root: &Path, owner: &Owner) -> Result<PathBuf, ArtifactError> {
@@ -1445,14 +1564,27 @@ fn projection_path(root: &Path, owner: &Owner) -> Result<PathBuf, ArtifactError>
 
 fn read_job_projection(root: &Path, owner: &Owner) -> Result<Option<Value>, ArtifactError> {
     let path = projection_path(root, owner)?;
-    if let Err(error) = fs::symlink_metadata(&path)
-        && error.kind() == std::io::ErrorKind::NotFound
-    {
-        return Ok(None);
-    }
     let malformed =
         || artifact_failure("corrupt", "The private artifact job projection is invalid.");
-    let bytes = read_private_job(&path).ok_or_else(malformed)?;
+    #[cfg(windows)]
+    let bytes = {
+        let Some(bytes) =
+            crate::artifacts::windows_metadata::read_metadata_file(&path, MAX_JOB_RECORD_BYTES)
+                .map_err(|_| malformed())?
+        else {
+            return Ok(None);
+        };
+        bytes
+    };
+    #[cfg(not(windows))]
+    let bytes = {
+        if let Err(error) = fs::symlink_metadata(&path)
+            && error.kind() == std::io::ErrorKind::NotFound
+        {
+            return Ok(None);
+        }
+        read_private_job(&path).ok_or_else(malformed)?
+    };
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| malformed())?;
     if value["version"].as_u64() != Some(1)
         || job_owner(&value).as_ref() != Some(owner)
@@ -1461,6 +1593,17 @@ fn read_job_projection(root: &Path, owner: &Owner) -> Result<Option<Value>, Arti
         return Err(malformed());
     }
     Ok(Some(value))
+}
+
+fn sync_job_projection(root: &Path, owner: &Owner, projection: &Value) -> Result<(), String> {
+    let path = projection_path(root, owner).map_err(|error| error.message().to_owned())?;
+    sync_private_json(
+        &path,
+        MAX_JOB_RECORD_BYTES,
+        "artifact-projection",
+        |value| value == projection,
+    )?;
+    sync_private_directory(path.parent().unwrap(), "artifact-projection-directory")
 }
 
 fn write_job_projection(
@@ -1499,10 +1642,8 @@ fn write_job_projection(
     if bytes.len() as u64 > MAX_JOB_RECORD_BYTES {
         return Err("The artifact projection exceeds the size limit.".to_owned());
     }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(any(unix, windows))]
+    let temporary_name = {
         let mut random = [0_u8; 16];
         getrandom::fill(&mut random)
             .map_err(|_| "Could not allocate an artifact projection temp name.".to_owned())?;
@@ -1511,7 +1652,13 @@ fn write_job_projection(
             use std::fmt::Write as _;
             write!(suffix, "{byte:02x}").unwrap();
         }
-        let temporary = path.with_file_name(format!("{}.mcp-artifact.{suffix}.tmp", owner.job_id));
+        format!("{}.mcp-artifact.{suffix}.tmp", owner.job_id)
+    };
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let temporary = path.with_file_name(temporary_name);
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1534,7 +1681,30 @@ fn write_job_projection(
         }
         sync_private_directory(path.parent().unwrap(), "artifact-projection-directory")
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        crate::artifacts::windows_metadata::publish_metadata_file(
+            &path,
+            &temporary_name,
+            &bytes,
+            || {
+                if injected_sync_failure("artifact-projection-directory") {
+                    return Err(artifact_failure(
+                        "io",
+                        "injected fsync failure for artifact-projection-directory",
+                    ));
+                }
+                Ok(())
+            },
+        )
+        .map_err(|error| {
+            format!(
+                "Could not publish the artifact projection: {}",
+                error.message()
+            )
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, bytes);
         Err("Artifact projection requires a supported secure store.".to_owned())
@@ -1558,6 +1728,7 @@ fn project_job_success(mut job: Value, artifacts: Vec<Value>) -> Value {
 }
 
 fn project_job_failure(mut job: Value, code: &str, message: &str) -> Value {
+    let message: String = message.chars().take(512).collect();
     job["state"] = json!("failed");
     job["artifact_error"] = json!({"code": code, "message": message});
     if job["error"].as_str().is_none_or(str::is_empty) {
@@ -1837,12 +2008,25 @@ fn rewrite_one_job_artifact(bridge: &Bridge, mut job: Value) -> Value {
             );
         }
         if let Some(artifacts) = verified {
+            if let Some(projection) = &projection
+                && let Err(error) = sync_job_projection(root, &owner, projection)
+            {
+                return project_unconfirmed_projection(job, &error);
+            }
             return project_job_success(job, artifacts);
         }
         let mut artifacts = Vec::new();
         for artifact_id in &producer.artifact_ids {
             match store.commit_staged(&owner, artifact_id) {
                 Ok(artifact) => artifacts.push(artifact),
+                Err(error) if error.keeps_staging() => {
+                    let message = if error.is_retryable() {
+                        format!("{} Retry get_job.", error.message())
+                    } else {
+                        error.message().to_owned()
+                    };
+                    return project_job_failure(job, error.code(), &message);
+                }
                 Err(error) => {
                     let cleanup =
                         cleanup_terminal_staging(&store, &owner, &producer.artifact_ids, "failed");
@@ -1868,7 +2052,7 @@ fn rewrite_one_job_artifact(bridge: &Bridge, mut job: Value) -> Value {
         } else {
             None
         };
-        let _ = write_job_projection(
+        if let Err(error) = write_job_projection(
             root,
             &owner,
             "completed",
@@ -1876,7 +2060,9 @@ fn rewrite_one_job_artifact(bridge: &Bridge, mut job: Value) -> Value {
             all.as_ref(),
             None,
             None,
-        );
+        ) {
+            return project_unconfirmed_projection(job, &error);
+        }
         return project_job_success(job, artifacts);
     }
     if terminal_cleanup_reason(journal_state).is_some() {
@@ -1915,6 +2101,15 @@ fn rewrite_one_job_artifact(bridge: &Bridge, mut job: Value) -> Value {
     job
 }
 
+fn project_unconfirmed_projection(job: Value, error: &str) -> Value {
+    project_job_failure(
+        job,
+        "io",
+        &format!(
+            "Artifact payload is committed, but the job projection is not durably confirmed. Retry get_job. {error}"
+        ),
+    )
+}
 fn error_location(error: &jsonschema::ValidationError<'_>) -> String {
     let path = error.instance_path().as_str();
     if path.is_empty() {

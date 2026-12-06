@@ -14,12 +14,16 @@ is passed to the worker.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
+from functools import lru_cache
 import hashlib
+import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -27,13 +31,9 @@ import tempfile
 import threading
 import time
 from typing import Iterable, Optional
+import uuid
 
 PROTOCOL = 1
-INSTANCE = "1" * 32
-SESSION = "2" * 32
-PROJECT = "3" * 32
-JOB_KEY = "4" * 32
-JOB_ID = f"{INSTANCE}-{JOB_KEY}"
 TAKE_GUID = "{a0000000-0000-0000-0000-000000000000}"
 CONTROL_LIMIT = 16 * 1024
 
@@ -45,12 +45,34 @@ class DriverError(RuntimeError):
         self.message = message
 
 
-def _private(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        path.chmod(0o700)
-    except OSError:
-        pass
+@lru_cache(maxsize=1)
+def _windows_installer():
+    path = Path(__file__).with_name("install-bridge.py")
+    spec = importlib.util.spec_from_file_location("worker_driver_install_bridge", path)
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    return installer
+
+
+def _private(path: Path, resources: ExitStack, *, fresh: bool = False) -> None:
+    if os.name == "nt":
+        installer = _windows_installer()
+        filesystem = installer._windows_filesystem()
+        try:
+            with installer._directory_handle(path.parent, ()):
+                try:
+                    filesystem.mkdir_private(path)
+                except FileExistsError:
+                    if fresh:
+                        raise
+                resources.enter_context(filesystem.open(path, directory=True, private=True))
+        except (OSError, installer.Conflict) as error:
+            raise DriverError("worker_unavailable", f"cannot use private worker directory {path}: {error}") from error
+    else:
+        path.mkdir(mode=0o700, exist_ok=not fresh)
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise DriverError("worker_unavailable", f"not an owned private worker directory: {path}")
 
 
 def _write(path: Path, value: object) -> None:
@@ -81,33 +103,28 @@ def _read(path: Path) -> Optional[dict]:
     return value if isinstance(value, dict) else None
 
 
-def _owner() -> dict:
-    return {
-        "instance_id": INSTANCE,
-        "session_id": SESSION,
-        "project_id": PROJECT,
-        "job_id": JOB_ID,
-    }
+def _write_session_manifest(path: Path, owner: dict) -> None:
+    instance_id = owner["instance_id"]
+    _write(path, {
+        "instance_id": instance_id,
+        "session_id": owner["session_id"],
+        "spool_directory": str(path.parent / instance_id),
+        "heartbeat_unix_ms": int(time.time() * 1000),
+        "reaper_version": "artifact-worker-driver",
+        "bridge_version": "offline-driver",
+        "artifact_worker_protocol": PROTOCOL,
+        "process_id": str(os.getpid()),
+        "process_start": "driver",
+    })
 
 
-def _session_manifest(path: Path, stop: threading.Event) -> None:
-    while not stop.is_set():
+def _session_manifest(path: Path, owner: dict, stop: threading.Event) -> None:
+    while not stop.wait(1.0):
         try:
-            _write(path, {
-                "instance_id": INSTANCE,
-                "session_id": SESSION,
-                "spool_directory": str(path.parent / INSTANCE),
-                "heartbeat_unix_ms": int(time.time() * 1000),
-                "reaper_version": "artifact-worker-driver",
-                "bridge_version": "offline-driver",
-                "artifact_worker_protocol": PROTOCOL,
-                "process_id": str(os.getpid()),
-                "process_start": "driver",
-            })
+            _write_session_manifest(path, owner)
         except OSError:
             stop.set()
             return
-        stop.wait(1.0)
 
 
 def _samples(frames: int, rate: int, channels: int, amplitude: float = 0.25) -> Iterable[float]:
@@ -179,20 +196,45 @@ def drive_worker(
             raise ValueError("artifact bins cannot exceed frames")
         effective_bins = bins
 
-    owns_root = bridge_dir is None
-    root = Path(bridge_dir) if bridge_dir is not None else Path(tempfile.mkdtemp(prefix="mcp-reaper-worker-"))
-    if owns_root:
-        root.chmod(0o700)
-    instances = root / "instances"
-    instance_dir = instances / INSTANCE
-    workers = instance_dir / "artifact-workers-v1"
-    job_dir = workers / JOB_ID
-    for directory in (root, instances, instance_dir, workers, job_dir):
-        _private(directory)
+    if bridge_dir is not None:
+        # The worker rejects a relative private root; resolve before validating
+        # or creating any child so CLI and import callers behave identically.
+        root = Path(bridge_dir).expanduser().resolve()
+        root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    else:
+        root = Path(tempfile.gettempdir()).resolve() / f"mcp-reaper-worker-{uuid.uuid4().hex}"
+    instance_id = uuid.uuid4().hex
+    owner = {
+        "instance_id": instance_id,
+        "session_id": uuid.uuid4().hex,
+        "project_id": uuid.uuid4().hex,
+        "job_id": f"{instance_id}-{uuid.uuid4().hex}",
+    }
 
-    manifest = instances / f"{INSTANCE}.json"
+    # Share only the checked container. Each invocation exclusively creates
+    # its own instance, worker job and heartbeat, including concurrent runs.
+    with ExitStack() as cleanup, ExitStack() as resources:
+        _private(root, resources, fresh=bridge_dir is None)
+        if bridge_dir is None and not keep:
+            cleanup.callback(shutil.rmtree, root)
+        instances = root / "instances"
+        _private(instances, resources)
+        instance_dir = instances / instance_id
+        workers = instance_dir / "artifact-workers-v1"
+        job_dir = workers / owner["job_id"]
+        for directory in (instance_dir, workers, job_dir):
+            _private(directory, resources, fresh=True)
+        return _drive_job(
+            binary, root, job_dir, instances / f"{instance_id}.json", owner,
+            frames, rate, channels, bins, effective_bins, mode, samples, cancel_after, timeout,
+        )
+
+
+def _drive_job(binary, root, job_dir, manifest, owner, frames, rate, channels, bins, effective_bins,
+               mode, samples, cancel_after, timeout):
+    _write_session_manifest(manifest, owner)
     stop = threading.Event()
-    heartbeat = threading.Thread(target=_session_manifest, args=(manifest, stop), daemon=True)
+    heartbeat = threading.Thread(target=_session_manifest, args=(manifest, owner, stop), daemon=True)
     heartbeat.start()
 
     started = time.monotonic()
@@ -202,7 +244,7 @@ def drive_worker(
         _write(job_dir / "request.json", {
             "protocol": PROTOCOL,
             "event": "capture",
-            "owner": _owner(),
+            "owner": owner,
             "mode": mode,
             "encoding": "interleaved_f64le",
             "frames": frames,
@@ -215,15 +257,24 @@ def drive_worker(
         })
         with log_path.open("wb") as log:
             process = subprocess.Popen(
-                [str(binary), "artifact-worker", "--bridge-dir", str(root), "--job-id", JOB_ID],
+                [str(binary), "artifact-worker", "--bridge-dir", str(root), "--job-id", owner["job_id"]],
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
         ready = _wait_for(job_dir / "ready.json", process, 10.0)
         if ready is None:
-            raise DriverError("worker_unavailable", "worker did not publish ready.json")
-        if ready.get("owner") != _owner():
+            tail = ""
+            try:
+                tail = log_path.read_text(encoding="utf-8", errors="replace")[-4096:].strip()
+            except OSError:
+                pass
+            exit_code = process.poll()
+            detail = f"worker did not publish ready.json (exit={exit_code})"
+            if tail:
+                detail += ": " + tail
+            raise DriverError("worker_unavailable", detail)
+        if ready.get("owner") != owner:
             raise DriverError("corrupt", "ready.json owner mismatch")
 
         block_frames = block_frames_for(mode, channels)
@@ -233,6 +284,8 @@ def drive_worker(
         sequence = 0
         captured = 0
         while captured < frames:
+            if time.monotonic() - started >= timeout:
+                raise DriverError("deadline", "worker capture exceeded its driver deadline")
             if process.poll() is not None:
                 raise DriverError("worker_lost", "worker exited during capture")
             pending = [item for item in pending if (job_dir / f"block-{item}.pcm").exists()]
@@ -256,7 +309,7 @@ def drive_worker(
             captured += count
             if cancel_after is not None and sequence >= cancel_after:
                 _write(job_dir / "cancel.json", {
-                    "protocol": PROTOCOL, "event": "cancel", "owner": _owner(),
+                    "protocol": PROTOCOL, "event": "cancel", "owner": owner,
                 })
                 exited = _wait_exit(process, 8.0)
                 error = _read(job_dir / "error.json")
@@ -280,7 +333,7 @@ def drive_worker(
         _write(job_dir / "sealed.json", {
             "protocol": PROTOCOL,
             "event": "sealed",
-            "owner": _owner(),
+            "owner": owner,
             "byte_count": frames * frame_bytes,
             "frame_count": frames,
         })
@@ -291,7 +344,7 @@ def drive_worker(
         while time.monotonic() - started < timeout:
             finished = _read(job_dir / "finished.json")
             if finished is not None:
-                if finished.get("owner") != _owner():
+                if finished.get("owner") != owner:
                     raise DriverError("corrupt", "finished.json owner mismatch")
                 waveform = (job_dir / "waveform.part").read_bytes()
                 expected = effective_bins * channels * 8
@@ -326,7 +379,7 @@ def drive_worker(
             elif time.monotonic() - changed > 10.0:
                 if process.poll() is None:
                     _write(job_dir / "cancel.json", {
-                        "protocol": PROTOCOL, "event": "cancel", "owner": _owner(),
+                        "protocol": PROTOCOL, "event": "cancel", "owner": owner,
                     })
                 _wait_exit(process, 8.0)
                 raise DriverError("worker_lost", "worker heartbeat stopped for ten seconds")
@@ -339,8 +392,6 @@ def drive_worker(
         if process is not None and process.poll() is None:
             _wait_exit(process, 4.0)
         heartbeat.join(timeout=2.0)
-        if owns_root and not keep:
-            shutil.rmtree(root, ignore_errors=True)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

@@ -10,13 +10,15 @@
 -- (documented archive layout) and uses the package-bridge format:
 --   {schema_version=1, kind="mcp-reaper-artifact-worker", worker_protocol=1,
 --    bridge_version=<bridge version>, target=<rust target triple>,
---    path=<relative POSIX executable path>, bytes=<size>, sha256=<64 hex>,
+--    path=<relative executable path>, bytes=<size>, sha256=<64 hex>,
 --    build={version=<bridge version>, source_commit=<40 hex>, target=...},
 --    owner={kind="package-archive"|"mcp-reaper-install", ...}}
 -- The executable path is resolved relative to the manifest directory and must
 -- stay inside it. Its owner, regular-file status, size, digest and target are
 -- verified before any launch. Manifest or binary mismatches fall back to the
--- bounded legacy analysis path.
+-- bounded legacy analysis path. POSIX launches through the fixed Perl verifier;
+-- Windows verifies the same fields in a generated PowerShell supervisor and
+-- launches a private worker.exec snapshot after the worker self-locks.
 local json, check, common, context = ...
 local analysis = {}
 local store, runtime = context.store, context.runtime
@@ -269,6 +271,26 @@ sub host_architecture {
     return ("$cpu-unknown-linux-gnu", $arm ? 0xb7 : 0x3e) if $system eq 'Linux';
     refuse('The analysis worker does not support this OS.');
 }
+sub bridge_manifest_marker {
+    my ($binary) = @_;
+    my $prefix = "MCP_REAPER_BRIDGE_MANIFEST_V1\n";
+    my $position = 0;
+    my $digest;
+    while (($position = index($binary, $prefix, $position)) >= 0) {
+        my $start = $position + length($prefix);
+        my $end = index($binary, "\n", $start);
+        last if $end < 0;
+        my $candidate = substr($binary, $start, $end - $start);
+        if (hex_digest($candidate)) {
+            refuse('The binary has a duplicate complete bridge manifest digest.')
+                if defined $digest;
+            $digest = $candidate;
+        }
+        $position = $end + 1;
+    }
+    return $digest;
+}
+
 sub verify_build {
     my ($binary, $record, $target, $cpu) = @_;
     my $darwin = $target =~ /darwin\z/;
@@ -287,9 +309,7 @@ sub verify_build {
         && equal($record->{build}, {version => $version, target => $target,
             source_commit => $source->{base_commit}, source => $source})
         or refuse('The artifact worker manifest source identity does not match the binary.');
-    my $modules = marker($binary, "MCP_REAPER_BRIDGE_MANIFEST_V1\n", 0);
-    !defined $modules || hex_digest($modules)
-        or refuse('The binary has an invalid complete bridge manifest digest.');
+    my $modules = bridge_manifest_marker($binary);
     return $modules;
 }
 sub module_manifest_digest {
@@ -649,7 +669,12 @@ local function worker_manifest_paths(directory)
 end
 
 local function host_target()
-    if windows then return nil end
+    if windows then
+        local architecture = (os.getenv("PROCESSOR_ARCHITECTURE") or ""):upper()
+        if architecture == "AMD64" then return "x86_64-pc-windows-msvc" end
+        if architecture == "ARM64" then return "aarch64-pc-windows-msvc" end
+        return nil
+    end
     local os_name = host_os()
     local machine = trimmed(run_command("uname -m 2>/dev/null"))
     if not os_name or not machine then return nil end
@@ -687,16 +712,25 @@ analysis._capture_estimate_seconds = capture_estimate_seconds
 
 -- Presence affects only whether to try the optional worker. It never grants
 -- launch authority; the off-thread supervisor validates every launch.
-local function has_worker_candidate()
-    local directory = not windows and source_directory()
-    if not directory or not reaper.file_exists("/usr/bin/perl") then return false end
+local function worker_manifest_candidate()
+    local directory = source_directory()
+    if not directory then return nil end
     local resource = current_resource_directory()
-    local paths = resource and directory == resource .. "Scripts/mcp-reaper/"
+    local function comparable(path)
+        return windows and path:gsub("\\", "/"):lower() or path
+    end
+    local paths = resource and comparable(directory) == comparable(resource .. "Scripts/mcp-reaper/")
         and {directory .. worker_manifest_name} or worker_manifest_paths(directory)
     for _, candidate in ipairs(paths) do
-        if reaper.file_exists(candidate) then return true end
+        if reaper.file_exists(candidate) then return candidate end
     end
-    return false
+    return nil
+end
+
+local function has_worker_candidate()
+    if not worker_manifest_candidate() then return false end
+    if windows then return host_target() ~= nil end
+    return reaper.file_exists("/usr/bin/perl")
 end
 
 local function supervisor_command(operation, owner)
@@ -712,13 +746,51 @@ local function supervisor_command(operation, owner)
         .. " -- " .. table.concat(arguments, " ")
 end
 
+local function windows_supervisor_command(owner, yield_step)
+    local win = assert(store.windows)
+    local target = host_target()
+    check(target, "The analysis worker does not support this host architecture.")
+    local source = assert(source_directory())
+    local module = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+    local program = dofile(module .. "mcp_reaper_windows_worker.lua")
+    local path = owner and (store.worker_directory(owner.job_id) .. separator .. "worker.ps1")
+        or (store.directory .. separator .. "worker-inspect.ps1")
+    local machine = target:find("aarch64", 1, true) and 43620 or 34404
+    local script = "$ErrorActionPreference='Stop'\n"
+        .. "$Operation=" .. win.literal(owner and "run" or "inspect") .. "\n"
+        .. "$BridgeInput=" .. win.literal(store.root) .. "\n"
+        .. "$Job=" .. win.literal(owner and owner.job_id or "") .. "\n"
+        .. "$OwnerInput=" .. win.literal(owner and json.encode(owner) or "") .. "\n"
+        .. "$SourceInput=" .. win.literal(source) .. "\n"
+        .. "$ResourceInput=" .. win.literal(current_resource_directory() or "") .. "\n"
+        .. "$Version=" .. win.literal(store.bridge_version) .. "\n"
+        .. "$Protocol=" .. tostring(store.artifact_worker_protocol or worker_protocol) .. "\n"
+        .. "$Target=" .. win.literal(target) .. "\n"
+        .. "$Machine=" .. tostring(machine) .. "\n"
+        .. win.files .. program
+    check(store.publish_bytes(path, script, 64 * 1024, true),
+        "Could not publish the private Windows worker supervisor.")
+    return win.command(path, script, yield_step), path
+end
+
+analysis._windows_supervisor_command = windows_supervisor_command
+
 -- Private provisioning diagnostic, not used for admission or launch.
 function analysis._worker_status()
-    if not windows then
-        local result = run_command(supervisor_command("inspect") .. " 2>/dev/null")
-        local ok, status = pcall(json.decode, result or "")
-        if ok and json.is_object(status) then return status end
+    if windows then
+        if has_worker_candidate() and type(reaper.ExecProcess) == "function" then
+            local command, path = windows_supervisor_command()
+            local reply = reaper.ExecProcess(command, 10000)
+            os.remove(path)
+            local ok, status = pcall(json.decode, reply and reply:match("^[^\r\n]*\r?\n(.*)$") or "")
+            if ok and json.is_object(status) then return status end
+        end
+        return {available = false, code = "worker_unavailable",
+            message = "No verified Windows artifact worker manifest is available."}
     end
+    local result = run_command(supervisor_command("inspect") .. " 2>/dev/null")
+    local ok, status = pcall(json.decode, result or "")
+    if ok and json.is_object(status) then return status end
     return {available = false, code = "worker_unavailable",
         message = "The POSIX artifact worker verifier is unavailable."}
 end
@@ -1348,17 +1420,22 @@ local function capture(project, mcp, directory, owner, prepared, mode, hard_dead
             if has_audio then audio_blocks = audio_blocks + 1 end
             local bytes = pack_block(samples, channels)
             check(#bytes == count * channels * 8, "The captured block has the wrong byte count.")
-            local part = directory .. separator .. "block-" .. sequence .. ".part"
-            local destination = directory .. separator .. "block-" .. sequence .. ".pcm"
-            local file, failure = io.open(part, "wb")
-            check(file, failure or "Could not create a private analysis block.")
-            if not store.private_file(part) then
-                file:close()
-                raise("io", "Could not secure the analysis block before writing.")
+            if store.fast_mode and store.fast_mode() then
+                local ok, failure = store.write_worker_pcm(directory, sequence, owner, bytes)
+                check(ok, failure or "Could not durably publish a private analysis block.")
+            else
+                local part = directory .. separator .. "block-" .. sequence .. ".part"
+                local destination = directory .. separator .. "block-" .. sequence .. ".pcm"
+                local file, failure = io.open(part, "wb")
+                check(file, failure or "Could not create a private analysis block.")
+                if not store.private_file(part) then
+                    file:close()
+                    raise("io", "Could not secure the analysis block before writing.")
+                end
+                check(file:write(bytes), "Could not write a private analysis block.")
+                check(file:close(), "Could not close a private analysis block.")
+                check(os.rename(part, destination), "Could not publish a private analysis block.")
             end
-            check(file:write(bytes), "Could not write a private analysis block.")
-            check(file:close(), "Could not close a private analysis block.")
-            check(os.rename(part, destination), "Could not publish a private analysis block.")
             outstanding[#outstanding + 1] = sequence
             sequence, processed = sequence + 1, processed + count
             if processed < frames then mcp.progress(processed / frames, "Capturing pre-FX audio") end
@@ -1550,12 +1627,8 @@ end
 analysis._classify_worker_failure = classify_worker_failure
 
 local function run_worker(project, prepared, mode, mcp, deadline_at)
-    if windows then
-        raise("worker_unavailable",
-            "The analysis worker requires the secure POSIX per-job lock and is not advertised on Windows.")
-    end
     if type(reaper.ExecProcess) ~= "function" or not has_worker_candidate() then
-        raise("worker_unavailable", "No artifact worker manifest and POSIX verifier are available.")
+        raise("worker_unavailable", "No artifact worker manifest and verified launcher are available.")
     end
     local owner = job_owner(mcp, project)
     mcp.artifact_owner = owner
@@ -1568,10 +1641,11 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
     local record = acquire_worker_slot(mcp, owner, mode, hard_deadline_at)
     local started = false
     local ok, result = pcall(function()
-        store.private_directory(store.artifact_workers_directory)
         local directory = store.worker_directory(job_id)
-        check(os.execute("umask 077; /bin/mkdir -- " .. quote(directory)),
-            "Could not exclusively create the private analysis worker directory.")
+        if not windows then store.private_directory(store.artifact_workers_directory) end
+        if not store.exclusive_directory(directory) then
+            raise("worker_unavailable", "Could not exclusively create the private analysis worker directory.")
+        end
         record.directory = directory
         local request = {
             protocol = 1, event = "capture", owner = owner, mode = mode,
@@ -1581,13 +1655,27 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
                 origin = prepared.origin},
             start_seconds = prepared.start_seconds, revision = prepared.revision,
         }
-        check(store.publish_control(directory, "request.json", request),
-            "Could not publish the private analysis request.")
+        if not store.publish_control(directory, "request.json", request) then
+            raise("worker_unavailable", "Could not publish the private analysis request.")
+        end
         check_wait(mcp, hard_deadline_at, "The analysis job expired before worker dispatch.")
         -- A failed/uncertain asynchronous host dispatch is never evidence
         -- that the supervisor did not run.
         register_worker_shutdown(mcp, directory, owner, function() return record.exit_confirmed end)
-        local command = supervisor_command("run", owner) .. " >/dev/null 2>&1"
+        local command
+        if windows then
+            local built, result = pcall(windows_supervisor_command, owner, function()
+                mcp.yield()
+                check_wait(mcp, hard_deadline_at, "The analysis job expired before worker dispatch.")
+            end)
+            if not built then
+                if type(result) == "string" and result:match("^ARTIFACT%[") then error(result, 0) end
+                raise("worker_unavailable", tostring(result))
+            end
+            command = result
+        else
+            command = supervisor_command("run", owner) .. " >/dev/null 2>&1"
+        end
         started = true
         local launched = reaper.ExecProcess(command, -1)
         check(launched ~= nil, "REAPER could not start the analysis worker supervisor.")

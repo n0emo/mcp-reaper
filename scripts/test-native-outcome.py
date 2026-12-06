@@ -106,7 +106,8 @@ def collect(evidence, run_id, target):
 def run_case(mode):
     base = Path(tempfile.mkdtemp(prefix=f"mcp-reaper-native-outcome-{mode}-"))
     evidence = base / "evidence"
-    binary = base / "mcp-reaper"
+    # The isolation restart path looks for the platform-native worker name.
+    binary = base / ("mcp-reaper.exe" if os.name == "nt" else "mcp-reaper")
     binary.write_bytes(b"offline fixture, never executed")
     run_id = "fixture-run"
 
@@ -153,7 +154,7 @@ def run_case(mode):
         (module / "mcp_reaper_bridge.lua").write_text("return {}", encoding="utf-8")
         manifest = module / "artifact-worker.json"
         manifest.write_text("{}", encoding="utf-8")
-        worker = module / "bin/mcp-reaper"
+        worker = module / "bin" / binary.name
         worker.parent.mkdir()
         shutil.copyfile(binary, worker)
         receipt = Path(resource) / ".mcp-reaper" / "artifact-worker-receipt.json"

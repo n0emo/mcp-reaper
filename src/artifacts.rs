@@ -5,8 +5,12 @@
 //! validated artifact/lease ID and a fixed file name; no caller-supplied path
 //! is ever opened.  POSIX builds use descriptor-relative `openat` with
 //! `O_NOFOLLOW`, regular-file/identity checks, private modes, and an exclusive
-//! per-instance `flock`.  Windows builds reject the store instead of falling
-//! back to a path-based implementation that cannot provide those guarantees.
+//! per-instance `flock`.  Windows builds use the equivalent backend in
+//! `artifacts_windows.rs`: handle-based opens that reject reparse points,
+//! devices, hard links and alternate data streams, protected current-user
+//! DACLs, volume/file identity plus digest verification, and an exclusive
+//! `LockFileEx` byte-range lock.  The same fail-closed error contract applies
+//! to operations the Windows backend does not implement.
 //!
 //! Public integration entry points (the core routes these, this module does not
 //! register MCP tools):
@@ -73,6 +77,16 @@ pub const LOCAL_OPERATIONS: [&str; 4] = [
 pub struct ArtifactError {
     code: &'static str,
     message: String,
+    staging_disposition: StagingDisposition,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum StagingDisposition {
+    #[default]
+    Terminal,
+    Retryable,
+    #[cfg(windows)]
+    Contested,
 }
 
 impl ArtifactError {
@@ -80,6 +94,7 @@ impl ArtifactError {
         Self {
             code,
             message: message.into(),
+            staging_disposition: StagingDisposition::Terminal,
         }
     }
 
@@ -89,6 +104,27 @@ impl ArtifactError {
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    pub(crate) fn is_retryable(&self) -> bool {
+        self.staging_disposition == StagingDisposition::Retryable
+    }
+
+    pub(crate) fn keeps_staging(&self) -> bool {
+        self.staging_disposition != StagingDisposition::Terminal
+    }
+
+    fn retryable(mut self) -> Self {
+        self.staging_disposition = StagingDisposition::Retryable;
+        self
+    }
+
+    #[cfg(windows)]
+    fn keep_staging(mut self) -> Self {
+        if !self.is_retryable() {
+            self.staging_disposition = StagingDisposition::Contested;
+        }
+        self
     }
 
     /// The `error` object used by the planned operation envelope.
@@ -130,7 +166,7 @@ impl ArtifactError {
     }
 
     fn io() -> Self {
-        Self::new("io", "Artifact store I/O failed.")
+        Self::new("io", "Artifact store I/O failed.").retryable()
     }
 
     fn unsupported() -> Self {
@@ -572,11 +608,11 @@ pub fn maintain_with_clock(
     evidence: &MaintenanceEvidence,
     clock: Arc<dyn Clock>,
 ) -> Result<MaintenanceReport, ArtifactError> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         unix::maintain(bridge_directory.as_ref(), evidence, clock)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (bridge_directory, evidence, clock);
         Err(ArtifactError::unsupported())
@@ -585,9 +621,9 @@ pub fn maintain_with_clock(
 
 /// Handle for a private staging producer.
 pub struct StagingWriter<'a> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     inner: Option<unix::StagingInner<'a>>,
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     _marker: std::marker::PhantomData<&'a ArtifactStore>,
     store: &'a ArtifactStore,
     artifact_id: String,
@@ -620,7 +656,7 @@ impl<'a> StagingWriter<'a> {
         self.written
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn append(&mut self, bytes: &[u8]) -> Result<(), ArtifactError> {
         let next = self
             .written
@@ -644,14 +680,14 @@ impl<'a> StagingWriter<'a> {
         Ok(())
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn append(&mut self, _bytes: &[u8]) -> Result<(), ArtifactError> {
         Err(ArtifactError::unsupported())
     }
 
     /// Flush, hash, and atomically publish the staged payload.  Success is the
     /// ready-manifest visibility point.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn finish(mut self, format: Value) -> Result<Value, ArtifactError> {
         let inner = self
             .inner
@@ -671,7 +707,7 @@ impl<'a> StagingWriter<'a> {
         result
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     pub fn finish(self, _format: Value) -> Result<Value, ArtifactError> {
         Err(ArtifactError::unsupported())
     }
@@ -680,6 +716,12 @@ impl<'a> StagingWriter<'a> {
     /// aborted.
     pub fn abort(mut self) -> Result<(), ArtifactError> {
         self.active = false;
+        // Close the producer handle before deletion.  POSIX permits unlinking
+        // an open file, but Windows keeps a delete-pending file visible until
+        // every handle (including ours) is closed; the directory cannot then
+        // be removed.
+        #[cfg(any(unix, windows))]
+        let _ = self.inner.take();
         self.store.abort_staging(&self.artifact_id)
     }
 }
@@ -694,7 +736,7 @@ impl ArtifactStore {
         file: std::fs::File,
         format: Value,
     ) -> Result<Value, ArtifactError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.finish_staging(
                 self,
@@ -706,7 +748,7 @@ impl ArtifactStore {
                 format,
             )
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (artifact_id, owner, reserved_bytes, written, file, format);
             Err(ArtifactError::unsupported())
@@ -714,11 +756,11 @@ impl ArtifactStore {
     }
 
     fn abort_staging(&self, artifact_id: &str) -> Result<(), ArtifactError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.abort_staging(self, artifact_id)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = artifact_id;
             Err(ArtifactError::unsupported())
@@ -729,6 +771,8 @@ impl ArtifactStore {
 impl Drop for StagingWriter<'_> {
     fn drop(&mut self) {
         if self.active {
+            #[cfg(any(unix, windows))]
+            let _ = self.inner.take();
             let _ = self.store.abort_staging(&self.artifact_id);
         }
     }
@@ -738,9 +782,9 @@ pub struct ArtifactStore {
     scope: VerifiedScope,
     config: StoreConfig,
     clock: Arc<dyn Clock>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     inner: unix::StoreInner,
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     _unsupported: (),
 }
 
@@ -780,7 +824,7 @@ impl ArtifactStore {
     ) -> Result<Self, ArtifactError> {
         scope.validate()?;
         config.validate()?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let inner =
                 unix::StoreInner::open(bridge_directory.as_ref(), &scope, &config, clock.clone())?;
@@ -791,7 +835,7 @@ impl ArtifactStore {
                 inner,
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (bridge_directory, config, clock);
             Err(ArtifactError::unsupported())
@@ -881,11 +925,11 @@ impl ArtifactStore {
     ) -> Result<Value, ArtifactError> {
         self.check_session(expected_session_id)?;
         validate_artifact_id(artifact_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.open_artifact(self, artifact_id)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = artifact_id;
             Err(ArtifactError::unsupported())
@@ -901,11 +945,11 @@ impl ArtifactStore {
         self.check_session(expected_session_id)?;
         validate_artifact_id(artifact_id)?;
         validate_lease_id(lease_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.renew_artifact(self, artifact_id, lease_id)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (artifact_id, lease_id);
             Err(ArtifactError::unsupported())
@@ -933,12 +977,12 @@ impl ArtifactStore {
                 "limit_bytes exceeds the artifact read limit.",
             ));
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner
                 .read_artifact(self, artifact_id, lease_id, offset_bytes, limit_bytes)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (artifact_id, lease_id, offset_bytes, limit_bytes);
             Err(ArtifactError::unsupported())
@@ -954,11 +998,11 @@ impl ArtifactStore {
         self.check_session(expected_session_id)?;
         validate_artifact_id(artifact_id)?;
         validate_lease_id(lease_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.release_artifact(self, artifact_id, lease_id)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (artifact_id, lease_id);
             Err(ArtifactError::unsupported())
@@ -979,7 +1023,7 @@ impl ArtifactStore {
                 "Artifact reservation exceeds the 268435456-byte limit.",
             ));
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let inner = self.inner.begin_staging(self, owner, reserved_bytes)?;
             let artifact_id = inner.artifact_id.clone();
@@ -992,7 +1036,7 @@ impl ArtifactStore {
                 active: true,
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (owner, reserved_bytes);
             Err(ArtifactError::unsupported())
@@ -1025,11 +1069,11 @@ impl ArtifactStore {
         owner.validate()?;
         self.check_owner(owner)?;
         validate_artifact_id(artifact_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.commit_staged(self, owner, artifact_id)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (owner, artifact_id);
             Err(ArtifactError::unsupported())
@@ -1046,11 +1090,11 @@ impl ArtifactStore {
         owner.validate()?;
         self.check_owner(owner)?;
         validate_artifact_id(artifact_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.committed_artifact(self, owner, artifact_id)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             Err(ArtifactError::unsupported())
         }
@@ -1070,12 +1114,12 @@ impl ArtifactStore {
         owner.validate()?;
         self.check_owner(owner)?;
         validate_artifact_id(artifact_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner
                 .cleanup_staging(self, owner, artifact_id, terminal_reason)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (owner, artifact_id, terminal_reason);
             Err(ArtifactError::unsupported())
@@ -1091,11 +1135,11 @@ impl ArtifactStore {
         reason: RetireReason,
     ) -> Result<(), ArtifactError> {
         validate_artifact_id(artifact_id)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.retire_artifact(self, artifact_id, reason)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (artifact_id, reason);
             Err(ArtifactError::unsupported())
@@ -1113,11 +1157,11 @@ impl ArtifactStore {
                 "project_id must be 32 lowercase hexadecimal digits.",
             ));
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.invalidate(self, Some(project_id), None, reason)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (project_id, reason);
             Err(ArtifactError::unsupported())
@@ -1135,11 +1179,11 @@ impl ArtifactStore {
                 "session_id must be 32 lowercase hexadecimal digits.",
             ));
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.invalidate(self, None, Some(session_id), reason)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (session_id, reason);
             Err(ArtifactError::unsupported())
@@ -1150,11 +1194,11 @@ impl ArtifactStore {
     /// remove old tombstones.  Unrecognized entries are quarantined, never
     /// followed or deleted.
     pub fn sweep(&self) -> Result<SweepReport, ArtifactError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.sweep(self, true)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             Err(ArtifactError::unsupported())
         }
@@ -1164,11 +1208,11 @@ impl ArtifactStore {
     /// janitors use this so a first worker process never blocks its heartbeat
     /// while verifying up to 1 GiB.  Open/read still perform integrity checks.
     pub fn sweep_metadata(&self) -> Result<SweepReport, ArtifactError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.inner.sweep(self, false)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             Err(ArtifactError::unsupported())
         }
@@ -7536,10 +7580,31 @@ mod unix {
     }
 }
 
-#[cfg(unix)]
+/// Windows implements the same internal contract as the POSIX module.  It is
+/// deliberately named `unix` inside this file so the platform-neutral store
+/// logic above has one internal interface on both families.
+#[cfg(windows)]
+#[path = "artifacts_windows.rs"]
+mod unix;
+
+#[cfg(windows)]
+#[allow(unused_imports)] // Only the bridge-fs CLI and its tests consume this export.
+pub(crate) use unix::bridge_fs as windows_bridge_fs;
+
+#[cfg(windows)]
+pub(crate) mod windows_metadata {
+    #[allow(unused_imports)] // Standalone artifact-store tests also include this module.
+    pub(crate) use super::unix::{
+        list_metadata_directory, list_optional_metadata_directory, prepare_bridge_directory,
+        publish_metadata_file, read_metadata_file, sync_metadata_directory, sync_metadata_json,
+        trusted_metadata_directory,
+    };
+}
+
+#[cfg(any(unix, windows))]
 pub use unix::{verification_hash_count_for_tests, verification_hash_total_for_tests};
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 mod unix {
     use super::*;
 

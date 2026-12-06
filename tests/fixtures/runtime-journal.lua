@@ -41,13 +41,32 @@ local function file_exists(filename)
     return false
 end
 
+local windows = package.config:sub(1, 1) == "\\"
+
+local function same_path(left, right)
+    if windows then
+        return left:gsub("\\", "/") == right:gsub("\\", "/")
+    end
+    return left == right
+end
+
 local function file_mode(filename)
+    if windows then return file_exists(filename) and "private" or nil end
     local pipe = io.popen("stat -c '%a' " .. shell_quote(filename)
         .. " 2>/dev/null || stat -f '%Lp' " .. shell_quote(filename) .. " 2>/dev/null", "r")
     if not pipe then return nil end
     local mode = trim(pipe:read("*a") or "")
     pipe:close()
     return mode
+end
+
+local function is_private(filename)
+    if windows then
+        -- Windows has no POSIX mode. The offline fixture only verifies that the
+        -- bridge produced the private record; ACL qualification is not claimed.
+        return file_exists(filename)
+    end
+    return file_mode(filename) == "600"
 end
 
 local function write_json(filename, value)
@@ -63,6 +82,13 @@ local function write_text(filename, value)
 end
 
 local function make_directory(directory)
+    if windows then
+        local native = directory:gsub("/", "\\")
+        local quoted = '"' .. native:gsub('"', '""') .. '"'
+        local ok = os.execute("cmd.exe /D /C if not exist " .. quoted .. " mkdir " .. quoted .. " >NUL 2>NUL")
+        H.check(ok == true or ok == 0, "could not create fixture directory: " .. directory)
+        return
+    end
     local ok = os.execute("mkdir -p " .. shell_quote(directory))
     H.check(ok == true or ok == 0, "could not create fixture directory: " .. directory)
 end
@@ -125,8 +151,8 @@ do
         "callback events were not encoded as a JSON array")
     H.check(journal.events[1].event == "constructed" and journal.events[2].event == "invoked",
         "callback event ordering was not retained")
-    H.check(file_mode(record_path) == "600", "native script journal was not private")
-    H.check(file_mode(journal_path) == "600", "native callback journal was not private")
+    H.check(is_private(record_path), "native script journal was not private")
+    H.check(is_private(journal_path), "native callback journal was not private")
 end
 
 -- R3.2/R4: the actual edit-request writer publishes private journals and
@@ -167,8 +193,8 @@ do
     local request_dir = path(edit_store.directory, "edit-requests")
     local started_path = path(request_dir, "edit-privacy-edit.started.json")
     local outcome_path = path(request_dir, "edit-privacy-edit.outcome.json")
-    H.check(file_mode(started_path) == "600", "edit-request started journal was not private")
-    H.check(file_mode(outcome_path) == "600", "edit-request outcome journal was not private")
+    H.check(is_private(started_path), "edit-request started journal was not private")
+    H.check(is_private(outcome_path), "edit-request outcome journal was not private")
 
     -- Recent replay evidence stays and is idempotent.
     local replay = edit.apply_edit_request(privacy_args, edit_target(), dispatch)
@@ -222,23 +248,25 @@ do
     local before = dispatch_calls
     H.check(not apply("case-edit") and not apply("wrong-owner") and dispatch_calls == before,
         "contested edit evidence allowed dispatch")
-    local fifo = path(request_dir, "unknown-fifo")
-    H.check(os.execute("mkfifo " .. shell_quote(fifo)), "could not create fixture FIFO")
-    local fifo_ok, fifo_problem = apply("fifo-blocked")
-    H.check(not fifo_ok and tostring(fifo_problem):find("unsafe entry", 1, true) and dispatch_calls == before,
-        "unknown FIFO was opened or bypassed admission")
-    H.check(os.remove(fifo), "could not remove fixture FIFO")
-    H.check(os.execute("chmod 300 " .. shell_quote(request_dir)), "could not deny inventory fixture access")
-    local denied_ok, denied_problem = apply("unreadable-inventory")
-    H.check(os.execute("chmod 700 " .. shell_quote(request_dir)), "could not restore edit fixture access")
-    H.check(not denied_ok and tostring(denied_problem):find("inventory", 1, true) and dispatch_calls == before,
-        "failed inventory was interpreted as empty")
+    if not windows then
+        local fifo = path(request_dir, "unknown-fifo")
+        H.check(os.execute("mkfifo " .. shell_quote(fifo)), "could not create fixture FIFO")
+        local fifo_ok, fifo_problem = apply("fifo-blocked")
+        H.check(not fifo_ok and tostring(fifo_problem):find("unsafe entry", 1, true) and dispatch_calls == before,
+            "unknown FIFO was opened or bypassed admission")
+        H.check(os.remove(fifo), "could not remove fixture FIFO")
+        H.check(os.execute("chmod 300 " .. shell_quote(request_dir)), "could not deny inventory fixture access")
+        local denied_ok, denied_problem = apply("unreadable-inventory")
+        H.check(os.execute("chmod 700 " .. shell_quote(request_dir)), "could not restore edit fixture access")
+        H.check(not denied_ok and tostring(denied_problem):find("inventory", 1, true) and dispatch_calls == before,
+            "failed inventory was interpreted as empty")
+    end
 
     local started, terminal = write_pair("interrupted", "completed", old)
     local fence = path(request_dir, "edit-interrupted.retiring.json")
     local real_remove = os.remove
     os.remove = function(name)
-        if name == started then return nil, "injected started unlink failure", 13 end
+        if same_path(name, started) then return nil, "injected started unlink failure", 13 end
         return real_remove(name)
     end
     local trigger_ok = apply("retirement-trigger")
@@ -252,7 +280,7 @@ do
     started, terminal = write_pair("final-unlink", "completed", old)
     fence = path(request_dir, "edit-final-unlink.retiring.json")
     os.remove = function(name)
-        if name == fence then return nil, "injected fence unlink failure", 13 end
+        if same_path(name, fence) then return nil, "injected fence unlink failure", 13 end
         return real_remove(name)
     end
     trigger_ok = apply("last-unlink-trigger")
@@ -477,7 +505,7 @@ H.check(json.is_object(raw.artifact_producer) and raw.artifact_producer.version 
 H.check(type(raw.deadline_unix_ms) == "number", "job deadline was not persisted")
 H.check(raw.durability == "atomic_unsynced",
     "job journal did not state explicit unsynced durability")
-H.check(file_mode(path(runtime.directory, "jobs", launched.job.job_id .. ".json")) == "600",
+H.check(is_private(path(runtime.directory, "jobs", launched.job.job_id .. ".json")),
     "actual store.write_job did not publish a private 0600 job journal")
 
 -- R4: the runtime marks the producer automatically when a binary writer begins,
@@ -546,7 +574,7 @@ do
     write_json(corrupt_path, original)
 end
 
-do
+if not windows then
     local store = runtime.store
     local worker_id = runtime.instance_id .. "-" .. next_hex(14)
     local owner = {job_id = worker_id, instance_id = runtime.instance_id,
@@ -584,7 +612,7 @@ do
     H.check(store.worker_exit_confirmed(worker_id, owner), "a matching free worker exit was not confirmed")
     local remove = os.remove
     os.remove = function(name)
-        if name == request then return nil, "injected worker unlink failure", 13 end
+        if same_path(name, request) then return nil, "injected worker unlink failure", 13 end
         return remove(name)
     end
     local removed, reason = store.remove_worker_directory(worker_id, owner)
@@ -648,7 +676,9 @@ if package.config:sub(1, 1) ~= "\\" then
         "could not make the fixture jobs directory read-only")
     runtime.tick()
     local pending = runtime.handlers.get_job({job_id = pending_write.job.job_id}, nil).job
-    H.check(pending.state == "completed", "unpersisted terminal state was " .. pending.state)
+    H.check(pending.state ~= "completed" and (pending.state == "queued" or pending.state == "running"),
+        "unacknowledged terminal state was exposed publicly: " .. tostring(pending.state))
+    H.check(pending.values == nil, "unacknowledged terminal values were exposed publicly")
     local before = read_json(path(jobs_directory, pending_write.job.job_id .. ".json"))
     H.check(before.state == "queued", "failed journal write unexpectedly changed the durable record")
     local restored = os.execute("chmod 700 " .. shell_quote(jobs_directory))
@@ -729,7 +759,7 @@ H.check(published_identity.process_identity_kind == nil,
 H.check(published_identity.process_id == store.process_id
     and published_identity.process_start == store.process_start,
     "manifest identity fields did not match the measured registry identity")
-H.check(file_mode(path(spool, "store", "instances", next_hex(5) .. ".json")) == "600",
+H.check(is_private(path(spool, "store", "instances", next_hex(5) .. ".json")),
     "store.heartbeat did not publish the registry manifest privately")
 H.check(store.retire_generation("bridge_replaced"), "could not publish replacement retirement proof")
 local retirement_store = read_json(store.retired_generation_path(next_hex(6)))
@@ -741,7 +771,7 @@ H.check(retirement_store.process_start_kind == store.process_start_kind
     and retirement_store.process_start == store.process_start
     and retirement_store.process_id == store.process_id,
     "replacement retirement proof lost the measured process identity")
-H.check(file_mode(store.retired_generation_path(next_hex(6))) == "600",
+H.check(is_private(store.retired_generation_path(next_hex(6))),
     "retirement proof was not private")
 H.check(store.durability == "atomic_unsynced", "absent sync callback must state atomic_unsynced")
 local sync_calls = 0
@@ -763,10 +793,11 @@ H.check(not store.generation_retired({session_id = next_hex(8)}),
 -- alive, absent/dead or start-mismatched is confirmed not alive, and missing or
 -- unknown identity is never treated as death.
 local dead_process
-if package.config:sub(1, 1) ~= "\\" then
+do
 H.check(store.process_start_kind == "linux-proc-start"
-    or store.process_start_kind == "posix-ps-start",
-    "no usable POSIX process identity kind was measured")
+    or store.process_start_kind == "posix-ps-start"
+    or store.process_start_kind == "windows-creation-handle",
+    "no usable process identity kind was measured")
 H.check(store.process_identity_kind == store.process_start_kind,
     "legacy identity-kind alias disagreed with process_start_kind")
 H.check(store.process_id and store.process_id:match("^%d+$") and type(store.process_start) == "string"
@@ -776,6 +807,8 @@ H.check(current_identity.state == "alive" and current_identity.process_start == 
     "current process identity did not measure as alive")
 if store.process_start_kind == "linux-proc-start" then
     H.check(store.process_start:match("^%d+$"), "Linux process_start is not field-22 start ticks")
+elseif store.process_start_kind == "windows-creation-handle" then
+    H.check(store.process_start:match("^%d+$"), "Windows process_start is not a decimal creation FILETIME")
 else
     H.check(store.process_start:match(
         "^%a%a%a%s+%a%a%a%s+%d+%s+%d%d:%d%d:%d%d%s+%d%d%d%d$"),
@@ -787,8 +820,10 @@ local manifest_identity = {
 }
 H.check(store.process_alive(manifest_identity) == true,
     "same PID and start were not retained as alive")
+local mismatched_start = store.process_start:match("^%d+$")
+    and tostring(tonumber(store.process_start) + 1) or (store.process_start .. "-reused")
 H.check(store.process_alive({process_id = store.process_id,
-    process_start = store.process_start .. "-reused",
+    process_start = mismatched_start,
     process_start_kind = store.process_start_kind}) == false,
     "a reused PID with a different start was not confirmed dead")
 H.check(store.process_alive({process_id = store.process_id,
@@ -796,24 +831,48 @@ H.check(store.process_alive({process_id = store.process_id,
     "missing identity kind fabricated a death result")
 
 local lua = os.getenv("MCP_REAPER_LUA") or "lua"
-local child_command = "(" .. shell_quote(lua) .. " -e 'os.execute(\"sleep 2\")' >/dev/null 2>&1) & echo $!"
-local child_pipe = assert(io.popen(child_command, "r"))
-local child_pid = trim(child_pipe:read("*l") or "")
-child_pipe:close()
-H.check(child_pid:match("^%d+$"), "could not retain a Lua subprocess PID")
-local child_identity = store.process_identity(child_pid, store.process_start_kind)
-H.check(child_identity.state == "alive", "the retained Lua subprocess was not measured alive")
-H.check(store.process_alive({process_id = child_pid, process_start = child_identity.process_start,
-    process_start_kind = store.process_start_kind}) == true,
-    "the retained live subprocess was not alive")
-local child_dead = false
-for _ = 1, 60 do
-    local alive = store.process_alive({process_id = child_pid, process_start = child_identity.process_start,
-        process_start_kind = store.process_start_kind})
-    if alive == false then child_dead = true; break end
-    os.execute("sleep 0.1")
+local child_pid, child_identity, child_dead
+if windows then
+    local command = 'powershell.exe -NoProfile -NonInteractive -Command "'
+        .. "$p=Start-Process -FilePath 'cmd.exe' -ArgumentList '/D /C ping -n 3 127.0.0.1 >NUL' "
+        .. "-PassThru -WindowStyle Hidden; [Console]::Write($p.Id)\""
+    local pipe = assert(io.popen(command, "r"))
+    child_pid = trim(pipe:read("*l") or "")
+    pipe:close()
+    H.check(child_pid:match("^%d+$"), "could not retain a Windows subprocess PID")
+    child_identity = store.process_identity(child_pid, store.process_start_kind)
+    H.check(child_identity.state == "alive", "the retained Windows subprocess was not measured alive")
+    H.check(store.process_alive({process_id = child_pid, process_start = child_identity.process_start,
+        process_start_kind = store.process_start_kind}) == true,
+        "the retained live Windows subprocess was not alive")
+    child_dead = false
+    for _ = 1, 60 do
+        local alive = store.process_alive({process_id = child_pid, process_start = child_identity.process_start,
+            process_start_kind = store.process_start_kind})
+        if alive == false then child_dead = true; break end
+        local until_time = os.clock() + 0.1
+        while os.clock() < until_time do end
+    end
+else
+    local child_command = "(" .. shell_quote(lua) .. " -e 'os.execute(\"sleep 2\")' >/dev/null 2>&1) & echo $!"
+    local child_pipe = assert(io.popen(child_command, "r"))
+    child_pid = trim(child_pipe:read("*l") or "")
+    child_pipe:close()
+    H.check(child_pid:match("^%d+$"), "could not retain a Lua subprocess PID")
+    child_identity = store.process_identity(child_pid, store.process_start_kind)
+    H.check(child_identity.state == "alive", "the retained Lua subprocess was not measured alive")
+    H.check(store.process_alive({process_id = child_pid, process_start = child_identity.process_start,
+        process_start_kind = store.process_start_kind}) == true,
+        "the retained live subprocess was not alive")
+    child_dead = false
+    for _ = 1, 60 do
+        local alive = store.process_alive({process_id = child_pid, process_start = child_identity.process_start,
+            process_start_kind = store.process_start_kind})
+        if alive == false then child_dead = true; break end
+        os.execute("sleep 0.1")
+    end
 end
-H.check(child_dead, "the exited Lua subprocess did not produce confirmed absence")
+H.check(child_dead, "the exited subprocess did not produce confirmed absence")
 dead_process = {process_id = child_pid, process_start = child_identity.process_start,
     process_start_kind = store.process_start_kind}
 end

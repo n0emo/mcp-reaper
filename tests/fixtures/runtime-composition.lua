@@ -50,11 +50,24 @@ local function canonical(value)
     return "{" .. table.concat(rows, ",") .. "}"
 end
 
+local windows = package.config:sub(1, 1) == "\\"
+
+local function replace_file(temporary, path)
+    if os.rename(temporary, path) then return true end
+    if not windows then return false end
+    -- The Windows CRT rename refuses an existing destination. `move /Y` uses
+    -- the same-volume MoveFileEx replacement, so readers never observe a
+    -- missing or partially written journal.
+    local function quote(value) return '"' .. value:gsub('"', '""') .. '"' end
+    local ok = os.execute("cmd.exe /D /C move /Y " .. quote(temporary) .. " " .. quote(path) .. " >NUL")
+    return ok == true or ok == 0
+end
+
 local function write(path, bytes)
     local file = assert(io.open(path .. ".tmp", "wb"))
     assert(file:write(bytes))
     assert(file:close())
-    assert(os.rename(path .. ".tmp", path))
+    assert(replace_file(path .. ".tmp", path))
 end
 
 local function wire_integer(value)

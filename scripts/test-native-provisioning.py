@@ -24,13 +24,16 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from unittest import mock
+import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +42,7 @@ BRIDGE_SOURCE = ROOT / "bridge"
 ANALYSIS_MODULE = BRIDGE_SOURCE / "mcp_reaper_analysis_worker.lua"
 STORE_MODULE = BRIDGE_SOURCE / "mcp_reaper_runtime_store.lua"
 DEFAULT_BINARY = ROOT / "target" / "release" / ("mcp-reaper.exe" if os.name == "nt" else "mcp-reaper")
+find_lua = runpy.run_path(str(ROOT / "scripts/test-offline.py"))["find_lua"]
 
 
 class Blocked(RuntimeError):
@@ -97,7 +101,22 @@ def resolve_binary():
     return binary.resolve()
 
 
-def run_lua_status(lua, module_dir, resource_dir, worker_path, *, fallback=False):
+def native_build_identity(installer, binary, binary_data, *, version, target):
+    prerequisite = {"kind": "binary", "path": str(binary), "target": target,
+                    "needed_api": "fresh build with embedded MCP_REAPER_BUILD_IDENTITY_V1"}
+    if installer.BUILD_IDENTITY_MARKER not in binary_data:
+        raise Blocked([{**prerequisite, "detail": "embedded build identity is absent"}])
+    try:
+        identity = installer.extract_build_identity(binary_data)
+    except installer.Conflict as error:
+        raise Failure(f"Selected binary has a malformed build identity: {error}") from error
+    if identity["version"] != version or identity["target"] != target:
+        raise Blocked([{**prerequisite,
+                        "detail": "embedded build version or target does not match the bridge and host"}])
+    return identity
+
+
+def run_lua_fixture(lua, module_dir, resource_dir, worker_path, *arguments, extra_env=None):
     env = {
         **os.environ,
         "NATIVE_PROVISIONING_FAKE_OS": "macOS-arm64" if sys.platform == "darwin" else
@@ -105,14 +124,15 @@ def run_lua_status(lua, module_dir, resource_dir, worker_path, *, fallback=False
         # This must never be a provisioning shortcut.  A real manifest/receipt is
         # still required even when this legacy-looking variable points at a binary.
         "MCP_REAPER_ARTIFACT_WORKER": str(worker_path),
+        **(extra_env or {}),
     }
-    command = [lua, str(FIXTURE), str(BRIDGE_SOURCE), str(module_dir), str(resource_dir)]
-    if fallback:
-        command.append("fallback")
-    completed = subprocess.run(
-        command,
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=False,
-    )
+    command = [lua, str(FIXTURE), str(BRIDGE_SOURCE), str(Path(module_dir).resolve(strict=True)),
+               str(Path(resource_dir).resolve(strict=True)), *arguments]
+    with tempfile.TemporaryDirectory(prefix="mcp-worker-inspect-") as directory:
+        env["NATIVE_PROVISIONING_STATUS_DIR"] = directory
+        completed = subprocess.run(
+            command, cwd=ROOT, env=env, capture_output=True, encoding="utf-8", timeout=30, check=False,
+        )
     if completed.returncode != 0:
         raise Failure(
             f"real Lua worker_status exited {completed.returncode}: "
@@ -123,6 +143,11 @@ def run_lua_status(lua, module_dir, resource_dir, worker_path, *, fallback=False
         return json.loads(lines[-1])
     except json.JSONDecodeError as error:
         raise Failure(f"real Lua worker_status output is not JSON: {lines[-1]!r}") from error
+
+
+def run_lua_status(lua, module_dir, resource_dir, worker_path, *, fallback=False):
+    arguments = ("fallback",) if fallback else ()
+    return run_lua_fixture(lua, module_dir, resource_dir, worker_path, *arguments)
 
 
 def check_status_available(status, module_dir, worker, manifest, target, version):
@@ -144,7 +169,8 @@ def check_status_unavailable(status, reason_fragment):
             f"worker_status used an unexpected error code: {status}")
     require(status.get("message"), f"worker_status has no diagnostic: {status}")
     if reason_fragment:
-        require(reason_fragment.lower() in status["message"].lower(),
+        fragments = (reason_fragment,) if isinstance(reason_fragment, str) else reason_fragment
+        require(any(fragment.lower() in status["message"].lower() for fragment in fragments),
                 f"worker_status did not reject {reason_fragment}: {status}")
 
 
@@ -171,7 +197,7 @@ def verify_receipts(installer, provisioned, resource, target):
     require(worker_receipt["kind"] == "mcp-reaper-artifact-worker-receipt", worker_receipt)
     require(worker_receipt["manifest_path"] == "Scripts/mcp-reaper/artifact-worker.json",
             worker_receipt)
-    require(worker_receipt["executable_path"] == "Scripts/mcp-reaper/bin/mcp-reaper",
+    require(worker_receipt["executable_path"] == installer._worker_binary_relative(target),
             worker_receipt)
     require(worker_receipt["manifest_sha256"] == sha256_file(manifest), worker_receipt)
     require(worker_receipt["executable_sha256"] == sha256_file(worker), worker_receipt)
@@ -215,7 +241,7 @@ def verify_provision_evidence(provisioned, resource, installer, common, isolatio
     expected_paths = {
         "module_dir": "Scripts/mcp-reaper",
         "manifest": "Scripts/mcp-reaper/artifact-worker.json",
-        "worker": "Scripts/mcp-reaper/bin/mcp-reaper",
+        "worker": installer._worker_binary_relative(provisioned["target"]),
         "receipt": ".mcp-reaper/artifact-worker-receipt.json",
     }
     for key, expected in expected_paths.items():
@@ -316,6 +342,147 @@ def exercise_lua_and_mutation(lua, provisioned, resource, target):
     return normal
 
 
+def run_windows_supervisor(common, command, observe, *, timeout=25.0):
+    """Bound the launch and settle its entire Job Object before reading output."""
+    deadline = time.monotonic() + timeout
+    expired = False
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        with common.run_process(command, label="Windows worker supervisor", grace_seconds=2.0,
+                                stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr) as process:
+            observation = observe(process, min(15.0, max(0.0, deadline - time.monotonic())))
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                expired = True
+        require(process.disposition["cleanup"] == "confirmed", process.disposition)
+        if expired:
+            raise Failure("Windows production supervisor failed to settle within its deadline")
+        for stream in (stdout, stderr):
+            stream.seek(0)
+        return observation, stdout.read(8192), stderr.read(8192)
+
+
+def exercise_windows_supervisor_timeout(common, scratch):
+    """A timed-out fixture supervisor cannot leave its stream-inheriting child alive."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    child_pid = scratch / "supervisor-child.pid"
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    child = ("import os,sys,time; from pathlib import Path; "
+             "Path(sys.argv[1]).write_text(str(os.getpid())); print('child running', flush=True); time.sleep(60)")
+    leader = ("import subprocess,sys; "
+              "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]]).wait()")
+    handle = None
+
+    def observe(process, timeout):
+        nonlocal handle
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and process.poll() is None:
+            try:
+                pid = int(child_pid.read_text())
+            except (FileNotFoundError, ValueError):
+                time.sleep(0.02)
+                continue
+            handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            break
+        require(bool(handle), "fixture supervisor did not spawn a live child")
+        require(kernel.WaitForSingleObject(handle, 0) == 258, "fixture child was not live at the deadline")
+
+    start = time.monotonic()
+    try:
+        try:
+            run_windows_supervisor(common, [python, "-c", leader, child, str(child_pid)], observe, timeout=3.0)
+        except Failure as error:
+            require("failed to settle within its deadline" in str(error), f"unexpected timeout failure: {error}")
+        else:
+            raise Failure("lingering fixture supervisor unexpectedly completed")
+        require(time.monotonic() - start < 8, "timed-out fixture supervisor cleanup exceeded its bound")
+        require(kernel.WaitForSingleObject(handle, 0) == 0, "supervisor descendant survived its job cleanup")
+    finally:
+        if handle:
+            kernel.CloseHandle(handle)
+    return {"timeout": "bounded", "descendant": "exited"}
+
+
+def exercise_windows_supervisor_launch(lua, provisioned, resource, installer, common):
+    """Run the production launcher and observe its owned child without REAPER."""
+    if os.name != "nt":
+        return None  # The POSIX verifier has its own native integration checks.
+    module_dir, worker = (Path(provisioned[key]) for key in ("module_dir", "worker"))
+    filesystem = installer._windows_filesystem()
+    driver = load_module("native_provisioning_worker_driver", ROOT / "scripts/artifact_worker_driver.py")
+    main_receipt = resource / installer.MAIN_RECEIPT
+    with tempfile.TemporaryDirectory(prefix="mcp-worker-launch-") as directory:
+        scratch = Path(directory).resolve()
+        root = scratch / "spool"
+        filesystem.mkdir_private(root)
+        instances = root / "instances"
+        filesystem.mkdir_private(instances)
+        observations = {}
+        for case in ("valid_install", "missing_main_receipt"):
+            instance = uuid.uuid4().hex
+            owner = {"instance_id": instance, "session_id": uuid.uuid4().hex,
+                     "project_id": uuid.uuid4().hex, "job_id": f"{instance}-{uuid.uuid4().hex}"}
+            instance_dir = instances / instance
+            workers = instance_dir / "artifact-workers-v1"
+            job = workers / owner["job_id"]
+            for path in (instance_dir, workers, job):
+                filesystem.mkdir_private(path)
+            driver._write(instances / f"{instance}.json", {
+                "instance_id": instance, "session_id": owner["session_id"],
+                "spool_directory": str(instance_dir), "heartbeat_unix_ms": int(time.time() * 1000),
+                "reaper_version": "offline-fixture", "bridge_version": provisioned["version"],
+                "artifact_worker_protocol": 1, "process_id": str(os.getpid()), "process_start": "fixture",
+            })
+            driver._write(job / "request.json", {
+                "protocol": 1, "event": "capture", "owner": owner, "mode": "artifact",
+                "encoding": "interleaved_f64le", "frames": 64, "sample_rate_hz": 48000,
+                "channels": 1, "bins": 8, "source": {"take_guid": driver.TAKE_GUID,
+                                                    "origin": "take_accessor_seconds"},
+                "start_seconds": 0.0, "revision": "provision-test",
+            })
+            published = run_lua_fixture(lua, module_dir, resource, worker, "supervisor", json.dumps(owner),
+                                        extra_env={"NATIVE_PROVISIONING_SPOOL_ROOT": str(root),
+                                                   "NATIVE_PROVISIONING_JOB_DIR": str(job)})
+            require(Path(published.get("script", "")) == job / "worker.ps1", published)
+            backup = main_receipt.with_suffix(".backup")
+            if case == "missing_main_receipt":
+                main_receipt.rename(backup)
+            try:
+                def observe(process, timeout):
+                    ready = driver._wait_for(job / "ready.json", process, timeout)
+                    if ready is not None:
+                        driver._write(job / "cancel.json", {"protocol": 1, "event": "cancel", "owner": owner})
+                    return ready
+
+                ready, stdout, stderr = run_windows_supervisor(common, published["command"], observe)
+                error = driver._read(job / "error.json")
+                require((job / "worker.exit").is_file(), (stdout, stderr, error))
+                exit_code = int((job / "worker.exit").read_text())
+                if case == "valid_install":
+                    require(ready and ready.get("owner") == owner, (ready, stdout, stderr, error))
+                else:
+                    require(ready is None and not (job / "worker.exec").exists(), (ready, error))
+                    check_status_unavailable({"available": False, **(error or {})}, "receipt")
+                    require(exit_code == 1, (exit_code, error))
+                observations[case] = {"worker_ready": ready is not None,
+                                      "worker_exit": exit_code}
+            finally:
+                if backup.exists():
+                    backup.rename(main_receipt)
+        return observations
+
+
 def _write_json(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -340,7 +507,7 @@ def exercise_binding_mutations(lua, provisioned, resource, installer, target, ve
     archive_bridge = archive / "bridge"
     shutil.copytree(BRIDGE_SOURCE, archive_bridge)
     archive_manifest = archive / "artifact-worker.json"
-    archive_worker = archive / "mcp-reaper-worker"
+    archive_worker = archive / ("mcp-reaper-worker.exe" if "windows" in target else "mcp-reaper-worker")
     findings = []
 
     def restore():
@@ -358,17 +525,21 @@ def exercise_binding_mutations(lua, provisioned, resource, installer, target, ve
         if result.get("available") is not False:
             findings.append({"case": label, "result": result})
         else:
-            require(bool(result.get("message")),
-                    f"binding rejection {label} has no diagnostic: {result}")
-            if fragment:
-                require(fragment.lower() in result["message"].lower(),
-                        f"binding rejection {label} had unexpected diagnostic: {result}")
+            check_status_unavailable(result, fragment)
         return result
 
     try:
         # The installed pair is accepted only while both the worker receipt and the
         # authoritative main install receipt bind the same installation.
         check_status_available(status(), module_dir, worker, manifest, target, version)
+
+        for label, receipt_path in (("main", main_receipt), ("worker", worker_receipt_path)):
+            backup = receipt_path.with_suffix(".backup")
+            receipt_path.rename(backup)
+            try:
+                expect_rejected(f"missing-{label}-receipt", "receipt")
+            finally:
+                backup.rename(receipt_path)
 
         main = _read_json(main_receipt)
         main["resource_identity"] = "0" * 64
@@ -379,19 +550,19 @@ def exercise_binding_mutations(lua, provisioned, resource, installer, target, ve
         main = _read_json(main_receipt)
         main["owned_files"][0]["path"] = "../escape.lua"
         _write_json(main_receipt, main)
-        expect_rejected("main-owned-path", "main installation receipt")
+        expect_rejected("main-owned-path", ("main installation receipt", "main receipt"))
         main_receipt.write_bytes(originals["main"])
 
         main = _read_json(main_receipt)
         main["owned_files"][0]["sha256"] = "0" * 64
         _write_json(main_receipt, main)
-        expect_rejected("main-owned-hash", "main installation receipt")
+        expect_rejected("main-owned-hash", ("main installation receipt", "main receipt"))
         main_receipt.write_bytes(originals["main"])
 
         main = _read_json(main_receipt)
         main["manifest_sha256"] = "0" * 64
         _write_json(main_receipt, main)
-        expect_rejected("main-manifest-hash", "main installation receipt")
+        expect_rejected("main-manifest-hash", ("main installation receipt", "complete bridge manifest"))
         main_receipt.write_bytes(originals["main"])
 
         # Worker receipt and manifest can agree with each other while claiming a
@@ -412,24 +583,27 @@ def exercise_binding_mutations(lua, provisioned, resource, installer, target, ve
         manifest_data = _read_json(manifest)
         manifest_data["owner"] = {"kind": "package-archive", "name": "fixture"}
         _write_json(manifest, manifest_data)
-        expect_rejected("package-archive-installed-location", "package-archive")
+        expect_rejected("package-archive-installed-location", ("package-archive", "manifest owner"))
         restore()
 
         # A detached archive location cannot claim ownership of the installation.
         installed_manifest = _read_json(manifest)
         installed_manifest["path"] = archive_worker.name
+        installed_manifest.pop("bridge_manifest_sha256", None)
         shutil.copy2(worker, archive_worker)
         _write_json(archive_manifest, installed_manifest)
         check_status_unavailable(
-            run_lua_status(lua, archive_bridge, resource, archive_worker), "installed-worker manifest")
+            run_lua_status(lua, archive_bridge, resource, archive_worker),
+            ("installed-worker manifest", "archive worker manifest"))
 
         # A legitimate package-archive pair beside the bridge parent remains valid.
         archive_worker.chmod(0o700)
         archive_record = _read_json(manifest)
-        archive_record["path"] = "mcp-reaper-worker"
+        archive_record["path"] = archive_worker.name
         archive_record["bytes"] = archive_worker.stat().st_size
         archive_record["sha256"] = sha256_file(archive_worker)
-        archive_record["owner"] = {"kind": "package-archive", "name": "fixture"}
+        archive_record["owner"] = {"kind": "package-archive", "name": "mcp-reaper"}
+        archive_record.pop("bridge_manifest_sha256", None)
         _write_json(archive_manifest, archive_record)
         legit = run_lua_status(lua, archive_bridge, resource, archive_worker)
         require(legit.get("available") is True,
@@ -461,7 +635,8 @@ def exercise_symlink_receipts(installer, provisioned, resource):
     original_main = main_receipt.read_bytes()
     original_main_mode = stat.S_IMODE(main_receipt.stat().st_mode)
     main_target.write_bytes(original_main)
-    main_receipt.unlink()
+    main_backup = main_receipt.with_suffix(".backup")
+    main_receipt.rename(main_backup)
     os.symlink(main_target, main_receipt)
     try:
         try:
@@ -471,8 +646,8 @@ def exercise_symlink_receipts(installer, provisioned, resource):
         else:
             raise Failure("production installer followed a symlinked install receipt")
     finally:
-        main_target.chmod(original_main_mode)
-        main_target.replace(main_receipt)
+        main_receipt.unlink()
+        main_backup.rename(main_receipt)
     require(main_receipt.read_bytes() == original_main, "main receipt restore changed bytes")
     require(stat.S_IMODE(main_receipt.stat().st_mode) == original_main_mode,
             "main receipt restore changed mode")
@@ -482,7 +657,8 @@ def exercise_symlink_receipts(installer, provisioned, resource):
     original_worker_receipt = worker_receipt.read_bytes()
     original_worker_mode = stat.S_IMODE(worker_receipt.stat().st_mode)
     worker_target.write_bytes(original_worker_receipt)
-    worker_receipt.unlink()
+    worker_backup = worker_receipt.with_suffix(".backup")
+    worker_receipt.rename(worker_backup)
     os.symlink(worker_target, worker_receipt)
     try:
         try:
@@ -498,8 +674,8 @@ def exercise_symlink_receipts(installer, provisioned, resource):
         require((module_dir / "mcp_reaper_bridge.lua").is_file(),
                 "refused uninstall removed the private bridge")
     finally:
-        worker_target.chmod(original_worker_mode)
-        worker_target.replace(worker_receipt)
+        worker_receipt.unlink()
+        worker_backup.rename(worker_receipt)
     require(worker_receipt.read_bytes() == original_worker_receipt,
             "worker receipt restore changed bytes")
     require(stat.S_IMODE(worker_receipt.stat().st_mode) == original_worker_mode,
@@ -1134,7 +1310,8 @@ def exercise_compiled_archive_pair(lua, installer, binary, target, version, scra
     archive = scratch / "compiled-archive"
     payload = archive / "bridge"
     shutil.copytree(BRIDGE_SOURCE, payload)
-    copied_binary = archive / "mcp-reaper"
+    copied_binary = archive / (
+        "mcp-reaper.exe" if "windows" in target else "mcp-reaper")
     shutil.copy2(binary, copied_binary)
     expected = installer._load_payload(payload, version=version)[2]
     require(installer.embedded_bridge_manifest(copied_binary.read_bytes()) == expected,
@@ -1190,7 +1367,7 @@ def run():
         if not hasattr(installer, name):
             missing.append({"kind": "api", "path": "scripts/install-bridge.py",
                             "needed_api": name})
-    lua = shutil.which("lua")
+    lua, _ = find_lua()
     if not lua:
         missing.append({"kind": "runtime", "name": "lua", "needed_api": "real Lua worker_status"})
     binary = resolve_binary()
@@ -1207,25 +1384,19 @@ def run():
                         "installer_target": installer._host_target(),
                         "needed_api": "matching production installer target"}])
     binary_data = binary.read_bytes()
-    if installer._binary_architecture(binary_data) != installer._target_platform(target):
-        raise Blocked([{"kind": "architecture", "path": str(binary), "target": target,
-                        "needed_api": "release binary matching host target"}])
-    if b"artifact-worker" not in binary_data:
-        raise Blocked([{"kind": "binary", "path": str(binary),
-                        "needed_api": "artifact-worker-capable release binary"}])
     store_text = STORE_MODULE.read_text(encoding="utf-8")
     version_match = re.search(r'bridge_version\s*=\s*"([^"]+)"', store_text)
     if not version_match:
         raise Blocked([{"kind": "bridge", "path": str(STORE_MODULE),
                         "needed_api": "bridge_version"}])
     bridge_version = version_match.group(1)
-    try:
-        embedded = installer.extract_build_identity(
-            binary_data, expected_version=bridge_version, expected_target=target)
-    except installer.Conflict as error:
-        raise Blocked([{"kind": "binary", "path": str(binary), "target": target,
-                        "needed_api": "fresh build with embedded MCP_REAPER_BUILD_IDENTITY_V1",
-                        "detail": str(error)}]) from error
+    embedded = native_build_identity(installer, binary, binary_data, version=bridge_version, target=target)
+    if installer._binary_architecture(binary_data) != installer._target_platform(target):
+        raise Blocked([{"kind": "architecture", "path": str(binary), "target": target,
+                         "needed_api": "release binary matching host target"}])
+    if b"artifact-worker" not in binary_data:
+        raise Blocked([{"kind": "binary", "path": str(binary),
+                         "needed_api": "artifact-worker-capable release binary"}])
     embedded_source = embedded["source"]["base_commit"]
     try:
         installer._verified_worker_from_binary(
@@ -1239,6 +1410,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-native-provisioning-") as temporary:
         scratch = Path(temporary)
         extra = {}
+        timeout_result = exercise_windows_supervisor_timeout(common, scratch)
+        extra["windows_supervisor_timeout"] = timeout_result
         wrapper_result = exercise_mcp_wrapper(common, scratch)
         schema_result = exercise_schema_fixtures(common, scratch)
         legacy_result = exercise_legacy_tool_contracts(common, scratch)
@@ -1302,6 +1475,7 @@ def run():
             provisioned, resource, installer, common, isolation, worker_record)
 
         normal_status = exercise_lua_and_mutation(lua, provisioned, resource, target)
+        supervisor_launch = exercise_windows_supervisor_launch(lua, provisioned, resource, installer, common)
         binding_status = exercise_binding_mutations(
             lua, provisioned, resource, installer, target, provisioned["version"])
         symlink_result = exercise_symlink_receipts(installer, provisioned, resource)
@@ -1324,6 +1498,8 @@ def run():
             "target": target,
             "version": provisioned["version"],
             "normal_status": normal_status,
+            "windows_supervisor_launch": supervisor_launch,
+            "windows_supervisor_timeout": timeout_result,
             "binding_status": binding_status,
             "provision_evidence": provision_evidence,
             "symlink_receipts": symlink_result,
