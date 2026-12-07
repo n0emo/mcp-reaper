@@ -1010,6 +1010,13 @@ local function main_step(job, call)
     return result
 end
 
+-- A managed job is advanced from the maintenance coroutine, so a callback run
+-- there is not the main ReaScript Lua thread. Some native APIs (notably audio
+-- accessors on Linux) require that thread. Park the callback here and run it
+-- from runtime.tick() after the maintenance coroutine has returned, while the
+-- deferred callback itself is still at top level.
+local pending_main = nil
+
 local function advance(job, now)
     if job.finishing then return end
     local project, record = job.project, job.record
@@ -1058,7 +1065,7 @@ local function advance(job, now)
         if main_call then
             job.main_call = nil
             if not job.cancel_state then
-                job.main_result = main_step(job, main_call)
+                pending_main = {job = job, call = main_call}
                 return
             end
             job.main_result = table.pack(false, "Lua job stopped before its main-thread operation.")
@@ -1113,6 +1120,38 @@ local function advance(job, now)
         ok, problem = pcall(execute)
     end
     if not ok and live_jobs[record.job_id] then
+        if job.cancel_state then
+            finish(job, job.cancel_state, job.cancel_error or diagnostic(problem), nil, problem)
+        else
+            finish(job, "failed", diagnostic(problem))
+        end
+    end
+    runtime.observe_project_changes()
+end
+
+-- Run at top level of a deferred callback, never from the maintenance
+-- coroutine. The job stays suspended in mcp.main() until its next turn.
+local function flush_pending_main()
+    local pending = pending_main
+    if not pending then return end
+    pending_main = nil
+    local job = pending.job
+    if job.finishing or not live_jobs[job.record.job_id] then return end
+    if not generation_current() then
+        finish(job, job.cancel_state or "failed",
+            job.cancel_error or "The bridge session generation was replaced; main-thread work was not run.")
+        return
+    end
+    sync_projects()
+    if not projects_by_id[job.project.id] then
+        finish(job, job.cancel_state or "failed",
+            job.cancel_error or "The originating REAPER project tab closed before its main-thread operation.")
+        return
+    end
+    local ok, problem = pcall(selected, job.project, function()
+        job.main_result = main_step(job, pending.call)
+    end, true)
+    if not ok and live_jobs[job.record.job_id] then
         if job.cancel_state then
             finish(job, job.cancel_state, job.cancel_error or diagnostic(problem), nil, problem)
         else
@@ -1233,6 +1272,7 @@ function runtime.tick()
     if status == "error" then
         runtime.last_maintenance_error = diagnostic(problem)
     end
+    flush_pending_main()
     return status
 end
 
@@ -1307,19 +1347,15 @@ local function shutdown_body(reason, state)
     end
     native_scripts.shutdown()
     resources.shutdown()
-    if not windows or not helper then
-        state.uncertain = false
-        return
-    end
-    local attached = helper.attached and helper:attached()
-    local degraded = helper.candidate_missing
+    local attached = helper and helper.attached and helper:attached()
+    local degraded = not helper or helper.candidate_missing
         or type(helper.degraded) == "function" and helper:degraded()
-    if degraded then
-        -- A Lua-only compatibility installation has no native fence to bind a
-        -- retirement proof to. Publish the existing durable Lua proof only
-        -- after the local writer has stopped.
+    -- POSIX/Linux and Lua-only compatibility installations have no native
+    -- fast-mode fence. Publish the durable Lua retirement proof after the local
+    -- writer has stopped so a later generation can prove this one is closed.
+    if not windows or degraded then
         local stopped_ok, stopped = pcall(store.heartbeat, true)
-        if type(helper.drain) == "function" then
+        if helper and type(helper.drain) == "function" then
             pcall(helper.drain, helper, reason)
         end
         local retired = store.retire_generation and store.retire_generation(reason)

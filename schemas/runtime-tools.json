@@ -1,10 +1,16 @@
 [
   {
     "name": "list_instances",
-    "description": "Discover REAPER bridges registered in the configured private directory. Use an available instance_id in target.instance_id.",
+    "description": "Discover live REAPER bridges registered in the configured private directory. Uses manifests only and never contacts a REAPER instance. Stale or stopped registrations are omitted by default; use include_stale to inspect them. Use an available instance_id in target.instance_id.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "include_stale": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include registrations whose heartbeat is stopped, expired or implausibly in the future. These rows can be diagnostic only and are never selectable for work."
+        }
+      },
       "required": [],
       "additionalProperties": false
     },

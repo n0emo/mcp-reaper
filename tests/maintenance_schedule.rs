@@ -31,6 +31,9 @@ const PROJECT: &str = "33333333333333333333333333333333";
 const JOB: &str = "11111111111111111111111111111111-44444444444444444444444444444444";
 const MAINTENANCE_INTERVAL_ENV: &str = "MCP_REAPER_TEST_MAINTENANCE_INTERVAL_MS";
 const TEST_INTERVAL_MS: u64 = 150;
+// Allow for process startup and a loaded host while staying below the 10s
+// interval used by the startup-only test.
+const TEST_DEADLINE_MS: u64 = 3_000;
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -278,10 +281,11 @@ fn idle_server_maintains_without_requests_and_cleans_post_start_expiry() {
 
     // Keep stdin open and send no requests. A timer that only runs after input
     // cannot satisfy this assertion.
-    let deadline = std::time::Instant::now() + Duration::from_millis(TEST_INTERVAL_MS * 5);
+    let deadline = std::time::Instant::now() + Duration::from_millis(TEST_DEADLINE_MS);
     while std::time::Instant::now() < deadline {
         let retired = readiness(&root, &expired)["state"] == "retired";
-        if retired && !tombstone_directory.exists() {
+        let payload_removed = !root.artifact_directory(&expired).join("payload").exists();
+        if retired && payload_removed && !tombstone_directory.exists() {
             break;
         }
         thread::sleep(Duration::from_millis(25));
@@ -314,7 +318,7 @@ fn startup_maintenance_retires_expiry_before_any_request() {
 
     // A long interval ensures only startup maintenance can satisfy this test.
     let mut server = IdleServer::spawn(&root, 10_000);
-    let deadline = std::time::Instant::now() + Duration::from_millis(800);
+    let deadline = std::time::Instant::now() + Duration::from_millis(TEST_DEADLINE_MS);
     while std::time::Instant::now() < deadline {
         let ready = root.artifact_directory(&expired).join("record.json");
         let retired = fs::read(&ready)

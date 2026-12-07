@@ -181,6 +181,12 @@ def exercise_adapters(mcp, target, track, scratch, expected_providers, instance)
         api(mcp, target, "GetAudioAccessorStartTime", accessor, error=True)
         mcp.tool("release_resource", {"target": target, "handle": buffer["value"]})
 
+    # The take branch above deletes its source item to prove the invalidated
+    # accessor fails closed. Re-import the fixture so the track accessor below
+    # still has actual audio to read (a track with no media returns status 0).
+    mcp.tool("import_audio_item", {"target": target, "track_guid": track, "position_seconds": 0,
+                                  "path": str(file), "expected_revision": revision(mcp, target)})
+
     # A preflight failure must make zero calls to the native data operation, and a
     # successful owned constructor must acquire exactly one destructor call.
     execute(mcp, target, """
@@ -299,12 +305,12 @@ def exercise_actions(mcp, target, track, scratch, expected_providers):
         assert rejected["context"]["reason"] == "unqualified_route"
         assert rejected["context"]["context_revision"] is None
         mcp.tool("run_action", {**inline, "expected_revision": revision(mcp, target)}, error=True)
-        unpinned = mcp.tool("get_action_state", {"section": 32062, "command": int(inline["value"])})["action"]
+        unpinned = mcp.tool("get_action_state", {"section": 32062, "command": inline["command"]})["action"]
         assert not unpinned["available_context"] and unpinned["context"]["context_revision"] is None, unpinned
         no_project = mcp.tool("get_action_state", {"target": {"instance_id": target["instance_id"]},
-                                                   "section": 32062, "command": int(inline["value"])})["action"]
+                                                   "section": 32062, "command": inline["command"]})["action"]
         assert not no_project["available_context"] and no_project["context"]["context_revision"] is None, no_project
-        mcp.tool("run_action", {"section": 32062, "command": int(inline["value"]),
+        mcp.tool("run_action", {"section": 32062, "command": inline["command"],
                                "expected_revision": revision(mcp, target)}, error=True)
 
     explorer = {"target": target, "section": "media_explorer", "command": 42026}

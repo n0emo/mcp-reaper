@@ -339,6 +339,12 @@ def find_wdl_root(sdk_root: Path):
 
 
 def git_revision(path: Path):
+    # Only a checkout rooted at this path owns a revision. Walking up from a
+    # plain SDK directory nested inside an unrelated repository (including a
+    # repository-local TMPDIR) must not compare against that outer HEAD.
+    path = Path(path)
+    if not (path / ".git").exists():
+        return None
     try:
         result = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
                                 capture_output=True, text=True, timeout=10)

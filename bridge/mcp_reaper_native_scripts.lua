@@ -362,10 +362,11 @@ local function verify_callback(record, entry, backup)
     return true
 end
 
-local function erase_history(record, files, callbacks)
+local function erase_history(record, files, callbacks, settled_lost)
     local script_id = record.script_id
     local name, backup = script_id .. ".json", script_id .. ".json.previous"
-    if record.instance_id ~= instance or record.cleanup_pending or record.state == "lost"
+    if (record.instance_id ~= instance and not settled_lost) or record.cleanup_pending
+        or (record.state == "lost" and not settled_lost)
         or not plausible_time(record.created_unix_ms, 1, now())
         or not plausible_time(record.finished_unix_ms, record.created_unix_ms, now())
         or files[script_id .. ".lua"] or (files[name] and files[backup]) then return false end
@@ -592,11 +593,29 @@ end
 
 function handlers.forget_native_script(args, target)
     local record = lookup(args, target)
-    check(record.instance_id == instance, "Select the originating REAPER instance to forget this native ReaScript.")
-    check(terminal[record.state] and record.state ~= "lost", "Only a settled terminal native ReaScript can be forgotten.")
+    if record.instance_id ~= instance then
+        -- A lost record belongs to a definitively ended process. The cleanup
+        -- path below still verifies that owner's manifest and process identity
+        -- before touching its wrapper or action registry. Other foreign terminal
+        -- states remain owner-only so another live instance cannot forget them.
+        check(record.state == "lost", "Select the originating REAPER instance to forget this native ReaScript.")
+    end
+    check(terminal[record.state], "Only a settled terminal native ReaScript can be forgotten.")
+    check(record.state ~= "lost" or not record.cleanup_pending,
+        "A lost native ReaScript with unconfirmed cleanup cannot be forgotten.")
     check(cleanup(record), "The managed action or its wrapper could not be removed from its owning REAPER profile.")
-    local files, callbacks = native_inventory()
-    check(erase_history(record, files, callbacks), "Could not forget the native ReaScript record and callback evidence.")
+    -- A settled lost record is recovered from its own instance directory. Keep
+    -- every other foreign state owner-only; the cleanup check above requires
+    -- the owning process identity to be confirmed dead before this path runs.
+    local files, callbacks
+    if record.instance_id == instance then
+        files, callbacks = native_inventory()
+    else
+        files = inventory(directory(store, record.instance_id))
+        callbacks = inventory(callback_directory(store, record.instance_id))
+    end
+    check(erase_history(record, files, callbacks, record.instance_id ~= instance),
+        "Could not forget the native ReaScript record and callback evidence.")
     pending[record.script_id], stop_attempted[record.script_id] = nil, nil
     return {forgotten = true}
 end

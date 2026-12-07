@@ -48,6 +48,14 @@ Return ordinary Lua booleans, finite numbers, UTF-8 strings, arrays and objects.
 
 The three error statuses carry an empty `values` array. Read `status` even when MCP successfully delivers the structured response. If the transport times out after dispatch, the source may have run or may still be running. Inspect the affected project or external state before considering a retry.
 
+`execute_lua` accepts `timeout_ms` (an integer from 1 through 60,000) to override
+the server's response wait for one call. Omitting it uses `--timeout-ms`, whose
+default is 3,000 ms. This option does not interrupt execution, cancel a native
+call or undo its effects. For example, add `"timeout_ms": 15000` when a trusted
+synchronous operation is expected to take 8–10 seconds. Use `start_lua_job` for
+cooperative work whose status you need to poll; even a job cannot preempt a
+blocked native call. [Transport waits and discovery](transport-and-instances.md)
+
 Supply `undo_label` to group applicable changes to the starting project. Keep that tab active until the chunk returns if you need the labeled Undo entry. Switching tabs during execution can prevent REAPER from retaining the entry, and closing the starting project ends access to its undo history. When a script manages its own blocks, omit `undo_label`. File writes, playback, edits to other tabs and deferred callbacks have separate lifetimes. Earlier changes can remain after an error.
 
 An optional `instruction_limit` of 1,000 through 50,000,000 provides an approximate Lua instruction budget. It uses a temporary count hook on the current Lua thread. The executor restores the previous Lua hook after the call. If a native hook already occupies the thread and Lua cannot restore it, a request with an instruction budget is rejected before the chunk runs. A blocked native call, new coroutine, process launch or deferred callback can outlive the budget. The stdio timeout limits how long the client waits for a reply. [Lua debug hooks](https://www.lua.org/manual/5.4/manual.html#pdf-debug.sethook)

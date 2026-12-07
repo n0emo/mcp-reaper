@@ -7,7 +7,6 @@ local path = scratch .. "/heartbeat.jsonl"
 local interval = 0.05
 
 local file = assert(io.open(path, "wb"))
-file:close()
 
 local sequence = 0
 local next_sample = reaper.time_precise()
@@ -16,11 +15,8 @@ local function beat()
     local now = reaper.time_precise()
     if now >= next_sample then
         sequence = sequence + 1
-        local output = io.open(path, "ab")
-        if output then
-            output:write(string.format("%d\t%.9f\n", sequence, now))
-            output:close()
-        end
+        file:write(string.format("%d\t%.9f\n", sequence, now))
+        file:flush()
         next_sample = next_sample + interval
         if next_sample < now then
             -- Keep the schedule honest: report the catch-up cadence instead of bursting.

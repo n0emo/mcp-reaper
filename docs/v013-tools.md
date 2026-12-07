@@ -4,6 +4,10 @@
 
 Call `list_instances` and choose an available `instance_id`. Pass it to `list_projects`, then use the returned `project_id` for operations on that tab. A project ID belongs to one open tab in one bridge session. Two tabs loaded from the same file have separate IDs, and saving an unsaved tab keeps its ID. Reopening it creates a fresh ID. The project path and zero-based tab index are descriptive fields. The following example shows the arguments to `get_project_details`.
 
+Stale instance registrations are hidden by default. Use `list_instances` with
+`{"include_stale": true}` for diagnosis; discovery does not delete their jobs,
+artifacts or spool directories. [Discovery and transport waits](transport-and-instances.md)
+
 ```json
 {
   "target": {

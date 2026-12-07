@@ -134,3 +134,49 @@ fn domain_quantities_distinguish_units_and_coordinate_sources() {
         "sample_frames"
     );
 }
+
+#[test]
+fn render_settings_report_full_bounded_target_lists() {
+    let workflow = records(include_str!("../schemas/workflow-tools.json"));
+    let targets: Vec<Value> = (0..107)
+        .map(|index| json!(format!("/output/render multi Δ's/region-{index:03}.wav")))
+        .collect();
+    let settings = json!({
+        "settings_mask": 0,
+        "bounds_flag": 3,
+        "channels": 2,
+        "sample_rate": 48000,
+        "start_seconds": 0,
+        "end_seconds": 1,
+        "tail_flags": 0,
+        "tail_ms": 0,
+        "dither_flags": 0,
+        "normalize_flags": 0,
+        "normalize_target": 1,
+        "brickwall_limit": 1,
+        "directory": "/output/render multi Δ's",
+        "pattern": "$region",
+        "format": "evaw",
+        "secondary_format": ""
+    });
+    for name in ["get_render_settings", "set_render_settings"] {
+        let schema = &workflow.iter().find(|tool| tool["name"] == name).unwrap()["outputSchema"];
+        assert_eq!(schema["properties"]["targets"]["maxItems"], 1024);
+        assert_eq!(schema["properties"]["target_count"]["x-unit"], "count");
+        let required: BTreeSet<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert!(required.contains("target_count") && required.contains("targets_truncated"));
+        let validate = jsonschema::draft202012::new(schema).unwrap();
+        assert!(validate.is_valid(&json!({
+            "settings": settings,
+            "targets": targets,
+            "target_count": 107,
+            "targets_truncated": false,
+            "revision": "fixture-revision"
+        })));
+    }
+}

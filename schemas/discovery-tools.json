@@ -108,6 +108,7 @@
                     "enum": [
                       "runtime",
                       "local_help",
+                      "bundled_help",
                       "module_manifest"
                     ]
                   },
@@ -190,6 +191,18 @@
                 "anyOf": [
                   {
                     "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "documentation": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 4096,
+                    "pattern": "^[^\\u0000]*$"
                   },
                   {
                     "type": "null"
@@ -816,6 +829,7 @@
                   "enum": [
                     "runtime",
                     "local_help",
+                    "bundled_help",
                     "module_manifest"
                   ]
                 },
@@ -898,6 +912,18 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "documentation": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "pattern": "^[^\\u0000]*$"
                 },
                 {
                   "type": "null"

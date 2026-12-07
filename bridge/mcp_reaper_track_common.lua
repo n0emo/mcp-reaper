@@ -3,6 +3,7 @@ local common = {}
 local session = reaper.genGuid()
 local project_revisions = {}
 local sequence = 0
+local revision_mutated = false
 local group
 
 function common.finite(value)
@@ -62,6 +63,15 @@ end
 
 function common.invalidate_revision()
     sequence = sequence + 1
+    revision_mutated = true
+end
+
+-- The bridge defers an edit reply by one deferred turn so REAPER can settle
+-- its native state-change counter before a client reads the next revision.
+function common.take_revision_mutation()
+    local mutated = revision_mutated
+    revision_mutated = false
+    return mutated
 end
 
 function common.pagination(args)

@@ -94,11 +94,19 @@ end
 local track_guid = "{b0000000-0000-0000-0000-000000000000}"
 local master_guid = "{d0000000-0000-0000-0000-000000000000}"
 local fixed_instance = instance_id
+local ext_state = {}
 
 reaper = {
     genGuid = new_guid,
-    GetExtState = function(_, key) if key == "instance-id" then return fixed_instance end; return "" end,
-    SetExtState = function() return true end,
+    GetExtState = function(section, key)
+        if key == "instance-id" then return fixed_instance end
+        return ext_state[section] and ext_state[section][key] or ""
+    end,
+    SetExtState = function(section, key, value)
+        ext_state[section] = ext_state[section] or {}
+        ext_state[section][key] = value
+        return true
+    end,
     GetAppVersion = function() return "7.0-test" end,
     GetOS = function() return "macOS arm64" end,
     GetResourcePath = function() return root_directory .. "/resources" end,

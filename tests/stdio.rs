@@ -738,7 +738,7 @@ fn discovers_instances_routes_explicit_targets_and_rejects_ambiguity() {
         &spool,
         "3000",
         &[
-            tool_call(1, "list_instances", &json!({})),
+            tool_call(1, "list_instances", &json!({"include_stale": true})),
             tool_call(2, "get_project_name", &json!({})),
             tool_call(3, "get_project_name", &json!({"target":target})),
             tool_call(
@@ -3636,7 +3636,7 @@ fn instance_registry_prefers_the_primary_manifest_and_uses_a_replace_backup() {
         &spool,
         "3000",
         &[
-            tool_call(1, "list_instances", &json!({})),
+            tool_call(1, "list_instances", &json!({"include_stale": true})),
             tool_call(
                 2,
                 "get_project_name",

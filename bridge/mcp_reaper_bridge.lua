@@ -13,7 +13,10 @@ end
 local max_legacy_request_bytes = 256 * 1024
 local max_request_bytes = 1024 * 1024
 local max_notes = 1024
-local poll_interval = 0.05
+-- POSIX deferred callbacks often run at roughly 40 ms cadence. A 50 ms poll
+-- gate then skips a turn and doubles request latency; keep the gate below the
+-- native defer cadence while leaving the Windows helper path unchanged.
+local poll_interval = separator == "\\" and 0.05 or 0.03
 local next_poll = 0
 
 local function normalized_path(path)
@@ -521,8 +524,21 @@ local function respond_direct(filename)
     local body = request:read(max_request_bytes + 1)
     request:close()
 
+    if track_common and track_common.take_revision_mutation then
+        track_common.take_revision_mutation()
+    end
     local ok, result = pcall(handle, body)
-    publish_response({base = base, claimed = claimed}, ok, result)
+    local entry = {base = base, claimed = claimed}
+    local mutated = track_common and track_common.take_revision_mutation
+        and track_common.take_revision_mutation()
+    if mutated then
+        -- An edit reply carries a revision. Give REAPER one deferred turn to
+        -- publish its native state-change counter before the caller can read
+        -- that revision again. This does not delay read-only RPC probes.
+        reaper.defer(function() publish_response(entry, ok, result) end)
+    else
+        publish_response(entry, ok, result)
+    end
 end
 
 local function claim_request(filename)

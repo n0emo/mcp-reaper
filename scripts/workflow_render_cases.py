@@ -163,6 +163,7 @@ def exercise_render(mcp, reaper, scratch):
     settings = mcp.tool("set_render_settings", {"settings": properties, "expected_revision": settings["revision"]})
     path = output / "verified tone.wav"
     assert settings["targets"] == [str(path)] and settings["settings"]["sample_rate"] == 44100, settings
+    assert settings["target_count"] == 1 and settings["targets_truncated"] is False, settings
 
     # The native empty directory selects REAPER's default and must round-trip through MCP.
     reset = mcp.tool("set_render_settings", {
@@ -180,6 +181,7 @@ def exercise_render(mcp, reaper, scratch):
     settings = mcp.tool("set_render_settings", {
         "settings": {"directory": str(output)}, "expected_revision": settings["revision"]})
     assert settings["settings"]["directory"] == str(output) and settings["targets"] == [str(path)], settings
+    assert settings["target_count"] == 1 and settings["targets_truncated"] is False, settings
 
     def start():
         revision = mcp.tool("get_render_settings", {})["revision"]
@@ -219,6 +221,49 @@ def exercise_render(mcp, reaper, scratch):
     mcp.tool("start_render", {"expected_revision": mcp.tool("get_render_settings", {})["revision"]}, error=True)
     assert path.read_bytes() == data
 
+    multi_output = scratch / "render multi Δ's"
+    multi_output.mkdir(exist_ok=True)
+    regions = []
+    for name, region_start, region_end in (("Multi A Δ", 0, 0.5), ("Multi B's 漢", 0.5, 1)):
+        revision = mcp.tool("get_project_details", {})["revision"]
+        regions.append(mcp.tool("create_project_marker", {
+            "kind": "region", "start_seconds": region_start, "end_seconds": region_end, "name": name,
+            "expected_revision": revision})["marker"])
+    settings = mcp.tool("set_render_settings", {
+        "expected_revision": mcp.tool("get_render_settings", {})["revision"],
+        "settings": {"directory": str(multi_output), "pattern": "$region", "bounds_flag": 3}})
+    multi_targets = settings["targets"]
+    assert len(multi_targets) == 2, multi_targets
+    assert settings["target_count"] == 2 and settings["targets_truncated"] is False, settings
+    assert all(Path(target).parent == multi_output for target in multi_targets), multi_targets
+    multi_id = start()
+    multi = completed(mcp, reaper, multi_id)
+    encoded = multi["artifacts"]
+    multi_artifacts = [encoded[key] for key in sorted(encoded)] if isinstance(encoded, dict) else encoded
+    assert multi["count"] == len(multi_artifacts) == 2, multi
+    by_path = {row["path"]: row for row in multi_artifacts}
+    assert sorted(by_path) == sorted(multi_targets), (by_path, multi_targets)
+    for target in multi_targets:
+        rendered = Path(target).read_bytes()
+        row = by_path[target]
+        assert row["bytes"] == len(rendered) > 0 and row["sha256"] == hashlib.sha256(rendered).hexdigest(), row
+        multi_samples, multi_rate, multi_channels = wave_samples(rendered)
+        multi_frames = len(multi_samples) // multi_channels
+        assert (multi_rate, multi_channels) == (44100, 1) and abs(multi_frames - 22050) <= 2, (
+            multi_frames, multi_rate, multi_channels)
+    first_multi = multi_artifacts[0]
+    first_target = Path(first_multi["path"])
+    capture = bytes.fromhex(mcp.tool("read_render_artifact", {
+        "artifact_id": first_multi["artifact_id"], "limit_bytes": 10003})["data_hex"])
+    assert capture == first_target.read_bytes()[:10003]
+    for region in regions:
+        mcp.tool("delete_project_marker", {
+            "marker_guid": region["marker_guid"],
+            "expected_revision": mcp.tool("get_project_details", {})["revision"]})
+    mcp.tool("set_render_settings", {
+        "expected_revision": mcp.tool("get_render_settings", {})["revision"],
+        "settings": {"directory": str(output), "pattern": "verified tone", "bounds_flag": 0}})
+
     revision = mcp.tool("get_render_settings", {})["revision"]
     mcp.tool("set_render_settings", {"expected_revision": revision, "settings": {"pattern": "cancelled", "end_seconds": 60}})
     cancel_id = start()
@@ -231,7 +276,7 @@ def exercise_render(mcp, reaper, scratch):
             worker = live_render_worker(scratch)
             if not worker:
                 time.sleep(0.01)
-        assert worker, "The native render child did not start"
+        assert worker, f"The native render child did not start: {mcp.tool('get_job', {'job_id': cancel_id})}"
         if os.getpgid(worker) == worker:
             worker_group = worker
     mcp.tool("cancel_job", {"job_id": cancel_id})

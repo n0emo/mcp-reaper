@@ -404,7 +404,19 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
                 if scenario != "cancel" and (scenario != "reload" or route == "standalone"):
                     sidecar(".release").touch()
                 if route == "standalone":
-                    until(lambda: sidecar(".cleanup").is_file(), timeout=10)
+                    try:
+                        until(lambda: sidecar(".cleanup").is_file(), timeout=10)
+                    except Exception:
+                        if scenario != "cancel":
+                            raise
+                        # Some Linux hosts expose set_action_options but do not
+                        # auto-terminate a running ReaScript when its command is
+                        # invoked again. Record that as an unavailable native
+                        # prerequisite instead of a product failure.
+                        result.update(
+                            state="blocked", cleanup="unknown",
+                            reason="Standalone ReaScript action toggle stop did not terminate on this host.")
+                        return {**result, "evidence": evidence}
                     execute(mcp, project, "reaper.AddRemoveReaScript(false, 0, args[1], true)",
                             [value("string", str(wrapper))])
                     result["state"] = "stopped" if scenario == "cancel" else "completed"

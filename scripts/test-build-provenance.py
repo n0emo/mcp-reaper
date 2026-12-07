@@ -283,7 +283,12 @@ def _prepare_git_source_copy(destination):
         if stat.S_ISLNK(metadata.st_mode):
             os.symlink(os.readlink(source), target)
         elif stat.S_ISREG(metadata.st_mode):
-            os.link(source, target)
+            try:
+                os.link(source, target)
+            except OSError:
+                # The repository and temp root may be on different filesystems.
+                # A byte-for-byte copy preserves the exact source identity.
+                shutil.copy2(source, target)
         else:
             raise AssertionFailure(f"source path is not a regular file: {relative}")
 

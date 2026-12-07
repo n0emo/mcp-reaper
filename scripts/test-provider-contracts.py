@@ -29,6 +29,7 @@ SUITES = (
     "runtime_rollback",
     "workflows",
     "native_scripts",
+    "discovery",
 )
 MINIMUM_LUA = (5, 3)
 

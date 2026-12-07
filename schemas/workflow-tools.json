@@ -4616,7 +4616,16 @@
           "items": {
             "type": "string"
           },
-          "maxItems": 64
+          "maxItems": 1024
+        },
+        "target_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-unit": "count"
+        },
+        "targets_truncated": {
+          "type": "boolean"
         },
         "revision": {
           "type": "string",
@@ -4628,6 +4637,8 @@
       "required": [
         "settings",
         "targets",
+        "target_count",
+        "targets_truncated",
         "revision"
       ],
       "additionalProperties": false
@@ -4853,7 +4864,16 @@
           "items": {
             "type": "string"
           },
-          "maxItems": 64
+          "maxItems": 1024
+        },
+        "target_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-unit": "count"
+        },
+        "targets_truncated": {
+          "type": "boolean"
         },
         "revision": {
           "type": "string",
@@ -4865,6 +4885,8 @@
       "required": [
         "settings",
         "targets",
+        "target_count",
+        "targets_truncated",
         "revision"
       ],
       "additionalProperties": false
@@ -4875,7 +4897,7 @@
   },
   {
     "name": "start_render",
-    "description": "Start a cooperative job that renders a live project snapshot in a separate native REAPER process and verifies its output files.",
+    "description": "Start a cooperative job that renders a live project snapshot in a separate native REAPER process and verifies every predicted output file. Literal patterns keep the single-artifact result. Wildcard patterns such as $region or $track render all native outputs; the completed job returns an artifacts array with one verified record per published file.",
     "inputSchema": {
       "type": "object",
       "properties": {

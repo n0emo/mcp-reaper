@@ -23,6 +23,12 @@ def assert_unchanged(mcp, expected):
     assert all(not any(unchanged[field].values()) for field in ("added", "removed", "changed")), unchanged
 
 
+def build_base(value):
+    # GetAppVersion() appends an OS/arch signifier on Linux and Windows
+    # ("7.86/linux-x86_64", "7.86/x64"); generated help identifies the build only.
+    return value.split("/", 1)[0].strip()
+
+
 def describe(mcp, name, **options):
     return mcp.tool("describe_api", {"name": name, **options})["api"]
 
@@ -41,7 +47,12 @@ def exercise_help(mcp, scratch, build, revision, real_help):
         gfx = describe(mcp, "init", namespace="gfx")
         assert track["parameters"] == [{"type": "ReaProject", "name": "proj", "optional": False, "variadic": False}], track
         assert track["results"][0]["type"] == "integer", track
-        assert track["provenance"]["reaper_build"] == track["provenance"]["help_build"] == build, track
+        assert track["provenance"]["reaper_build"] == build, track
+        assert build_base(track["provenance"]["help_build"]) == build_base(build), track
+        save = describe(mcp, "Main_SaveProjectEx")
+        assert save["provenance"]["source"] == "local_help" and save["provider"] == "reaper", save
+        assert save["signature"] == "reaper.Main_SaveProjectEx(ReaProject proj, string filename, integer options)", save
+        assert "options: &1=save selected tracks as track template" in (save["documentation"] or ""), save
         assert Path(track["provenance"]["help_path"]) == real_help.resolve(), track
         assert track["provenance"]["digest"].startswith("fnv1a64:"), track
         assert gfx["parameters"][0]["type"] == "string" and gfx["parameters"][1]["optional"], gfx
@@ -70,6 +81,9 @@ Deprecated. See <a href="#GetTrack">GetTrack</a> instead.<br><br>
     assert local["previous_revision"] == revision and local["revision"] != revision, local
     assert local["added"]["apis"] >= 1, local
     mcp.tool("search_apis", {"expected_revision": revision}, error=True)
+    save = describe(mcp, "Main_SaveProjectEx")
+    assert save["provider"] == "reaper" and save["provenance"]["source"] == "bundled_help", save
+    assert "options: &1=save selected tracks as track template" in (save["documentation"] or ""), save
     missing = describe(mcp, "McpTestingMissing")
     assert not missing["available"] and not missing["callable"], missing
     mcp.tool("call_api", {"name": "McpTestingMissing"}, error=True)
@@ -274,6 +288,14 @@ def exercise(mcp, profile, scratch, loaded_plugins, real_help, baselines, captur
     qualification = mcp.tool("get_api_qualification_profile", {"expected_revision": initial["revision"]})
     assert qualification["reaper_build"] == build and qualification["bridge_version"] == instance["bridge_version"], qualification
     assert qualification["lua_version"].startswith("Lua ") and qualification["platform"], qualification
+    save = describe(mcp, "Main_SaveProjectEx")
+    assert save["provider"] == "reaper" and save["available"] and save["callable"], save
+    assert save["signature"] == "reaper.Main_SaveProjectEx(ReaProject proj, string filename, integer options)", save
+    assert [item["name"] for item in save["parameters"]] == ["proj", "filename", "options"], save
+    assert save["results"] == [], save
+    assert save["provenance"]["source"] in {"local_help", "bundled_help"}, save
+    if save["provenance"]["source"] == "bundled_help":
+        assert "options: &1=save selected tracks as track template" in (save["documentation"] or ""), save
     baselines.append(qualification["revision"])
     capture(mcp, instance_target, profile)
 

@@ -36,9 +36,9 @@ def wire(value):
     return {"type": "string", "value": value}
 
 
-def wav(path, frequency, rate=44100, channels=1):
+def wav(path, frequency, rate=44100, channels=1, seconds=1):
     samples = [round(8192 * math.sin(2 * math.pi * frequency * sample / rate))
-               for sample in range(rate) for _ in range(channels)]
+               for sample in range(int(rate * seconds)) for _ in range(channels)]
     with wave.open(str(path), "wb") as writer:
         writer.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
         writer.writeframes(struct.pack(f"<{len(samples)}h", *samples))
@@ -49,6 +49,9 @@ class FixtureCalls:
         self.settings = {}
         self.notes = ""
         self.jobs = {}
+        self.regions = {}
+        self.artifacts = {}
+        self.region_serial = 0
 
     def poll(self):
         return None
@@ -93,30 +96,64 @@ class FixtureCalls:
             if "Changed" in self.notes:
                 self.jobs[str(len(self.jobs) - 1)].update(state="failed", error="revision changed")
             return {}
+        if name == "create_project_marker":
+            self.region_serial += 1
+            marker = {"marker_guid": f"{{region-{self.region_serial}}}", "kind": args["kind"],
+                      "number": self.region_serial, "name": args.get("name", ""),
+                      "start_seconds": args["start_seconds"], "end_seconds": args.get("end_seconds", 0),
+                      "color_native": args.get("color_native", 0)}
+            self.regions[marker["marker_guid"]] = marker
+            return {"marker": marker}
+        if name == "delete_project_marker":
+            self.regions.pop(args["marker_guid"])
+            return {}
         if name == "set_render_settings":
             self.settings.update(args["settings"])
             return self.tool("get_render_settings", {})
         if name == "get_render_settings":
-            return {"settings": self.settings.copy(), "targets": [str(self.path())] if self.settings else [],
-                    "revision": "render-revision"}
+            targets = self.targets()
+            return {"settings": self.settings.copy(), "targets": targets, "target_count": len(targets),
+                    "targets_truncated": False, "revision": "render-revision"}
         if name == "execute_lua":
             return {"status": "ok", "values": [self.settings["directory"]]}
         if name == "start_render":
             if self.settings["pattern"] == "cancelled":
                 return self.job(state="running", message="dummy child")
+            targets = self.targets()
+            if self.settings["pattern"] == "$region" and len(targets) > 1:
+                artifacts = {}
+                for index, target in enumerate(targets, 1):
+                    path = Path(target)
+                    wav(path, 438, seconds=0.5)
+                    data = path.read_bytes()
+                    artifact_id = f"offline-multi-{index}"
+                    self.artifacts[artifact_id] = path
+                    artifacts[index] = {
+                        "bytes": len(data), "path": str(path), "channels": 1, "sample_rate": 44100,
+                        "length_seconds": 0.5, "sha256": hashlib.sha256(data).hexdigest(),
+                        "artifact_id": artifact_id}
+                return self.job(state="completed", values=[wire({"artifacts": artifacts, "count": len(artifacts)})])
             path = self.path()
             wav(path, 438)
             data = path.read_bytes()
             artifact = {"bytes": len(data), "path": str(path), "channels": 1, "sample_rate": 44100,
                         "length_seconds": 1, "sha256": hashlib.sha256(data).hexdigest(),
                         "artifact_id": "offline-fixture"}
+            self.artifacts["offline-fixture"] = path
             return self.job(state="completed", values=[wire({"artifact": artifact})])
         if name == "read_render_artifact":
-            data = self.path().read_bytes()
-            offset = args["offset_bytes"]
+            path = self.artifacts.get(args["artifact_id"], self.path())
+            data = path.read_bytes()
+            offset = args.get("offset_bytes", 0)
             chunk = data[offset:offset + args["limit_bytes"]]
             return {"data_hex": chunk.hex(), "eof": offset + len(chunk) == len(data)}
         raise AssertionError((name, args))
+
+    def targets(self):
+        if self.settings.get("pattern") == "$region":
+            return [str(Path(self.settings["directory"]) / (region["name"] + ".wav"))
+                    for region in sorted(self.regions.values(), key=lambda row: row["start_seconds"])]
+        return [str(self.path())] if self.settings else []
 
     def path(self):
         return Path(self.settings["directory"]) / (self.settings["pattern"] + ".wav")

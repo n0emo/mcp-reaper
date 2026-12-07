@@ -733,6 +733,24 @@ local function has_worker_candidate()
     return reaper.file_exists("/usr/bin/perl")
 end
 
+local supervisor_program_published = false
+local function supervisor_program_file()
+    local root = store.directory or store.root or context.source_directory
+    check(type(root) == "string" and root ~= "", "No private directory is available for the analysis worker supervisor.")
+    local path = root .. separator .. "analysis-supervisor.pl"
+    if not supervisor_program_published then
+        -- POSIX REAPER's ExecProcess does not reliably carry a 25 KB embedded
+        -- program through the command line. Keep the trusted verifier in the
+        -- private instance directory and launch it by a short path instead.
+        if type(store.publish_bytes) == "function" then
+            check(store.publish_bytes(path, supervisor_program, #supervisor_program, true),
+                "Could not publish the private analysis worker supervisor.")
+        end
+        supervisor_program_published = true
+    end
+    return path
+end
+
 local function supervisor_command(operation, owner)
     local arguments = {operation, source_directory() or "", current_resource_directory() or "",
         store.bridge_version, tostring(store.artifact_worker_protocol or worker_protocol)}
@@ -742,8 +760,18 @@ local function supervisor_command(operation, owner)
         arguments[#arguments + 1] = json.encode(owner)
     end
     for index, argument in ipairs(arguments) do arguments[index] = quote(argument) end
-    return "/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/perl -e " .. quote(supervisor_program)
-        .. " -- " .. table.concat(arguments, " ")
+    local invocation
+    if operation == "inspect" then
+        -- Inspect runs through io.popen, where the long embedded program is
+        -- safe. It also lets offline fixtures inspect the verifier without a
+        -- writable production store directory.
+        invocation = "/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/perl -e " .. quote(supervisor_program)
+            .. " -- " .. table.concat(arguments, " ")
+    else
+        invocation = "/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/perl " .. quote(supervisor_program_file())
+            .. " " .. table.concat(arguments, " ")
+    end
+    return invocation
 end
 
 local function windows_supervisor_command(owner, yield_step)
@@ -1358,9 +1386,10 @@ local function open_capture(project, mcp, prepared, mode)
         local block = reaper.new_array(math.min(prepared.frame_count, block_frames) * prepared.channels)
         return created, block, begin_time, end_time, revision_after
     end)
-    if mode == "artifact" and accessor_revision ~= prepared.revision then
+    if accessor_revision ~= prepared.revision then
         -- Some host providers advance the state counter on accessor creation.
-        -- The post-creation snapshot is the immutable capture revision.
+        -- The post-creation snapshot is the immutable capture revision for both
+        -- legacy-inline and artifact worker modes.
         prepared.revision = accessor_revision
         prepared.format.revision = accessor_revision
     end
@@ -1674,7 +1703,16 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
             end
             command = result
         else
-            command = supervisor_command("run", owner) .. " >/dev/null 2>&1"
+            -- The POSIX REAPER ExecProcess path reliably launches a short
+            -- /bin/sh script but does not preserve a long argument vector on
+            -- every host. Publish the fixed supervisor invocation beside the
+            -- job and execute only the script path.
+            local runner = directory .. separator .. "worker.sh"
+            local script = "#!/bin/sh\nexec " .. supervisor_command("run", owner) .. "\n"
+            if not store.publish_bytes(runner, script, #script, true) then
+                raise("worker_unavailable", "Could not publish the private analysis worker runner.")
+            end
+            command = '/bin/sh "' .. runner .. '"'
         end
         started = true
         local launched = reaper.ExecProcess(command, -1)

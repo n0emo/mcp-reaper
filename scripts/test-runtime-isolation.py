@@ -51,6 +51,8 @@ MAX_BUDGET_MS = 1000
 SCENARIO_WATCHDOG_SECONDS = 30
 STARTUP_TIMEOUT_SECONDS = 90
 SHUTDOWN_GRACE_SECONDS = 2.0
+# Inventory capture can exceed the server default on a large local help catalog.
+CLIENT_TIMEOUT_MS = 30000
 MISSED_MULTIPLIER = 1.5
 MEASURED_SCENARIOS = ("idle", "cooperative_jobs")
 BULK_SCENARIO = "bulk_worker"
@@ -693,16 +695,20 @@ def write_interruption(evidence, folder, name, payload):
     return common.write_evidence(evidence, f"{folder}/{name}.json", payload, name)
 
 
-def host_clock_observation(mcp, project, session_id):
+def heartbeat_clock_observation(path):
+    """Bound a measurement with the probe's host clock without executing Lua.
+
+    ``execute_lua_typed`` deliberately invalidates the project revision because
+    it has full edit privilege. A measurement observer must not perturb the
+    export revision it is validating, so use the probe's monotonic heartbeat
+    file, which was written by the already-verified private host.
+    """
     started = time.monotonic()
-    result = runtime.execute(mcp, project, "return reaper.time_precise()")
+    rows = read_heartbeat(path)
     finished = time.monotonic()
-    if any(result.get(key) != value for key, value in {**project, "session_id": session_id}.items()):
-        raise HarnessError("The in-host clock sample belongs to an unexpected target")
-    host_clock, = (decode_wire(value) for value in result["values"])
-    if not isinstance(host_clock, (int, float)) or not math.isfinite(host_clock):
-        raise HarnessError("The in-host monotonic clock sample is invalid")
-    return {"started": started, "finished": finished, "host_monotonic": host_clock}
+    if not rows or not math.isfinite(rows[-1][1]):
+        raise HarnessError("The in-host monotonic heartbeat sample is invalid")
+    return {"started": started, "finished": finished, "host_monotonic": rows[-1][1]}
 
 
 def check_measurement_client(mcp):
@@ -723,7 +729,7 @@ def measure_scenario(mcp, project, heartbeat_path, scenario, *, session_id=None)
     current, _ = watch_until(warmed)
     # For worker overlap, bound both clocks conservatively with a targeted
     # in-host observation on either side. Their epochs need not be the same.
-    before = host_clock_observation(mcp, project, session_id) if session_id else None
+    before = heartbeat_clock_observation(heartbeat_path) if session_id else None
     start_sequence = current[-1][0]
     if before is not None:
         rows = read_heartbeat(heartbeat_path)
@@ -736,7 +742,7 @@ def measure_scenario(mcp, project, heartbeat_path, scenario, *, session_id=None)
         heartbeat_path, start_sequence, TARGET_SAMPLES, SCENARIO_WATCHDOG_SECONDS, check)
     heartbeat_samples = [later[1] - earlier[1] for earlier, later in
                          zip(heartbeat_records, heartbeat_records[1:])]
-    after = host_clock_observation(mcp, project, session_id) if session_id else None
+    after = heartbeat_clock_observation(heartbeat_path) if session_id else None
     heartbeat = summarize_series(heartbeat_samples, INTERVAL_MS, TARGET_SAMPLES)
     rpc = summarize_series(rpc_samples, INTERVAL_MS, TARGET_SAMPLES, missed=rpc_missed, errors=rpc_errors)
     raw = {
@@ -1618,9 +1624,9 @@ def exercise_interruptions(binary, spool, mcp, host, project, evidence, run_id, 
 
     # A client disconnect leaves the job in the journal; a fresh client cancels it.
     began = time.monotonic()
-    with runtime.client(binary, spool) as first:
-        identifier = job(first, project, "mcp.sleep(60, 0.05)")
-        runtime.until(lambda: runtime.job_status(first, project, identifier, "running"))
+    with runtime.client(binary, spool) as first_client:
+        identifier = job(first_client, project, "mcp.sleep(60, 0.05)")
+        runtime.until(lambda: runtime.job_status(first_client, project, identifier, "running"))
     with runtime.client(binary, spool) as second:
         resumed = runtime.job_status(second, project, identifier, "running")
         assert resumed, "The disconnected client's job was not recoverable."
@@ -1742,7 +1748,7 @@ def exercise_interruptions(binary, spool, mcp, host, project, evidence, run_id, 
     replacement = runtime.until(replacement_instance, 15)
     new_instance = {"instance_id": replacement["instance_id"]}
     new_project = {**new_instance, "project_id": runtime.projects(mcp, new_instance)[0]["project_id"]}
-    lost = runtime.until(lambda: runtime.job_status(mcp, new_project, identifier, "lost", "unreachable"), 15)
+    lost = runtime.until(lambda: runtime.job_status(mcp, new_instance, identifier, "lost", "unreachable"), 15)
     finalizer = runtime.execute(mcp, new_project,
                                 "return reaper.GetExtState('mcp-isolation-test', 'reload-finalizer')")["values"]
     record("bridge_reload", client="connected", host="responsive",
@@ -1924,7 +1930,8 @@ def restart_attempt(evidence, reaper, binary, scratch, run_id, target, first_bui
                                   bridge_source=installed_bridge,
                                   registration_cleanup=registration_cleanup,
                                  startup_timeout=STARTUP_TIMEOUT_SECONDS) as host:
-            with runtime.client(binary, host.spool, startup_deadline=host.startup_deadline) as mcp:
+            with runtime.client(binary, host.spool, ("--timeout-ms", str(CLIENT_TIMEOUT_MS)),
+                                startup_deadline=host.startup_deadline) as mcp:
                 first, project = verified_startup_target(mcp, host, watchdogs)
                 identity = host.identity
                 host_build = first.get("reaper_version", "unknown")
@@ -2105,7 +2112,8 @@ def native_attempts(evidence, reaper, binary, scratch, run_id, target, phases, r
                                   resource_path=resource,
                                   registration_cleanup=registration_cleanup,
                                   bridge_source=provisioned["module_dir"]) as host:
-            with runtime.client(binary, host.spool, startup_deadline=host.startup_deadline) as mcp:
+            with runtime.client(binary, host.spool, ("--timeout-ms", str(CLIENT_TIMEOUT_MS)),
+                                startup_deadline=host.startup_deadline) as mcp:
                 first, project = verified_startup_target(mcp, host, watchdog_events)
                 startup_identity = host.identity
                 phases.record("mcp_ready", f"instance {first['instance_id']} session {first['session_id']} v{first['reaper_version']}")

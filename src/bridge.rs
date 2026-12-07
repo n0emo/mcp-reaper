@@ -48,8 +48,18 @@ impl Bridge {
     }
 
     pub fn list_instances(&self) -> Result<Value, String> {
+        self.list_instances_filtered(false)
+    }
+
+    /// Read the manifest-only registry. Stale registrations are excluded unless
+    /// the caller explicitly asks for them; this method never contacts REAPER or
+    /// any path named by a manifest.
+    pub fn list_instances_filtered(&self, include_stale: bool) -> Result<Value, String> {
         let directory = self.root()?;
-        let instances = read_instances(directory)?;
+        let mut instances = read_instances(directory)?;
+        if !include_stale {
+            instances.retain(|instance| instance["available"] == true);
+        }
         let selected = self.instance.clone().or_else(|| {
             let available: Vec<_> = instances
                 .iter()
@@ -113,12 +123,25 @@ impl Bridge {
         mutating: bool,
         target: Option<&Value>,
     ) -> Result<String, String> {
+        self.request_target_with_timeout(body, mutating, target, None)
+    }
+
+    /// Submit one request with an optional bounded per-call wait override.
+    /// `None` preserves the bridge's configured default timeout.
+    pub fn request_target_with_timeout(
+        &self,
+        body: &str,
+        mutating: bool,
+        target: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<String, String> {
         let directory = self.destination(target)?;
         let context = format!("REAPER bridge at {}", directory.display());
         let files = self
             .submit(&directory, body)
             .map_err(|error| format!("{context}: {error}"))?;
-        match self.wait_for_response(&files) {
+        let timeout = timeout.unwrap_or(self.timeout);
+        match self.wait_for_response(&files, timeout) {
             Ok(BridgeReply::Success(body)) => Ok(body),
             Ok(BridgeReply::Rejected(message)) => Err(format!("{context}: {message}")),
             Err(error) if mutating => Err(format!("{context}: {error}{EDIT_OUTCOME_UNCERTAIN}")),
@@ -153,7 +176,11 @@ impl Bridge {
         Ok(files)
     }
 
-    fn wait_for_response(&self, files: &RequestFiles) -> io::Result<BridgeReply> {
+    fn wait_for_response(
+        &self,
+        files: &RequestFiles,
+        timeout: Duration,
+    ) -> io::Result<BridgeReply> {
         let response = files.path("res");
         let started = Instant::now();
         loop {
@@ -162,7 +189,7 @@ impl Bridge {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
-            let remaining = self.timeout.saturating_sub(started.elapsed());
+            let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,

@@ -752,19 +752,30 @@ def exercise_jobs(binary, spool, project):
         owned_result = until(lambda: job_status(reconnected, project, owned_id, "failed"))
         assert owned_result["log_truncated"] and "job-owned resource" in owned_result["error"], owned_result
         assert "values" not in owned_result, owned_result
-        artifact_id = "art1_" + "a" * 32
+        # A producer marker alone is an invalid completed job: the artifact
+        # commit must have a real staged payload behind it. Publish one through
+        # the same writer API, then re-register its ID to prove idempotence.
         marker_id = launch_job(reconnected, project, """
-            local confirmation = mcp.register_artifact(args[1], 'binary')
+            local writer = mcp.artifact_begin(4)
+            mcp.artifact_append(writer, 'test')
+            local descriptor = mcp.artifact_finish(writer)
+            local confirmation = mcp.register_artifact(descriptor.artifact_id, 'binary')
             assert(confirmation.registered and confirmation.version == 1)
             return true
-        """, args=[value("string", artifact_id)])
+        """)
         marker = until(lambda: job_status(reconnected, project, marker_id, "completed", "failed"))
         assert marker["state"] == "completed" and "artifact_producer" not in marker, marker
         raw_journal = json.loads((Path(spool) / "instances" / project["instance_id"] / "jobs"
                                   / f"{marker_id}.json").read_text(encoding="utf-8"))
-        assert raw_journal["artifact_producer"] == {
-            "version": 1, "kind": "binary", "artifact_ids": [artifact_id]}, raw_journal
-        reconnected.tool("forget_job", {"target": project, "job_id": marker_id}, error=True)
+        producer = raw_journal["artifact_producer"]
+        assert producer["version"] == 1 and producer["kind"] == "binary", raw_journal
+        assert len(producer["artifact_ids"]) == 1, raw_journal
+        assert producer["artifact_ids"][0].startswith("art1_"), raw_journal
+        # The artifact is committed, so its retention evidence is settled and
+        # the terminal job is forgettable. A producer marker without a committed
+        # artifact is invalid and remains pinned by the job-read projection.
+        reconnected.tool("forget_job", {"target": project, "job_id": marker_id})
+        reconnected.tool("get_job", {"target": project, "job_id": marker_id}, error=True)
         jobs = reconnected.tool("list_jobs", {"target": project})["jobs"]
         assert {job["job_id"] for job in jobs} >= {identifier, completed_id, expired_id, failed_id}, jobs
         reconnected.tool("forget_job", {"target": project, "job_id": completed_id})

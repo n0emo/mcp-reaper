@@ -227,15 +227,23 @@ def native_surface(args, coverage):
             with runtime.client(str(binary), spool) as mcp:
                 instance = runtime.until(lambda: runtime.only_instance(mcp))
                 target = {"instance_id": instance["instance_id"]}
-                listing = mcp.tool("list_preferences", {"target": target})
-                getter = mcp.tool("get_preference", {"target": target, "key": UNKNOWN_KEY}, error=True)
-                setter = mcp.tool("set_preference", {
+
+                # Preference rejections are MCP tool errors that must retain the
+                # typed payload as structuredContent (MCP-00 mapping). `tool`
+                # intentionally returns None for errors, so inspect the actual
+                # result rather than treating the error envelope as the payload.
+                def typed(name, arguments):
+                    return mcp.tool_result(name, arguments).get("structuredContent")
+
+                listing = typed("list_preferences", {"target": target})
+                getter = typed("get_preference", {"target": target, "key": UNKNOWN_KEY})
+                setter = typed("set_preference", {
                     "target": target,
                     "key": UNKNOWN_KEY,
                     "mode": "runtime",
                     "value": {"type": "string", "value": "surface"},
                     "expected_revision": "surface-no-observation",
-                }, error=True)
+                })
     problems = validate_responses(listing, getter, setter)
     if problems:
         print("Native preference empty-registry surface failed:", file=sys.stderr)

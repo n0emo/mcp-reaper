@@ -71,17 +71,19 @@ during the scan can invalidate the accessor and fail the job. [Typed job result 
 Read `get_render_settings` and use `set_render_settings` for the output directory, pattern, source flags, bounds,
 channel count, sample rate and native format. For example, `format: "evaw"` selects the default WAV sink and
 `bounds_flag: 0` uses `start_seconds` and `end_seconds`. Settings reads also list REAPER's predicted output paths.
-Set `directory: ""` to restore REAPER's default render directory. Nonempty directory values must be absolute paths.
+Up to 1024 targets and 512 KiB of target path text are returned; `target_count` is the total native count and
+`targets_truncated` is true only if those response bounds omit paths. Set `directory: ""` to restore REAPER's default render directory. Nonempty directory values must be absolute paths.
 [Native render settings](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetSetProjectInfo)
 
-`start_render` requires a saved project path, an absolute output directory, a literal filename pattern and one
-predicted sampled-audio output. It captures the current project contents, including unsaved edits, in a temporary project
-beside the saved project so relative source paths still resolve. A separate REAPER process renders to a unique sibling
-staging directory with a private copy of the host configuration and scan caches. It uses the installation's effects,
+`start_render` requires a saved project path, an absolute output directory, and one or more
+predicted sampled-audio outputs. Native wildcard patterns such as `$region` and `$track` are supported,
+with up to 1024 predicted outputs. It captures the current project contents, including unsaved edits, in a temporary project
+beside the saved project so relative source paths still resolve. A separate REAPER process renders to a unique hidden
+staging directory inside the output directory with a private copy of the host configuration and scan caches. It uses the installation's effects,
 presets and plug-in resources with a private startup script directory. Third-party plug-ins need to load and render in that
 worker environment.
 
-The job checks the staged file's media properties and SHA-256 digest before publishing the output at the predicted path
+The job checks each staged file's media properties and SHA-256 digest before publishing the output at the predicted path
 without overwriting an existing file. Concurrent renders targeting the same path can both start and at most one publishes.
 Cancellation waits for the worker and cleans up its own staging files. Capture and publication are brief native operations
 on the bridge thread. Rendering and digest computation happen in the worker. Worker deadlines default to 600 seconds.
@@ -89,11 +91,15 @@ POSIX publication requires a destination filesystem that supports hard links. Ma
 were exercised on Linux x86_64. The Windows worker uses PowerShell and `taskkill`. The macOS worker uses the available
 native process tools and signals the REAPER process directly where `setsid` is unavailable.
 
-The completed job returns an artifact ID, path, byte count, SHA-256, audio format, sample rate, channels and duration.
+The completed job returns `artifact` for a single output, or `artifacts` and `count` for multiple outputs.
+Each artifact includes its ID, path, byte count, SHA-256, audio format, sample rate, channels and duration.
 `read_render_artifact` reads up to 65,536 bytes as hexadecimal at a byte offset. The handle is scoped to the originating
-live project and retained in memory for up to an hour, with a 32-artifact cache. The destination file remains on disk.
+live project and retained in memory for up to an hour, with a 4096-artifact cache. The destination file remains on disk.
 The range reader checks file size. Compare the assembled payload's SHA-256 with the completed job when other applications
 can change the published file.
+Multi-file publication is not atomic as a set; a worker crash can leave a partial set.
+See [multi-output rendering](render-multi-output.md) for wildcard usage, no-overwrite publication,
+rollback, staging cleanup and platform limitations.
 
 ## Transport and native UI
 

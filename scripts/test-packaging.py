@@ -1143,9 +1143,12 @@ def test_private_worker_provision_helper_and_receipt_binding(scratch):
         "expected_bridge_version": receipt["bridge_version"],
     }
     installer.validate_worker_receipt(receipt, **binding)
+    # The host may itself be x86_64 Linux, so choose any different supported
+    # target rather than assuming one particular value is foreign.
+    other_target = next(t for t in installer.TARGETS if t != receipt["target"])
     for field, value in (("install_id", "other-install"),
                          ("manifest_sha256", "0" * 64),
-                         ("target", "x86_64-unknown-linux-gnu")):
+                         ("target", other_target)):
         tampered = dict(receipt)
         tampered[field] = value
         if field == "install_id":

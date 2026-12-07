@@ -502,11 +502,25 @@ check(not register_limit_ok and not register_called,
 
 -- Private mode is established before staging content is written.
 local function file_mode(path)
-    local pipe = io.popen("stat -f %Lp " .. quote(path) .. " 2>/dev/null || stat -c %a " .. quote(path), "r")
-    if not pipe then return nil end
-    local value = pipe:read("*l")
-    pipe:close()
-    return value
+    -- GNU stat rejects BSD's -f format and still writes filesystem status to
+    -- stdout, so inspect lines and accept only a numeric octal mode.
+    for _, command in ipairs({
+        "stat -c %a " .. quote(path) .. " 2>/dev/null",
+        "stat -f %Lp " .. quote(path) .. " 2>/dev/null",
+    }) do
+        local pipe = io.popen(command, "r")
+        if pipe then
+            for line in pipe:lines() do
+                local value = line:match("^%s*(%d+)%s*$")
+                if value then
+                    pipe:close()
+                    return value
+                end
+            end
+            pipe:close()
+        end
+    end
+    return nil
 end
 if package.config:sub(1, 1) == "/" then
     local private_writer = artifacts.begin_sink("project", {

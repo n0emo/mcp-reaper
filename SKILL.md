@@ -107,6 +107,10 @@ become ordered `values`, including nil slots. Use `mcp.null` inside tables and `
 Read `status` and `started` even when MCP delivered a structured result. A runtime or result-conversion error can follow
 successful native changes. A transport timeout can leave the script running. Inspect the affected project, files or
 external state before retrying. The response covers the synchronous chunk; deferred actions have their own lifetime.
+For longer synchronous calls, `execute_lua.timeout_ms` overrides the response wait
+for that request (1–60,000 ms), not the execution lifetime. Prefer a managed job
+for pollable cooperative work. Stale bridge registrations are hidden by
+`list_instances` unless `include_stale: true` is requested.
 `instruction_limit` bounds cooperative Lua work on the current thread, and cannot interrupt a blocked native call.
 Supply `undo_label` only when the script does not manage its own undo blocks. This groups applicable edits to the starting
 project; it does not roll back file writes or earlier script effects after an error.

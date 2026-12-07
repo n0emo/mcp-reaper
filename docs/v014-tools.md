@@ -19,6 +19,12 @@ The first search builds a snapshot from the running host. Each search returns `e
 
 Discovery reads existing local help whose generated build matches the running host. Use `refresh_api_inventory` with `help_path` to select a specific file. Runtime discovery also works without help. Each descriptor records its source, REAPER build and, when available, the help path, build and digest. A matching build can be shared by different installations with different extension versions. Refresh the metadata from the intended installation when signatures change. [REAPER’s documentation guide](https://www.reaper.fm/sdk/reascript/reascript.php#documentation)
 
+When matching local help is unavailable, documented stock symbols can use a
+bundled generated catalog for the same application build. Its provenance is
+`bundled_help`, with its documented build and digest; other builds require
+matching local help or a regenerated catalog. `documentation` preserves bounded help prose, including
+documented flag bitmasks. [Metadata sources and regeneration](api-metadata.md)
+
 For conventional declarations, `parameters` and `results` describe each position in order. A null descriptor means the metadata is unknown. An empty array records a known empty list. Runtime-only exports can have a null signature. Documented symbols can be unavailable at runtime. Check `available`, `callable` and `call_limitation` before invoking a symbol.
 
 Extension evidence can include a library file in the profile's `UserPlugins` directory and known exported functions. A library can be installed while runtime availability or version remains unconfirmed. Functions whose provider cannot be identified carry `provider: "unknown"`. For actions, resolve a named command on the receiving host before using its numeric command ID, and select the section's execution context. [Action lookup](https://www.reaper.fm/sdk/reascript/reascripthelp.html#NamedCommandLookup)

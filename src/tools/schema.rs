@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 use jsonschema::Validator;
 use serde_json::{Value, json};
@@ -15,6 +16,9 @@ use crate::bridge::{Bridge, EDIT_OUTCOME_UNCERTAIN};
 
 const MIDI_TOOLS_JSON: &str = include_str!("../../schemas/midi-tools.json");
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+const MAX_INSTANCE_PROBES_PER_PASS: usize = 32;
+const EXECUTE_LUA_TIMEOUT_MAX_MS: u64 = 60_000;
+const EXECUTE_LUA_TIMEOUT_UNCERTAIN: &str = " The Lua execution outcome is unknown: the chunk may have run, may still be running, or may have changed the project or external state. Inspect the affected state before retrying. For cooperative work that yields between slices, use start_lua_job; a blocked native call still cannot be interrupted.";
 const MAX_EVIDENCE_UNIX_MS: u64 = 9_007_199_254_740_991;
 const MAX_REGISTRY_RECORD_BYTES: u64 = 16 * 1024;
 const MAX_REQUEST_RECORD_BYTES: u64 = 16 * 1024;
@@ -233,7 +237,14 @@ impl SchemaTool {
         }
 
         let local_result = match self.name() {
-            "list_instances" => Some(bridge.list_instances()),
+            "list_instances" => Some(
+                bridge.list_instances_filtered(
+                    arguments
+                        .get("include_stale")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                ),
+            ),
             "compare_api_inventories" => Some(crate::inventory::compare(
                 bridge,
                 arguments,
@@ -253,6 +264,14 @@ impl SchemaTool {
             };
         }
         let mut arguments = arguments.clone();
+        let timeout = if self.name() == "execute_lua" {
+            match take_execute_lua_timeout(&mut arguments) {
+                Ok(timeout) => timeout,
+                Err(error) => return ToolOutcome::failure(error),
+            }
+        } else {
+            None
+        };
         if self.name() == "apply_edit_request" {
             let steps = arguments["steps"].as_array().unwrap();
             let prepared = steps
@@ -260,6 +279,17 @@ impl SchemaTool {
                 .enumerate()
                 .map(|(index, step)| {
                     Tool::prepare_edit_step(step)
+                        .map(|mut prepared| {
+                            // A per-call MCP wait cannot apply to one step inside
+                            // a grouped request, and the bridge handler rejects
+                            // transport-only fields. Keep the step contract clean.
+                            if prepared["tool"] == "execute_lua"
+                                && let Some(arguments) = prepared["arguments"].as_object_mut()
+                            {
+                                arguments.remove("timeout_ms");
+                            }
+                            prepared
+                        })
                         .map_err(|error| format!("Edit step {}: {error}", index + 1))
                 })
                 .collect::<Result<Vec<_>, _>>();
@@ -284,9 +314,18 @@ impl SchemaTool {
         let read_only = self.schema["annotations"]["readOnlyHint"]
             .as_bool()
             .expect("Embedded tool must declare readOnlyHint");
-        let response = match bridge.request_target(&request, !read_only, target.as_ref()) {
+        let response = match bridge.request_target_with_timeout(
+            &request,
+            !read_only,
+            target.as_ref(),
+            timeout,
+        ) {
             Ok(response) => response,
             Err(error) => {
+                if self.name() == "execute_lua" && error.contains("timed out waiting for REAPER") {
+                    let error = error.strip_suffix(EDIT_OUTCOME_UNCERTAIN).unwrap_or(&error);
+                    return ToolOutcome::failure(format!("{error}{EXECUTE_LUA_TIMEOUT_UNCERTAIN}"));
+                }
                 if self.domain == ToolDomain::Artifact {
                     if let Some(outcome) = artifact_bridge_rejection(self.name(), &error) {
                         return outcome;
@@ -430,6 +469,26 @@ fn normalize_domain_payload(name: &str, value: Value) -> Value {
         }
     }
     value
+}
+
+/// `timeout_ms` is an MCP transport wait, not a Lua argument. Remove it before
+/// dispatch and enforce the same bound as the published schema.
+fn take_execute_lua_timeout(arguments: &mut Value) -> Result<Option<Duration>, String> {
+    let Some(object) = arguments.as_object_mut() else {
+        return Err("Invalid arguments: expected an object".into());
+    };
+    let Some(value) = object.remove("timeout_ms") else {
+        return Ok(None);
+    };
+    let millis = value
+        .as_u64()
+        .filter(|millis| (1..=EXECUTE_LUA_TIMEOUT_MAX_MS).contains(millis))
+        .ok_or_else(|| {
+            format!(
+                "Invalid arguments: timeout_ms must be an integer from 1 through {EXECUTE_LUA_TIMEOUT_MAX_MS}"
+            )
+        })?;
+    Ok(Some(Duration::from_millis(millis)))
 }
 
 fn artifact_rejection_valid(payload: &Value) -> bool {
@@ -689,6 +748,27 @@ pub(super) fn maintain_artifacts_at_force(root: &Path) {
     maintain_artifacts_impl(root, true);
 }
 
+static NEXT_INSTANCE_PROBE: Mutex<usize> = Mutex::new(0);
+
+fn instance_has_retained_state(instances: &Path, instance_id: &str) -> bool {
+    let directory = instances.join(instance_id);
+    if !trusted_directory(&directory, false) {
+        return false;
+    }
+    metadata_entries(&directory).is_ok_and(|mut entries| {
+        entries.any(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    matches!(
+                        name,
+                        "artifacts-v1" | "artifact-workers-v1" | "jobs" | "retired-generations-v1"
+                    )
+                })
+        })
+    })
+}
+
 fn maintain_artifacts_impl(root: &Path, force: bool) {
     use crate::artifacts::{MaintenanceEvidence, MaintenanceOwnerEvidence, maintain};
     use std::collections::BTreeMap;
@@ -707,6 +787,11 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
         *last = Some(std::time::Instant::now());
     }
     let mut evidence = MaintenanceEvidence::default();
+    let mut candidates: Vec<(String, Value)> = Vec::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
     if let Ok(entries) = metadata_entries(&instances) {
         for path in entries {
             if path.extension().and_then(|value| value.to_str()) != Some("json") {
@@ -715,6 +800,12 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
             let Some(instance_id) = path.file_stem().and_then(|name| name.to_str()) else {
                 continue;
             };
+            // The artifact store only considers 32-hex instance IDs. An expired
+            // registration with no retained artifact/job tree has nothing to
+            // reclaim, so it must not spawn an external process-identity probe.
+            if !is_hex_id(instance_id) {
+                continue;
+            }
             let Some(bytes) = read_private_registry(&path) else {
                 continue;
             };
@@ -724,10 +815,43 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
             if manifest["instance_id"].as_str() != Some(instance_id) {
                 continue;
             }
-            if crate::process_identity::probe(&manifest)
+            let retained = instance_has_retained_state(&instances, instance_id);
+            let expired = manifest["heartbeat_unix_ms"]
+                .as_u64()
+                .is_none_or(|heartbeat| {
+                    heartbeat == 0
+                        || (heartbeat <= now.saturating_add(5000)
+                            && now.saturating_sub(heartbeat) >= 10_000)
+                });
+            if expired && !retained {
+                continue;
+            }
+            candidates.push((instance_id.to_owned(), manifest));
+        }
+    }
+    // A large historical registry can otherwise spawn one POSIX `ps` per
+    // manifest before the first tool call. Bound each maintenance pass and
+    // rotate the window so retained state is still inspected across passes.
+    candidates.sort_by(|left, right| left.0.cmp(&right.0));
+    let total = candidates.len();
+    if total > 0 {
+        let start = if total > MAX_INSTANCE_PROBES_PER_PASS {
+            let mut cursor = NEXT_INSTANCE_PROBE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let start = *cursor % total;
+            *cursor = (start + MAX_INSTANCE_PROBES_PER_PASS) % total;
+            start
+        } else {
+            0
+        };
+        let count = total.min(MAX_INSTANCE_PROBES_PER_PASS);
+        for offset in 0..count {
+            let (instance_id, manifest) = &candidates[(start + offset) % total];
+            if crate::process_identity::probe(manifest)
                 == crate::process_identity::ProcessState::Dead
             {
-                evidence.dead_instances.insert(instance_id.to_owned());
+                evidence.dead_instances.insert(instance_id.clone());
                 // The registry manifest carries no authoritative death
                 // timestamp. Leave dead_instance_unix_ms empty instead of
                 // guessing from age or heartbeat; the store's persisted

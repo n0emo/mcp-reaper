@@ -111,7 +111,9 @@ JSON. Your client's configuration format may differ.
 
 REAPER itself does not need to be on `PATH` when running the integration tests;
 pass its full path with `--reaper`. See [Windows validation](docs/windows-validation.md)
-for isolated test commands and qualification boundaries.
+and [Linux validation](docs/linux-validation.md) for isolated test commands and
+qualification boundaries. [Native Linux evidence](docs/linux-native-validation.md)
+includes the supplied 107-region project reproduction.
 
 ## Tools
 
@@ -155,6 +157,9 @@ operations they do not expose.
 Inspect `status`, `started`, `values` and `log` in the response. A script error can
 leave earlier changes or deferred work in place. Optional undo grouping and an
 instruction budget have the limits described in [the Lua execution guide](docs/lua-execution.md).
+For a longer synchronous native call, `timeout_ms` overrides the server wait for
+that `execute_lua` request (1–60,000 ms). This is not an execution deadline:
+timed-out Lua can still finish. Prefer `start_lua_job` for pollable cooperative work.
 The bridge directory must stay private and user-owned, including while no MCP
 client is running; on Windows, restrict its ACL to the intended user.
 
@@ -173,6 +178,9 @@ Call `list_instances`, then `list_projects` with the intended instance. Supply t
 
 `target` is optional on all tool inputs. With one available bridge, the server selects that instance automatically.
 With several, supply `target.instance_id` or launch the server with `--instance ID`.
+Discovery hides stale registrations by default; use `{"include_stale": true}`
+to inspect them without deleting retained work. See
+[transport waits and instance discovery](docs/transport-and-instances.md).
 An explicit project target is resolved in that instance; a foreground tab change cannot redirect it.
 Without a project target, calls use the active project when they execute.
 
@@ -203,6 +211,8 @@ Read [the workflow reference](docs/workflow-tools.md) and
 [workflow schemas](schemas/workflow-tools.json) for supported operations and platform boundaries.
 Render and analysis jobs expose observable results; numerical audio analysis alone does not give a text-only
 client audio perception.
+`start_render` supports native wildcard/region/stem output patterns and reports every rendered
+artifact. See [multi-output rendering](docs/render-multi-output.md).
 
 ### Installed APIs and native scripts
 
@@ -210,6 +220,9 @@ client audio perception.
 `refresh_api_inventory` rebuilds the catalog and reports changes. Keep the returned catalog revision
 when paging or invoking a previously inspected API. `describe_api` provides signature evidence and generated
 argument/result descriptors; `call_api` takes ordered arguments and returns lossless typed values.
+Descriptors distinguish matching local help, bundled documentation, and runtime-only
+exports. Check their provenance before relying on version-specific flags; see
+[API metadata sources](docs/api-metadata.md).
 
 `start_native_script` launches a registered Main-section ReaScript with its own action identity and Lua state.
 It supports native `defer`, `atexit`, `gfx` and extension callbacks. Retain the script ID, query

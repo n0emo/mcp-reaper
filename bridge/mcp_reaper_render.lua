@@ -3,7 +3,10 @@ local tools = {}
 local windows = package.config:sub(1, 1) == "\\"
 local separator = windows and "\\" or "/"
 local artifact_ttl = 3600
-local max_artifacts = 32
+local max_artifacts = 4096
+local max_render_outputs = 1024
+local max_render_target_bytes = 512 * 1024
+local max_render_status_bytes = 1024 * 1024
 local artifacts = rawget(common, "render_artifacts") or {}
 common.render_artifacts = artifacts
 local render_workers_directory = runtime.directory and (runtime.directory .. separator .. "render-workers-v1") or nil
@@ -53,20 +56,121 @@ local function write_setting(project, setting, value)
     return true
 end
 
-local function targets(project)
+local function targets(project, maximum, maximum_bytes, truncate)
+    maximum = maximum or 64
+    maximum_bytes = maximum_bytes or max_render_target_bytes
     local _, expanded = reaper.GetSetProjectInfo_String(project, "RENDER_TARGETS", "", false)
     local rows = json.array()
+    local total, bytes = 0, 0
     for path in (expanded or ""):gmatch("[^;]+") do
-        check(#rows < 64 and #path <= 4096, "Render target list exceeds the bridge's size limit.")
-        rows[#rows + 1] = common.utf8_string(path)
+        total = total + 1
+        check(#path <= 4096, "Render target path exceeds the bridge's size limit.")
+        if #rows < maximum and bytes + #path <= maximum_bytes then
+            rows[#rows + 1] = common.utf8_string(path)
+            bytes = bytes + #path
+        elseif not truncate then
+            check(false, "REAPER predicted more than " .. maximum
+                .. " render outputs or an oversized render target list.")
+        end
     end
-    return rows
+    return rows, total, #rows < total
 end
 
+-- Lexically normalize an absolute path for containment checks. This does not
+-- resolve symlinks; it only removes '.' and '..' components so predicted
+-- targets cannot escape the configured render directory by spelling.
+local function lexical_path(value)
+    local source = windows and value:gsub("\\", "/") or value
+    local prefix = ""
+    if windows then
+        local drive = source:match("^(%a:)/?")
+        if drive then
+            prefix = drive:upper()
+            source = source:sub(#drive + 1)
+        end
+        if source:sub(1, 2) == "//" then
+            prefix = "//"
+            source = source:sub(3)
+        end
+    end
+    local absolute = source:sub(1, 1) == "/"
+    local components = {}
+    for component in source:gmatch("[^/]+") do
+        if component == "." then
+        elseif component == ".." then
+            if #components > 0 and components[#components] ~= ".." then
+                components[#components] = nil
+            elseif not absolute then
+                components[#components + 1] = ".."
+            end
+        else
+            components[#components + 1] = component
+        end
+    end
+    local joined = table.concat(components, "/")
+    if prefix ~= "" then
+        if absolute then return prefix .. "/" .. joined end
+        return prefix .. joined
+    end
+    if absolute then return "/" .. joined end
+    return joined ~= "" and joined or "."
+end
+
+local function path_key(value)
+    local key = lexical_path(value)
+    if windows then key = key:lower() end
+    return key
+end
+
+local function has_parent_component(value)
+    local source = windows and value:gsub("\\", "/") or value
+    for component in source:gmatch("[^/]+") do
+        if component == "." or component == ".." then return true end
+    end
+    return false
+end
+
+local function relative_under(directory, target)
+    local root, path = lexical_path(directory), lexical_path(target)
+    local root_key, path_key_value = root, path
+    if windows then
+        root_key, path_key_value = root_key:lower(), path_key_value:lower()
+    end
+    if path_key_value == root_key then return nil end
+    if root_key:sub(-1) ~= "/" then root_key = root_key .. "/" end
+    if path_key_value:sub(1, #root_key) ~= root_key then return nil end
+    return path:sub(#root_key + 1)
+end
+
+local function native_relative(value)
+    if windows then return (value:gsub("/", "\\")) end
+    return value
+end
+
+local function native_path(value)
+    if windows then return (value:gsub("/", "\\")) end
+    return value
+end
+
+local function parent_path(value)
+    return value:match("^(.*[/\\])[^/\\]+$")
+end
+
+local function trim_separators(value)
+    if value:match("^[/\\]+$") then return value end
+    if windows and value:match("^%a:[/\\]*$") then return value end
+    return (value:gsub("[/\\]+$", ""))
+end
+
+-- The public settings shape is bounded by its output schema. start_render
+-- reads the complete native target list independently so wildcard renders can
+-- exceed the 64 predicted paths exposed by get_render_settings.
 local function render_state(project)
     local properties = {}
     for key, setting in pairs(settings) do properties[key] = read_setting(project, setting) end
-    return item.result(project, {settings = properties, targets = targets(project)})
+    local rows, total, truncated = targets(project, max_render_outputs, max_render_target_bytes, true)
+    return item.result(project, {settings = properties, targets = rows, target_count = total,
+        targets_truncated = truncated})
 end
 
 function tools.get_render_settings(project, args)
@@ -271,27 +375,84 @@ local function worker_binding(owner)
     return table.concat(lines, "\n") .. "\n"
 end
 
-local function decode_settlement(body, binding)
+local function decode_settlement(body, binding, count)
     if not body or body:sub(1, #binding) ~= binding then return nil end
-    local code, digest = body:sub(#binding + 1):match("^exit_code=(%-?%d+)\nsha256=([0-9a-f]*)\n$")
+    local code, remaining = body:sub(#binding + 1):match("^exit_code=(%-?%d+)\n(.*)$")
     local exit_code = tonumber(code)
     if not exit_code or not common.integer(exit_code, -2147483648, 2147483647)
         or tostring(exit_code) ~= code then return nil end
+    if count then
+        local encoded, lines = remaining:match("^files=(%d+)\n(.*)$")
+        if not encoded or tonumber(encoded) ~= count then return nil end
+        local digests = {}
+        for index = 1, count do
+            local digest, tail = lines:match("^sha256=([0-9a-f]*)\n(.*)$")
+            if digest == nil then return nil end
+            if (exit_code == 0 and #digest ~= 64) or (exit_code ~= 0 and digest ~= "") then return nil end
+            digests[index] = digest
+            lines = tail
+        end
+        if lines ~= "" then return nil end
+        return exit_code, digests
+    end
+    local digest = remaining:match("^sha256=([0-9a-f]*)\n$")
+    if digest == nil then return nil end
     if (exit_code == 0 and #digest ~= 64) or (exit_code ~= 0 and digest ~= "") then return nil end
-    return exit_code, digest
+    return exit_code, {digest}
 end
 
 local function worker_script(executable, ini, resources, profile, snapshot, staged, target, status, cancel, log,
-        lock, deadline, owner)
+        lock, deadline, owner, manifest, publish_manifest)
     local args = {executable, ini, resources, profile, snapshot, staged, target, status, cancel, log, lock,
-        tostring(deadline), worker_binding(owner)}
+        tostring(deadline), worker_binding(owner), manifest or "", publish_manifest or ""}
     if windows then
         for index, value in ipairs(args) do args[index] = powershell_quote(value) end
-        return "\239\187\191" .. "$exe,$ini,$resources,$profile,$snapshot,$stage,$target,$statusFile,$cancel,$log,$lock,$deadline,$binding = "
+        return "\239\187\191" .. "$exe,$ini,$resources,$profile,$snapshot,$stage,$target,$statusFile,$cancel,$log,$lock,$deadline,$binding,$manifest,$publishManifest = "
             .. table.concat(args, ",") .. [[
 
 if ($args[0] -eq 'publish') {
     try { [IO.File]::Move($stage, $target); exit 0 } catch { exit 1 }
+}
+if ($args[0] -eq 'publish-file') {
+    # Multi-output publication copies so every staged file remains available
+    # for rollback checks. Copy(..., false) refuses an existing destination.
+    try { [IO.File]::Copy($args[1], $args[2], $false); exit 0 } catch { exit 1 }
+}
+if ($args[0] -eq 'unpublish-file') {
+    try {
+        if ((Test-Path -LiteralPath $args[1]) -and (Test-Path -LiteralPath $args[2])) {
+            $stageHash = (Get-FileHash -LiteralPath $args[1] -Algorithm SHA256).Hash
+            $targetHash = (Get-FileHash -LiteralPath $args[2] -Algorithm SHA256).Hash
+            if ($stageHash -eq $targetHash) { [IO.File]::Delete($args[2]) }
+        }
+        exit 0
+    } catch { exit 1 }
+}
+if ($args[0] -eq 'publish-list') {
+    try {
+        foreach ($line in [IO.File]::ReadAllLines($publishManifest, [Text.Encoding]::UTF8)) {
+            $separator = $line.IndexOf([char]9)
+            if ($separator -lt 0) { exit 1 }
+            [IO.File]::Copy($line.Substring(0, $separator), $line.Substring($separator + 1), $false)
+        }
+        exit 0
+    } catch { exit 1 }
+}
+if ($args[0] -eq 'unpublish-list') {
+    try {
+        foreach ($line in [IO.File]::ReadAllLines($publishManifest, [Text.Encoding]::UTF8)) {
+            $separator = $line.IndexOf([char]9)
+            if ($separator -lt 0) { continue }
+            $stagedFile = $line.Substring(0, $separator)
+            $targetFile = $line.Substring($separator + 1)
+            if ((Test-Path -LiteralPath $stagedFile) -and (Test-Path -LiteralPath $targetFile)) {
+                $stageHash = (Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256).Hash
+                $targetHash = (Get-FileHash -LiteralPath $targetFile -Algorithm SHA256).Hash
+                if ($stageHash -eq $targetHash) { [IO.File]::Delete($targetFile) }
+            }
+        }
+        exit 0
+    } catch { exit 1 }
 }
 $ErrorActionPreference = 'Stop'
 $binding = $binding.Replace("`r`n", "`n")
@@ -355,13 +516,27 @@ try {
     }
     $exited = $true
     $code = $process.ExitCode
-    if ($code -eq 0) {
+    $digests = @()
+    $fileCount = 0
+    if ($manifest) {
+        $lines = @([IO.File]::ReadAllLines($manifest, [Text.Encoding]::UTF8))
+        $fileCount = $lines.Count
+        if ($code -eq 0) {
+            foreach ($relative in $lines) {
+                $stagedFile = Join-Path $stage $relative
+                if (-not (Test-Path -LiteralPath $stagedFile -PathType Leaf)) { $code = 1; break }
+                $digests += (Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+        if ($code -ne 0) { $digests = @() }
+    } elseif ($code -eq 0) {
         $digest = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 } catch {
     $failure = $_
     $code = 1
     $digest = ""
+    $digests = @()
     if ($null -ne $process -and -not $exited) {
         try { if (-not $process.HasExited) { $process.Kill() } } catch {}
         try { $exited = $process.WaitForExit(3000) } catch {}
@@ -376,11 +551,21 @@ if ($profileCreated) {
         Remove-Profile $profile
     } catch { exit 1 }
 }
-Publish-Record $statusFile "exit_code=$code`nsha256=$digest`n"
+if ($manifest) {
+    $body = "exit_code=$code`nfiles=$fileCount`n"
+    if ($code -eq 0) {
+        foreach ($hash in $digests) { $body += "sha256=$hash`n" }
+    } else {
+        for ($index = 0; $index -lt $fileCount; $index++) { $body += "sha256=`n" }
+    }
+    Publish-Record $statusFile $body
+} else {
+    Publish-Record $statusFile "exit_code=$code`nsha256=$digest`n"
+}
 ]]
     end
     local names = {"exe", "ini", "resources", "profile", "snapshot", "stage", "target", "status_file",
-        "cancel", "log", "lock", "deadline", "binding"}
+        "cancel", "log", "lock", "deadline", "binding", "manifest", "publish_manifest"}
     for index, value in ipairs(args) do args[index] = names[index] .. "=" .. shell_quote(value) end
     return table.concat(args, "\n") .. [[
 
@@ -388,13 +573,44 @@ if [ "$1" = publish ]; then
     # The single-target link utility fails atomically if the destination already exists.
     exec link "$stage" "$target"
 fi
+if [ "$1" = publish-file ]; then
+    # Multi-output publication links every verified file without overwriting.
+    exec link "$2" "$3"
+fi
+if [ "$1" = unpublish-file ]; then
+    # Remove only a link that still names the same inode as its staged file.
+    if [ -f "$2" ] && [ -f "$3" ] && [ "$2" -ef "$3" ]; then rm -f "$3"; fi
+    exit 0
+fi
+if [ "$1" = publish-list ]; then
+    while IFS='	' read -r staged_file target_file; do
+        link "$staged_file" "$target_file" || exit 1
+    done <"$publish_manifest"
+    exit 0
+fi
+if [ "$1" = unpublish-list ]; then
+    while IFS='	' read -r staged_file target_file; do
+        if [ -f "$staged_file" ] && [ -f "$target_file" ] && [ "$staged_file" -ef "$target_file" ]; then
+            rm -f "$target_file" || exit 1
+        fi
+    done <"$publish_manifest"
+    exit 0
+fi
 code=1
 digest=
+file_count=0
+digest_file="$stage/.mcp-render-digests"
 umask 077
 publish_record() {
     path=$1
     shift
     (set -C; { printf '%s' "$binding" && printf '%s\n' "$@"; } >"$path.tmp") &&
+        link "$path.tmp" "$path"
+}
+publish_body() {
+    path=$1
+    body=$2
+    (set -C; { printf '%s' "$binding" && cat "$body"; } >"$path.tmp") &&
         link "$path.tmp" "$path"
 }
 profile_created=no
@@ -456,7 +672,30 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     [ "$code" -ne 127 ] || exit 1
     [ "$lock_published" = yes ] || exit 1
     if [ -e "$cancel" ]; then code=1; fi
-    if [ "$code" -eq 0 ] && [ -f "$stage" ]; then
+    if [ -n "$manifest" ]; then
+        file_count=$(wc -l <"$manifest" | tr -d ' \t\r\n')
+        if [ "$code" -eq 0 ]; then
+            : >"$digest_file"
+            index=0
+            while IFS= read -r relative || [ -n "$relative" ]; do
+                index=$((index + 1))
+                staged_file=$stage/$relative
+                if [ ! -f "$staged_file" ]; then code=1; break; fi
+                if command -v sha256sum >/dev/null 2>&1; then
+                    hash=$(sha256sum <"$staged_file")
+                elif command -v shasum >/dev/null 2>&1; then
+                    hash=$(shasum -a 256 <"$staged_file")
+                else
+                    code=1
+                    break
+                fi
+                hash=${hash%% *}
+                if [ "${#hash}" -ne 64 ]; then code=1; break; fi
+                printf 'sha256=%s\n' "$hash" >>"$digest_file" || { code=1; break; }
+            done <"$manifest"
+            if [ "$code" -eq 0 ] && [ "$index" -ne "$file_count" ]; then code=1; fi
+        fi
+    elif [ "$code" -eq 0 ] && [ -f "$stage" ]; then
         if command -v sha256sum >/dev/null 2>&1; then
             digest=$(sha256sum <"$stage")
         elif command -v shasum >/dev/null 2>&1; then
@@ -465,10 +704,27 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     fi
 fi
 if [ "$profile_created" = yes ]; then rm -rf -- "$profile" || exit 1; fi
-digest=${digest%% *}
-if [ "$code" -eq 0 ] && [ "${#digest}" -ne 64 ]; then code=1; digest=; fi
-# The launcher leaves the lock in place and publishes the proof as its last write.
-publish_record "$status_file" "exit_code=$code" "sha256=$digest"
+if [ -n "$manifest" ]; then
+    body=$digest_file.body
+    {
+        printf 'exit_code=%s\n' "$code"
+        printf 'files=%s\n' "$file_count"
+        if [ "$code" -eq 0 ] && [ -f "$digest_file" ]; then
+            cat "$digest_file"
+        else
+            index=0
+            while [ "$index" -lt "$file_count" ]; do printf 'sha256=\n'; index=$((index + 1)); done
+        fi
+    } >"$body" || exit 1
+    # The launcher leaves the lock in place and publishes the proof as its last write.
+    publish_body "$status_file" "$body" || exit 1
+    rm -f -- "$body"
+else
+    digest=${digest%% *}
+    if [ "$code" -eq 0 ] && [ "${#digest}" -ne 64 ]; then code=1; digest=; fi
+    # The launcher leaves the lock in place and publishes the proof as its last write.
+    publish_record "$status_file" "exit_code=$code" "sha256=$digest"
+fi
 ]]
 end
 
@@ -503,18 +759,73 @@ local function stage_snapshot(snapshot, staged_output, stage_dir)
     check(os.rename(temporary, snapshot), "Could not install the staged render snapshot.")
 end
 
-local function render_target(project)
+local function render_text(value, maximum, label)
+    if type(item.text) == "function" then return item.text(value, maximum, label) end
+    check(type(value) == "string" and #value > 0 and #value <= maximum
+        and not value:find("\0", 1, true) and utf8.len(value), "Invalid " .. label .. ".")
+    return value
+end
+
+local function render_plan(project)
     local directory = read_setting(project, settings.directory)
     item.absolute_path(directory)
-    check(not directory:find("[\r\n;]"), "Render directory cannot contain semicolons or line breaks.")
+    render_text(directory, 4096, "render directory")
+    check(not directory:find("[%z\1-\31\127]") and not directory:find('[;"]'),
+        "Render directory cannot contain control characters, quotes or semicolons.")
     local pattern = read_setting(project, settings.pattern)
-    check(pattern ~= "" and pattern ~= "." and pattern ~= ".." and not pattern:find("[/\\$;\r\n]"),
-        "Managed rendering requires a literal single-file render pattern.")
-    local rows = targets(project)
-    check(#rows == 1, "Managed rendering requires exactly one predicted output path.")
-    local target = item.absolute_path(rows[1])
-    check(not file_size(target) and not reaper.file_exists(target), "Render target already exists.")
-    return target
+    render_text(pattern, 1024, "render pattern")
+    check(pattern ~= "" and pattern ~= "." and pattern ~= ".." and not pattern:find("[\r\n;]"),
+        "Managed rendering requires a nonempty render pattern without semicolons or line breaks.")
+    local rows = targets(project, max_render_outputs, max_render_target_bytes, false)
+    check(#rows > 0, "REAPER predicted no render outputs for the current render settings.")
+    local plan = {directory = directory, directory_key = path_key(directory), pattern = pattern, rows = rows}
+    local seen = {}
+    local total = 0
+    for index = 1, #rows do
+        local target = rows[index]
+        item.absolute_path(target)
+        check(#target <= 4096 and not target:find("[%z\1-\31\127]"), "Unsupported render target path.")
+        check(not has_parent_component(target), "Render target contains a parent path component.")
+        local relative = relative_under(directory, target)
+        check(relative and relative ~= "", "Render target is outside the configured render directory.")
+        local key = path_key(target)
+        check(not seen[key], "REAPER predicted duplicate render target paths.")
+        seen[key] = true
+        total = total + #target
+        check(total <= max_render_target_bytes, "REAPER predicted an oversized render target list.")
+        check(not file_size(target) and not reaper.file_exists(target), "Render target already exists.")
+        plan[index] = {target = target, relative = relative, key = key}
+    end
+    return plan
+end
+
+local function same_plan(first, second)
+    if #first ~= #second or first.directory_key ~= second.directory_key
+        or first.pattern ~= second.pattern then return false end
+    for index = 1, #first do
+        if first[index].key ~= second[index].key or first[index].target ~= second[index].target then
+            return false
+        end
+    end
+    return true
+end
+
+local function remove_stage_directory(plan, stage_dir)
+    local directories = {}
+    for _, row in ipairs(plan) do
+        local parent = parent_path(row.staged)
+        while parent do
+            parent = trim_separators(parent)
+            if #parent <= #stage_dir then break end
+            directories[parent] = true
+            parent = parent_path(parent)
+        end
+    end
+    local ordered = {}
+    for directory in pairs(directories) do ordered[#ordered + 1] = directory end
+    table.sort(ordered, function(left, right) return #left > #right end)
+    for _, directory in ipairs(ordered) do os.remove(directory) end
+    os.remove(stage_dir)
 end
 
 local function prune_artifacts()
@@ -575,10 +886,11 @@ end
 -- dispatches only named entries from the returned tools table.
 common.render_add_artifact = add_artifact
 common.render_worker_script = worker_script
+common.render_plan = render_plan
 
 function tools.start_render(project, args)
     common.check_revision(project, args.expected_revision, true)
-    local target = render_target(project)
+    local plan = render_plan(project)
     local executable, parent = install_dir(), project_dir(project)
     local ini, resources = reaper.get_ini_file(), reaper.GetResourcePath()
     check(ini and reaper.file_exists(ini), "Could not locate the current native REAPER configuration.")
@@ -586,18 +898,28 @@ function tools.start_render(project, args)
     return runtime.start_native_job(project, {deadline_seconds = duration, read_only = true,
         cooperative_cancel = true}, function(mcp)
         common.check_revision(project, args.expected_revision, true)
-        check(target == render_target(project), "The predicted render target changed before starting.")
+        local current = render_plan(project)
+        check(same_plan(plan, current), "The predicted render targets changed before starting.")
+        local multi = #plan > 1
         local token = "mcp-render-" .. reaper.genGuid():gsub("[{}%-]", "")
         local snapshot = parent .. "." .. token .. ".rpp"
         local base = runtime.directory .. separator .. token
         local launcher, status, cancel, log = base .. (windows and ".ps1" or ".sh"), base .. ".done", base .. ".cancel", base .. ".log"
         local lock = base .. ".lock"
         local profile = base .. ".profile"
-        local directory, basename = target:match("^(.*[/\\])([^/\\]+)$")
-        check(directory and basename and not target:find('["\r\n]'), "Unsupported native render path.")
-        local stage_dir = directory .. "." .. token
-        local staged = stage_dir .. separator .. basename
+        local stage_dir = native_path(lexical_path(plan.directory))
+        if stage_dir:sub(-1) ~= separator then stage_dir = stage_dir .. separator end
+        stage_dir = stage_dir .. "." .. token
+        local manifest = stage_dir .. separator .. ".mcp-render-targets-" .. token .. ".txt"
+        local publish_manifest = stage_dir .. separator .. ".mcp-render-publish-" .. token .. ".txt"
         check(not launcher:find('["\r\n]'), "Bridge directory contains a character unsupported by the render launcher.")
+        for _, row in ipairs(plan) do
+            local relative = native_relative(row.relative)
+            check(relative ~= "" and not relative:find("[\r\n]"), "Unsupported native render path.")
+            row.staged = stage_dir .. separator .. relative
+            check(row.staged ~= manifest and row.staged ~= publish_manifest,
+                "Render target collides with a private render manifest.")
+        end
         local job = mcp.artifact_job and mcp.artifact_job.record
         local project_id = runtime.project_id(project)
         check(job and job.job_id and job.instance_id == runtime.instance_id
@@ -614,7 +936,7 @@ function tools.start_render(project, args)
         }
         local binding = worker_binding(owner)
         local function read_settlement()
-            return decode_settlement(read(status, #binding + 128), binding)
+            return decode_settlement(read(status, max_render_status_bytes), binding, multi and #plan or nil)
         end
         local function mark_owner(state, extra)
             owner.state, owner.updated_unix_ms = state, os.time() * 1000
@@ -644,16 +966,57 @@ function tools.start_render(project, args)
                 if owner.state ~= "settled" then settle() end
             end
             for _, path in ipairs({snapshot, snapshot .. ".stage", launcher, status, status .. ".tmp", cancel,
-                cancel .. ".abandon",
-                log, log .. ".err", lock, lock .. ".tmp", staged, staged .. ".reapeaks", stage_dir}) do os.remove(path) end
+                cancel .. ".abandon", log, log .. ".err", lock, lock .. ".tmp", manifest,
+                publish_manifest, stage_dir .. separator .. ".mcp-render-digests",
+                stage_dir .. separator .. ".mcp-render-digests.body"}) do os.remove(path) end
+            for _, row in ipairs(plan) do
+                os.remove(row.staged)
+                os.remove(row.staged .. ".reapeaks")
+            end
+            remove_stage_directory(plan, stage_dir)
             if not owner_exists() then os.remove(render_owner_path(token)) end
         end)
+        check(not reaper.file_exists(stage_dir) and not file_size(stage_dir),
+            "Render staging directory already exists.")
         check(reaper.RecursiveCreateDirectory(stage_dir, 0) > 0, "Could not create a private render staging directory.")
+        for _, row in ipairs(plan) do
+            local directory = parent_path(row.staged)
+            if directory then
+                directory = trim_separators(directory)
+                if directory ~= stage_dir then
+                    check(reaper.RecursiveCreateDirectory(directory, 0) > 0,
+                        "Could not create a private render output directory.")
+                end
+            end
+        end
         reaper.Main_SaveProjectEx(project, snapshot, 0)
         check(file_size(snapshot), "REAPER could not save the render project snapshot.")
-        stage_snapshot(snapshot, staged, stage_dir)
-        write(launcher, worker_script(executable, ini, resources, profile, snapshot, staged, target, status, cancel,
-            log, lock, os.time() + math.ceil(duration) + 10, owner))
+        local header = read(snapshot, 1024 * 1024) or ""
+        local wildcard = header:match("\n  RENDER_PATTERN [^\r\n]+") ~= nil
+        local render_file
+        if multi then
+            check(wildcard, "The saved render snapshot did not preserve the wildcard render pattern.")
+            render_file = stage_dir
+        elseif wildcard then
+            render_file = stage_dir
+        else
+            render_file = plan[1].staged
+        end
+        stage_snapshot(snapshot, render_file, stage_dir)
+        if multi then
+            local lines = {}
+            for index, row in ipairs(plan) do lines[index] = row.relative end
+            write(manifest, table.concat(lines, "\n") .. "\n")
+            local publications = {}
+            for index, row in ipairs(plan) do
+                publications[index] = row.staged .. "\t" .. row.target
+            end
+            write(publish_manifest, table.concat(publications, "\n") .. "\n")
+        end
+        write(launcher, worker_script(executable, ini, resources, profile, snapshot,
+            multi and stage_dir or plan[1].staged, plan[1].target, status, cancel,
+            log, lock, os.time() + math.ceil(duration) + 10, owner, multi and manifest or nil,
+            multi and publish_manifest or nil))
         local command = windows and 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' or '/bin/sh "'
         command = command .. launcher .. '"'
         mark_owner("launching")
@@ -662,14 +1025,14 @@ function tools.start_render(project, args)
         local started = reaper.ExecProcess(command, -1)
         check(started ~= nil and started ~= "", "REAPER could not start the render worker.")
         mark_owner("running", {launched_unix_ms = os.time() * 1000})
-        local code, digest, cancel_time
+        local code, digests, cancel_time
         repeat
             mcp.sleep(0.1, nil, cancel_time and "Waiting for the render worker to stop" or "Rendering in a separate REAPER process")
             if mcp.cancelled() and not cancel_time then
                 write(cancel, "cancel")
                 cancel_time = reaper.time_precise()
             end
-            code, digest = read_settlement()
+            code, digests = read_settlement()
             check(code or not cancel_time or reaper.time_precise() - cancel_time < 10,
                 "The render worker did not confirm cancellation within ten seconds.")
         until code
@@ -682,11 +1045,47 @@ function tools.start_render(project, args)
             end
             error("The native REAPER render worker failed with status " .. code .. ".", 0)
         end
-        local metadata = verify_output(staged, digest)
-        local published = reaper.ExecProcess(command .. " publish", 2000)
-        check(published and published:match("^0[\r\n]") and file_size(target) == metadata.bytes,
-            "Could not publish the staged render without overwriting an existing file.")
-        return {artifact = add_artifact(project, target, metadata)}
+        check(#digests == #plan, "The render worker did not report every predicted output.")
+        local metadata = {}
+        for index, row in ipairs(plan) do
+            metadata[index] = verify_output(row.staged, digests[index])
+        end
+        if multi then
+            for _, row in ipairs(plan) do
+                check(not reaper.file_exists(row.target) and not file_size(row.target),
+                    "Render target appeared before publication.")
+            end
+            if mcp.cancelled() then return end
+            local output = reaper.ExecProcess(command .. " publish-list", 2000)
+            local complete = output and output:match("^0[\r\n]") ~= nil
+            if complete then
+                for index, row in ipairs(plan) do
+                    if file_size(row.target) ~= metadata[index].bytes then
+                        complete = false
+                        break
+                    end
+                end
+            end
+            if not complete or mcp.cancelled() then
+                local rollback = reaper.ExecProcess(command .. " unpublish-list", 2000)
+                if not (rollback and rollback:match("^0[\r\n]")) then
+                    mcp.log("Could not roll back every published render output in " .. stage_dir .. ".")
+                end
+                if mcp.cancelled() then return end
+                error("Could not publish every staged render without overwriting an existing file. Worker reply: "
+                    .. tostring(output), 0)
+            end
+        else
+            local output = reaper.ExecProcess(command .. " publish", 2000)
+            check(output and output:match("^0[\r\n]") and file_size(plan[1].target) == metadata[1].bytes,
+                "Could not publish the staged render without overwriting an existing file.")
+        end
+        local added = json.array()
+        for index, row in ipairs(plan) do
+            added[#added + 1] = add_artifact(project, row.target, metadata[index])
+        end
+        if multi then return {artifacts = added, count = #added} end
+        return {artifact = added[1]}
     end)
 end
 

@@ -968,6 +968,7 @@ def build_checks(
             command=(python, "scripts/test-build-provenance.py"),
             timeout=300,
             blocked_exit_codes=(2,),
+            env={"MCP_REAPER_BUILD_PROVENANCE_BINARY": str(release_binary_path())},
             requires=(
                 "release-binary",
                 "file:scripts/test-build-provenance.py",
@@ -1024,6 +1025,7 @@ def build_checks(
             command=(python, "scripts/test-native-provisioning.py"),
             timeout=300,
             blocked_exit_codes=(2,),
+            env={"MCP_REAPER_STATIC_BINARY": str(release_binary_path())},
             requires=(
                 "file:scripts/test-native-provisioning.py",
                 "release-binary",
@@ -1355,6 +1357,35 @@ def run_self_test(args: argparse.Namespace) -> int:
             failures.append("blocked-only exit code is not two")
         if decide_exit([by_id["fake.blocked"], by_id["fake.failed"]]) != EXIT_FAILED:
             failures.append("failed plus blocked exit code is not one")
+
+        # Registry checks that read a release binary themselves must receive the
+        # same CARGO_TARGET_DIR-aware path used to decide their prerequisite.
+        previous_target = os.environ.get("CARGO_TARGET_DIR")
+        os.environ["CARGO_TARGET_DIR"] = str(scratch / "custom-target")
+        try:
+            registry = {
+                check.id: check
+                for check in build_checks(
+                    lua_path=lua_path, scratch=scratch, include_conditional=False
+                )
+            }
+        finally:
+            if previous_target is None:
+                os.environ.pop("CARGO_TARGET_DIR", None)
+            else:
+                os.environ["CARGO_TARGET_DIR"] = previous_target
+        expected_binary = str(
+            scratch / "custom-target" / "release" /
+            ("mcp-reaper.exe" if os.name == "nt" else "mcp-reaper")
+        )
+        for identifier, variable in (
+            ("build-provenance", "MCP_REAPER_BUILD_PROVENANCE_BINARY"),
+            ("native-provisioning", "MCP_REAPER_STATIC_BINARY"),
+        ):
+            if registry[identifier].env.get(variable) != expected_binary:
+                failures.append(
+                    f"{identifier} does not pass its CARGO_TARGET_DIR release binary"
+                )
 
         capture = by_id["fake.log-capture"]
         if capture["exit_code"] != 3:

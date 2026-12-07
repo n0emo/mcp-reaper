@@ -76,6 +76,13 @@
           "maximum": 50000000,
           "description": "Optional approximate Lua VM instruction budget for this synchronous invocation. Native calls and other coroutines are outside the count.",
           "x-unit": "instructions"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000,
+          "description": "Optional wait for this call in milliseconds, bounded to 60000. It changes only how long the MCP server waits for the synchronous bridge reply; it does not interrupt Lua or bound a blocked native call. Without it, the server's --timeout-ms setting applies. For cooperative long work use start_lua_job.",
+          "x-unit": "milliseconds"
         }
       },
       "required": [
