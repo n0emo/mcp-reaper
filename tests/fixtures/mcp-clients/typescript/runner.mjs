@@ -3,8 +3,9 @@
 // JSON-RPC framing, initialize negotiation and response correlation come from
 // @modelcontextprotocol/sdk. This file only drives its public Client API.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -104,6 +105,16 @@ async function call(client, transcript, name, argumentsValue) {
     });
     return { error };
   }
+}
+
+export async function observeExtensionSearch(client, transcript) {
+  const { result } = await call(client, transcript, "search_extensions", { query: "", limit: 100 });
+  if (!result || result.isError) return null;
+  const inventory = result.structuredContent;
+  if (Array.isArray(inventory?.entries) && Number.isInteger(inventory.total)) {
+    return inventory;
+  }
+  return null;
 }
 
 async function exerciseTools(client, transcript) {
@@ -444,13 +455,7 @@ async function run(args) {
 
   let extension = null;
   if (args["extension-search"] && tools.names.includes("search_extensions")) {
-    const { result } = await call(client, transcript, "search_extensions", { query: "", limit: 100 });
-    if (result?.structuredContent) {
-      extension = {
-        entries: result.structuredContent.entries ?? [],
-        total: result.structuredContent.total ?? 0,
-      };
-    }
+    extension = await observeExtensionSearch(client, transcript);
   }
 
   const { cancellation } = await exerciseCancellation(
@@ -514,28 +519,33 @@ async function run(args) {
   };
 }
 
-const { values: args } = parseArgs({
-  options: {
-    "server-binary": { type: "string" },
-    "bridge-dir": { type: "string" },
-    "server-timeout-ms": { type: "string", default: "5000" },
-    "cancel-tool": { type: "string", default: "" },
-    "cancel-arguments": { type: "string", default: "" },
-    "cancel-after-ms": { type: "string", default: "150" },
-    "ping-timeout-ms": { type: "string", default: "400" },
-    "job-cancellation": { type: "boolean", default: false },
-    "extension-search": { type: "boolean", default: false },
-    output: { type: "string" },
-  },
-});
+async function main() {
+  const { values: args } = parseArgs({
+    options: {
+      "server-binary": { type: "string" },
+      "bridge-dir": { type: "string" },
+      "server-timeout-ms": { type: "string", default: "5000" },
+      "cancel-tool": { type: "string", default: "" },
+      "cancel-arguments": { type: "string", default: "" },
+      "cancel-after-ms": { type: "string", default: "150" },
+      "ping-timeout-ms": { type: "string", default: "400" },
+      "job-cancellation": { type: "boolean", default: false },
+      "extension-search": { type: "boolean", default: false },
+      output: { type: "string" },
+    },
+  });
 
-if (!args["server-binary"] || !args["bridge-dir"] || !args.output) {
-  console.error("--server-binary, --bridge-dir and --output are required");
-  process.exit(2);
+  if (!args["server-binary"] || !args["bridge-dir"] || !args.output) {
+    console.error("--server-binary, --bridge-dir and --output are required");
+    process.exit(2);
+  }
+  const result = await run(args);
+  writeFileSync(args.output, `${JSON.stringify(result, null, 2)}\n`);
 }
-run(args)
-  .then((result) => writeFileSync(args.output, `${JSON.stringify(result, null, 2)}\n`))
-  .catch((error) => {
+
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
+  main().catch((error) => {
     console.error(error);
     process.exit(1);
   });
+}

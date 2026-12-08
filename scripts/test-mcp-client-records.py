@@ -141,8 +141,12 @@ class Case:
         )
 
     def native_quad(self, *, cancellation=None, unsupported_version=None,
-                    extension_entries=None, expected=None):
+                    stock_entries=None, extension_entries=None, expected=None):
         expected = self.args.expected_extension if expected is None else expected
+        if stock_entries is None:
+            stock_entries = [{"id": "reaimgui", "name": "ReaImGui", "installed": False, "available": False}]
+        if extension_entries is None:
+            extension_entries = [{"id": "reaimgui", "name": "ReaImGui", "installed": True, "available": True}]
         records = []
         for client, version in (("python-mcp-sdk", "1.30.0"), ("typescript-mcp-sdk", "1.32.2")):
             stock = fake_result(
@@ -150,19 +154,14 @@ class Case:
                 version=version,
                 cancellation=cancellation,
                 unsupported_version=unsupported_version,
-                extension_search={"entries": [], "total": 0},
+                extension_search={"entries": stock_entries, "total": len(stock_entries)},
             )
             extension = fake_result(
                 client=client,
                 version=version,
                 cancellation=cancellation,
                 unsupported_version=unsupported_version,
-                extension_search={
-                    "entries": extension_entries
-                    if extension_entries is not None
-                    else [{"id": "ReaImGui", "name": "ReaImGui"}],
-                    "total": 1,
-                },
+                extension_search={"entries": extension_entries, "total": len(extension_entries)},
             )
             records.append(self.record(stock, stock=True, profile_kind="stock", expected=expected))
             records.append(self.record(extension, stock=False, profile_kind="extensions", expected=expected))
@@ -526,12 +525,33 @@ def empty_expected_extension_is_not_vacuous_absence(case):
 def extension_presence_requires_every_expected_name(case):
     case.args.expected_extension = ["ReaImGui", "SWS"]
     records = case.native_quad(
-        extension_entries=[{"id": "ReaImGui", "name": "ReaImGui"}],
+        extension_entries=[
+            {"id": "reaimgui", "name": "ReaImGui", "installed": True, "available": False},
+            {"id": "sws", "name": "SWS Extension", "installed": False, "available": False},
+        ],
         expected=["ReaImGui", "SWS"],
     )
     value = check(records[1], "extension_presence", "failed")
     assert "sws" in value["detail"].lower(), value
     assert case.h.record_exit_code(records, synthetic=False) == 1
+
+
+@test
+def extension_availability_is_evidence_even_without_install_detection(case):
+    available = {"id": "sws", "name": "SWS Extension", "installed": False, "available": True}
+    records = case.native_quad(stock_entries=[available], extension_entries=[available],
+                               expected=["SWS Extension"])
+    for stock, extension in zip(records[::2], records[1::2]):
+        check(stock, "extension_absence", "failed")
+        check(extension, "extension_presence", "passed")
+
+
+@test
+def incomplete_extension_inventory_cannot_prove_absence(case):
+    for inventory in ({"entries": [], "total": 1},
+                      {"entries": [{"id": "sws", "name": "SWS Extension"}], "total": 1}):
+        check(case.record(fake_result(extension_search=inventory), expected=["sws"]),
+              "extension_absence", "blocked")
 
 
 @test

@@ -1,19 +1,22 @@
 #!/usr/bin/env node
 // Host-free actual-SDK transport test for TypeScript inbound observation.
+import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { InboundObserver, instrumentTransport } from "./observer.mjs";
+import { observeExtensionSearch } from "./runner.mjs";
 
 function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 class FakeTransport {
-  constructor() {
+  constructor(extensionReply) {
     this.onmessage = undefined;
     this.onclose = undefined;
     this.onerror = undefined;
     this.sent = [];
+    this.extensionReply = extensionReply;
   }
 
   async start() {}
@@ -27,7 +30,7 @@ class FakeTransport {
           id: message.id,
           result: {
             protocolVersion: LATEST_PROTOCOL_VERSION,
-            capabilities: {},
+            capabilities: { tools: {} },
             serverInfo: { name: "fixture", version: "1" },
           },
         });
@@ -35,6 +38,18 @@ class FakeTransport {
     } else if (message.method === "ping") {
       queueMicrotask(() => {
         this.onmessage?.({ jsonrpc: "2.0", id: message.id, result: {} });
+      });
+    } else if (message.method === "tools/list") {
+      queueMicrotask(() => {
+        this.onmessage?.({ jsonrpc: "2.0", id: message.id, result: {
+          tools: [{ name: "search_extensions", inputSchema: { type: "object" } }],
+        } });
+      });
+    } else if (message.method === "tools/call") {
+      assert.equal(message.params.name, "search_extensions");
+      assert.ok(this.extensionReply);
+      queueMicrotask(() => {
+        this.onmessage?.({ jsonrpc: "2.0", id: message.id, result: this.extensionReply });
       });
     }
   }
@@ -48,14 +63,20 @@ class FakeTransport {
   setProtocolVersion(_version) {}
 }
 
-async function transportCase(extraId) {
+async function transportCase(extraId, extensionReply) {
   const client = new Client(
     { name: "mcp-reaper-observer-selftest", version: "1" },
     { capabilities: {} },
   );
   const observer = new InboundObserver();
-  const transport = new FakeTransport();
+  const transport = new FakeTransport(extensionReply);
   await client.connect(instrumentTransport(transport, observer));
+  if (extensionReply !== undefined) {
+    const transcript = [];
+    const inventory = await observeExtensionSearch(client, transcript);
+    await client.close();
+    return { inventory, transcript };
+  }
 
   const priorIds = observer.pending_request_ids();
   const barrierId = client._requestMessageId;
@@ -101,7 +122,26 @@ async function main() {
     throw new Error(`unmatched ID missing: ${JSON.stringify(unmatched)}`);
   }
 
-  console.log("typescript observer actual-SDK transport checks passed");
+  const empty = { entries: [], total: 0 };
+  const toolError = {
+    content: [{ type: "text", text: "The bridge did not answer." }], isError: true,
+  };
+  for (const [reply, expected] of [
+    [toolError, null],
+    [{ ...toolError, structuredContent: empty }, null],
+    [{ content: [] }, null],
+    [{ content: [], structuredContent: {} }, null],
+    [{ content: [], structuredContent: { entries: [] } }, null],
+    [{ content: [], structuredContent: { entries: [], total: "0" } }, null],
+    [{ content: [], structuredContent: empty }, empty],
+  ]) {
+    const { inventory, transcript } = await transportCase(undefined, reply);
+    assert.deepEqual(inventory, expected, JSON.stringify(reply));
+    assert.equal(transcript[0].kind, "tool_result");
+    assert.equal(Boolean(transcript[0].is_error), reply.isError ?? false);
+  }
+
+  console.log("typescript observer actual-SDK transport and extension inventory checks passed");
 }
 
 main().catch((error) => {

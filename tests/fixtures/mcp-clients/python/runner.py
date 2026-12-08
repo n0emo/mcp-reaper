@@ -62,6 +62,17 @@ async def call(session, transcript, name, arguments):
         return None, error
 
 
+async def observe_extension_search(session, transcript):
+    result, error = await call(session, transcript, "search_extensions", {"query": "", "limit": 100})
+    if error is not None or result is None or result.isError:
+        return None
+    inventory = result.structuredContent
+    if (isinstance(inventory, dict) and isinstance(inventory.get("entries"), list)
+            and type(inventory.get("total")) is int):
+        return inventory
+    return None
+
+
 async def exercise_tools(session, transcript):
     listed = await session.list_tools()
     names = [tool.name for tool in listed.tools]
@@ -450,17 +461,7 @@ async def run(args):
             )
             extension = None
             if args.extension_search and "search_extensions" in names:
-                result, error = await call(
-                    session,
-                    transcript,
-                    "search_extensions",
-                    {"query": "", "limit": 100},
-                )
-                if error is None and result is not None:
-                    extension = {
-                        "entries": (result.structuredContent or {}).get("entries", []),
-                        "total": (result.structuredContent or {}).get("total", 0),
-                    }
+                extension = await observe_extension_search(session, transcript)
             cancellation, late_result, late_error = await exercise_cancellation(
                 session,
                 transcript,

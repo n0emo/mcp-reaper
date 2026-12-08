@@ -152,10 +152,8 @@ class Host:
 
 
 def seed_private_profile(resource, *, registration_cleanup=None):
-    """Create a disposable INI and copy only local registration state."""
-    # Registration state is the one exception: without it Windows opens a
-    # modal evaluation window before startup scripts can run.  Copy only the
-    # local license/registration files into the private tree.
+    """Create a disposable profile using only local registration as source data."""
+    # A modal evaluation window can block startup scripts without registration.
     resource = Path(resource)
     if os.environ.get("REAPER_RESOURCE_DIR"):
         local_resources = Path(os.environ["REAPER_RESOURCE_DIR"])
@@ -178,20 +176,7 @@ def seed_private_profile(resource, *, registration_cleanup=None):
                     if registration_cleanup is not None:
                         registration_cleanup.callback(destination.unlink, missing_ok=True)
                     shutil.copyfileobj(original, copy)
-    settings = "[reaper]\nnewprojdo=0\nvstpathlinux=\n"
-    if sys.platform == "darwin":
-        settings += "audiocfgopen=0\ncoreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\n"
-    elif sys.platform.startswith("linux"):
-        settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
-                     "linux_audio_nch_in=2\nlinux_audio_nch_out=2\n")
-    elif os.name == "nt":
-        # Use the noninteractive dummy device instead of selecting real
-        # Windows hardware, which can block startup on a device-error dialog.
-        settings += ("audiocfgopen=0\n[audioconfig]\nmode=4\nallow_sr_override=1\n"
-                     "dummy_srate=44100\ndummy_blocksize=1024\n")
-    profile = resource / "reaper.ini"
-    profile.write_text(settings, encoding="utf-8")
-    return profile
+    return common.write_private_profile(resource)
 
 
 def read_private_control(path, limit=STARTUP_CONTROL_LIMIT):

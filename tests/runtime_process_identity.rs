@@ -165,11 +165,19 @@ fn lua_runtime_store_captures_and_publishes_the_same_identity() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&spool).unwrap();
+    let exited = Command::new(&lua)
+        .args(["-e", "os.exit(0)"])
+        .spawn()
+        .unwrap();
+    let exited_pid = exited.id().to_string();
+    // Reap the child and release the process handle before probing its PID.
+    assert!(exited.wait_with_output().unwrap().status.success());
     let output = Command::new(&lua)
         .arg("tests/fixtures/runtime-process-identity.lua")
         .current_dir(&root)
         .env("MCP_REAPER_ROOT", &root)
         .env("MCP_REAPER_TEST_SPOOL", &spool)
+        .env("MCP_REAPER_TEST_EXITED_PID", exited_pid)
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&spool);

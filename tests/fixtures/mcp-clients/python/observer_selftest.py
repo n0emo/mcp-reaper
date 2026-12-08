@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(HERE))
 from observer import InboundObserver, ObservedReadStream, ObservedWriteStream  # noqa: E402
+from runner import observe_extension_search  # noqa: E402
 
 
 def load_module(name, path):
@@ -30,7 +31,7 @@ def load_module(name, path):
     return module
 
 
-async def transport_case(extra_id=None):
+async def transport_case(extra_id=None, *, extension_reply=None):
     client_to_server_send, client_to_server_receive = anyio.create_memory_object_stream(0)
     server_to_client_send, server_to_client_receive = anyio.create_memory_object_stream(0)
     observer = InboundObserver()
@@ -47,11 +48,19 @@ async def transport_case(extra_id=None):
                         if method == "initialize":
                             result = {
                                 "protocolVersion": "2025-11-25",
-                                "capabilities": {},
+                                "capabilities": {"tools": {}},
                                 "serverInfo": {"name": "fixture", "version": "1"},
                             }
                         elif method == "ping":
                             result = {}
+                        elif method == "tools/list":
+                            result = {"tools": [{
+                                "name": "search_extensions", "inputSchema": {"type": "object"},
+                            }]}
+                        elif method == "tools/call":
+                            assert root.params["name"] == "search_extensions"
+                            assert extension_reply is not None
+                            result = extension_reply
                         else:
                             continue
                         await server_to_client_send.send(
@@ -66,6 +75,11 @@ async def transport_case(extra_id=None):
 
             group.start_soon(fake_server)
             await session.initialize()
+            if extension_reply is not None:
+                transcript = []
+                inventory = await observe_extension_search(session, transcript)
+                group.cancel_scope.cancel()
+                return inventory, transcript
             prior_ids = observer.pending_request_ids()
             barrier_id = session._request_id
             observer.begin_barrier(barrier_id, prior_ids)
@@ -162,7 +176,26 @@ async def main():
         assert check["outcome"] == "passed", check
         assert check["observation"]["reply_observed"] is False, check
 
-    print("python observer actual-SDK transport and gate checks passed")
+        empty = {"entries": [], "total": 0}
+        tool_error = {"content": [{"type": "text", "text": "The bridge did not answer."}], "isError": True}
+        for reply, expected in (
+            (tool_error, None),
+            ({**tool_error, "structuredContent": empty}, None),
+            ({"content": []}, None),
+            ({"content": [], "structuredContent": {}}, None),
+            ({"content": [], "structuredContent": {"entries": []}}, None),
+            ({"content": [], "structuredContent": {"entries": [], "total": "0"}}, None),
+            ({"content": [], "structuredContent": empty}, empty),
+        ):
+            inventory, observed = await transport_case(extension_reply=reply)
+            assert inventory == expected, (reply, inventory)
+            assert observed[0]["kind"] == "tool_result", observed
+            assert bool(observed[0]["is_error"]) == reply.get("isError", False), observed
+            checks = harness.extension_checks(inventory, {"sws"}, True, transcript, root)
+            outcome = "passed" if expected is not None else "blocked"
+            assert checks["extension_absence"]["outcome"] == outcome, (reply, checks)
+
+    print("python observer actual-SDK transport, extension inventory, and gate checks passed")
     return 0
 
 

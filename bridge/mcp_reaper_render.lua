@@ -418,12 +418,18 @@ function Remove-Profile($directory) {
 }
 $code = 1
 $digest = ""
+$digests = @()
+$fileCount = 0
 $process = $null
 $launchAttempted = $false
 $exited = $false
 $lockPublished = $false
 $profileCreated = $false
 try {
+    if ($manifest) {
+        $lines = @([IO.File]::ReadAllLines($manifest, [Text.Encoding]::UTF8))
+        $fileCount = $lines.Count
+    }
     if (Test-Path -LiteralPath $cancel) { throw "Render cancelled." }
     if (Test-Path -LiteralPath $profile) { throw "Render profile already exists." }
     New-Item -ItemType Directory -Path $profile | Out-Null
@@ -456,11 +462,8 @@ try {
     }
     $exited = $true
     $code = $process.ExitCode
-    $digests = @()
-    $fileCount = 0
+    if (Test-Path -LiteralPath $cancel) { $code = 1 }
     if ($manifest) {
-        $lines = @([IO.File]::ReadAllLines($manifest, [Text.Encoding]::UTF8))
-        $fileCount = $lines.Count
         if ($code -eq 0) {
             foreach ($relative in $lines) {
                 $stagedFile = Join-Path $stage $relative
@@ -491,6 +494,9 @@ if ($profileCreated) {
         Remove-Profile $profile
     } catch { exit 1 }
 }
+# A child can exit before the next polling iteration or while cancellation is
+# being requested. Honor the marker even if the child already exited cleanly.
+if (Test-Path -LiteralPath $cancel) { $code = 1; $digest = "" }
 if ($manifest) {
     $body = "exit_code=$code`nfiles=$fileCount`n"
     if ($code -eq 0) {
@@ -536,6 +542,7 @@ if [ ! -e "$cancel" ] && mkdir "$profile"; then
 fi
 if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     for cache in "$resources"/reaper-vstplugins*.ini "$resources"/reaper-clap*.ini \
+            "$resources"/reaper-auplugins*-bc.ini \
             "$resources"/reaper-fxoptions.ini "$resources"/reaper-install-rev.txt; do
         if [ -f "$cache" ]; then cp -- "$cache" "$profile/"; fi
     done
@@ -620,6 +627,7 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     fi
 fi
 if [ "$profile_created" = yes ]; then rm -rf -- "$profile" || exit 1; fi
+if [ -e "$cancel" ]; then code=1; digest=; fi
 if [ -n "$manifest" ]; then
     body=$digest_file.body
     {

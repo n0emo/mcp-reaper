@@ -30,6 +30,7 @@ from pathlib import Path
 import platform
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -658,7 +659,7 @@ def play_position(mcp, target):
     values = run_lua(mcp, target, "return reaper.GetPlayPosition()")
     if not values or values[0].get("type") != "float":
         raise ProbeFailure(f"Unexpected play position result: {values!r}")
-    return float(values[0]["value"])
+    return struct.unpack(">d", bytes.fromhex(values[0]["value"]))[0]
 
 
 def observe_audio(mcp, target, root: Path):
@@ -688,6 +689,7 @@ def observe_audio(mcp, target, root: Path):
         except MissingPrerequisite as error:
             device_error = error
 
+    before_registration = probe_snapshot(mcp, target)
     enabled = probe_control(mcp, target, 1)
     if enabled not in (1, 2):
         try:
@@ -710,6 +712,7 @@ def observe_audio(mcp, target, root: Path):
 
     try:
         time.sleep(AUDIO_SECONDS)
+        position_before_stop = play_position(mcp, target)
         transport(mcp, target, "stop")
         time.sleep(0.15)
         after = probe_snapshot(mcp, target)
@@ -736,8 +739,7 @@ def observe_audio(mcp, target, root: Path):
     evidence_file(root, "audio-device.json", device_observation,
                   "Audio device before/after opening the transport")
 
-    position_after_stop = play_position(mcp, target)
-    position_seconds = max(0.0, position_after_stop - position_at_enable)
+    position_seconds = position_before_stop - position_at_enable
     # The native frame total is compared to the project-time advance while the
     # hardware hook was enabled, not to the host's total process uptime.
 
@@ -760,14 +762,14 @@ def observe_audio(mcp, target, root: Path):
     )
     blocks_ok = pre_delta > 0 and post_delta > 0 and abs(pre_delta - post_delta) <= 2
     frames_ok = abs(pre_frames - post_frames) <= max(2 * max_frames, 1)
-    duration_ok = observed_seconds >= 0.25 and (
-        position_seconds <= 0.0 or abs(observed_seconds - position_seconds) <= max(0.15, position_seconds * 0.30))
-    registration_ok = (
-        int(after["audio_register_success"]) >= int(before["audio_register_success"]) + 1
-        and int(after["audio_deregister_success"]) >= 1
-    )
+    duration_ok = (observed_seconds >= 0.25 and position_seconds > 0.0
+                   and abs(observed_seconds - position_seconds) <= max(0.15, position_seconds * 0.30))
 
     disabled_start = probe_snapshot(mcp, target)
+    registration_ok = (
+        int(before["audio_register_success"]) > int(before_registration["audio_register_success"])
+        and int(disabled_start["audio_deregister_success"]) > int(before["audio_deregister_success"])
+    )
     time.sleep(DISABLED_SECONDS)
     disabled_end = probe_snapshot(mcp, target)
     disabled_ok = (
@@ -779,7 +781,9 @@ def observe_audio(mcp, target, root: Path):
         and int(disabled_end["post_frames"]) == int(disabled_start["post_frames"])
     )
 
-    evidence_file(root, "audio-before.json", before, "Audio hook counters before playback")
+    evidence_file(root, "audio-before-registration.json", before_registration,
+                  "Audio hook counters before registration")
+    evidence_file(root, "audio-before.json", before, "Audio hook counters after registration")
     evidence_file(root, "audio-after.json", after, "Audio hook counters after playback")
     evidence_file(root, "audio-disabled-start.json", disabled_start, "Counters after explicit audio-hook deregistration")
     evidence_file(root, "audio-disabled-end.json", disabled_end, "Counters after the disabled interval")
@@ -1015,7 +1019,7 @@ def boundary_host(reaper: Path, root: Path, spool: Path, binary: Path, probe_dir
     shutil.copy2(binary, plugins / binary.name)
     if not (plugins / binary.name).is_file():
         raise ProbeFailure("The built fixture was not installed into the disposable UserPlugins directory.")
-    project = root / "native-boundary.rpp"
+    project = root / common.PROJECT_NAME
     shutil.copyfile(FIXTURE_PROJECT, project)
     startup = root / "start-boundary.lua"
     startup_error = root / "startup-error"
@@ -1420,7 +1424,8 @@ def run_case(case_id: str, sdk_path: Path, reaper_value: str, evidence_dir: Path
                               "Extension load snapshot")
             except Exception:
                 pass
-            for name, description in (("audio-before.json", "Audio hook counters before playback"),
+            for name, description in (("audio-before-registration.json", "Audio hook counters before registration"),
+                                      ("audio-before.json", "Audio hook counters after registration"),
                                       ("audio-after.json", "Audio hook counters after playback"),
                                       ("audio-disabled-start.json", "Counters after audio-hook deregistration"),
                                       ("audio-disabled-end.json", "Counters after disabled interval"),

@@ -521,15 +521,24 @@ def cooperative_job_check(raw, transcript_path, base):
 
 
 def extension_names(result):
+    """Return observed extension names, or None for incomplete inventory evidence."""
+    if not isinstance(result, dict):
+        return None
+    entries = result.get("entries")
+    total = result.get("total")
+    if not isinstance(entries, list) or type(total) is not int or total != len(entries):
+        return None
     found = set()
-    for entry in (result or {}).get("entries", []):
-        for key in ("id", "name"):
-            value = entry.get(key)
-            if isinstance(value, str):
-                found.add(value)
-                found.add(value.lower())
-        if entry.get("installed") or entry.get("available"):
-            found.add("__installed__")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        names = (entry.get("id"), entry.get("name"))
+        installed, available = entry.get("installed"), entry.get("available")
+        if (not all(isinstance(name, str) and name.strip() for name in names)
+                or type(installed) is not bool or type(available) is not bool):
+            return None
+        if installed or available:
+            found.update(name.strip().lower() for name in names)
     return found
 
 
@@ -550,10 +559,12 @@ def extension_checks(extension, expected, stock, transcript_path, base, *, synth
         checks["extension_absence"] = blocked(detail)
         checks["extension_presence"] = blocked(detail)
         return checks
-    present = extension_names(extension) if extension is not None else set()
+    present = extension_names(extension)
+    unavailable = ("Extension inventory was not sampled for this profile." if extension is None
+                   else "Extension inventory was incomplete or malformed.")
     if stock:
-        if extension is None:
-            checks["extension_absence"] = blocked("Extension inventory was not sampled for this profile.")
+        if present is None:
+            checks["extension_absence"] = blocked(unavailable)
         else:
             missed = expected & present
             checks["extension_absence"] = map_check(
@@ -570,8 +581,8 @@ def extension_checks(extension, expected, stock, transcript_path, base, *, synth
             )
         checks["extension_presence"] = blocked("Presence requires the extension profile, not this stock profile.")
     else:
-        if extension is None:
-            checks["extension_presence"] = blocked("Extension inventory was not sampled for this profile.")
+        if present is None:
+            checks["extension_presence"] = blocked(unavailable)
         else:
             missing = expected - present
             checks["extension_presence"] = map_check(

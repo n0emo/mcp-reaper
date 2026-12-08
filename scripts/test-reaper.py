@@ -50,7 +50,7 @@ WORKFLOW_AREAS = (
 
 
 def prepare_profile(scratch, *, skip_resource_install=False):
-    """Use a private profile and reuse read-only plug-in scan caches when available."""
+    """Create an isolated profile with local registration and bundled resources."""
     if os.environ.get("REAPER_RESOURCE_DIR"):
         resources = Path(os.environ["REAPER_RESOURCE_DIR"])
     elif sys.platform == "darwin":
@@ -59,10 +59,11 @@ def prepare_profile(scratch, *, skip_resource_install=False):
         resources = Path(os.environ.get("APPDATA", Path.home())) / "REAPER"
     else:
         resources = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "REAPER"
-    for pattern in ("reaper-vstplugins*.ini", "reaper-clap*.ini"):
-        for cache in resources.glob(pattern):
-            if cache.is_file():
-                shutil.copyfile(cache, scratch / cache.name)
+    if sys.platform != "darwin":
+        for pattern in ("reaper-vstplugins*.ini", "reaper-clap*.ini"):
+            for cache in resources.glob(pattern):
+                if cache.is_file():
+                    shutil.copyfile(cache, scratch / cache.name)
     # An isolated resource tree without the machine's registration opens a
     # modal evaluation/registration window that blocks startup scripts.  Copy
     # only this machine's local license state into the disposable profile.
@@ -77,10 +78,23 @@ def prepare_profile(scratch, *, skip_resource_install=False):
         revision = resources / "reaper-install-rev.txt"
         if revision.is_file():
             shutil.copyfile(revision, scratch / revision.name)
-    ini = scratch / "reaper.ini"
+    return write_private_profile(scratch)
+
+
+def write_private_profile(resource):
+    """Write the INI shared by disposable native test hosts."""
+    ini = resource / "reaper.ini"
     settings = "[reaper]\nnewprojdo=0\nvstpathlinux=\n"
     if sys.platform == "darwin":
-        settings += "audiocfgopen=0\ncoreaudioindevnew=<default>\ncoreaudiooutdevnew=<default>\n"
+        # Keep REAPER's default VST compatibility flags (0x0345), with its
+        # portable-install "do not scan system paths" flags (0xe000). Empty
+        # user paths then leave REAPER's own bundled VSTs available to scan.
+        vst_compatibility = 0x0345 | 0xe000
+        settings += f"vstfullstate={vst_compatibility}\nvst_scan=0\nvstpath_arm64=\nvstpath64=\n"
+        seed_private_au_bridge_caches(resource)
+        # The explicit block size marks the device as configured. Selecting
+        # no input or output uses REAPER's dummy audio device on macOS.
+        settings += "audiocfgopen=0\ncoreaudiobs=512\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\n"
     elif sys.platform.startswith("linux"):
         # Linux has its own driver selection key; audiomode is ignored there.
         settings += ("linux_audio_mode=2\nlinux_audio_srate=44100\nlinux_audio_bsize=256\n"
@@ -94,6 +108,18 @@ def prepare_profile(scratch, *, skip_resource_install=False):
                      "dummy_srate=44100\ndummy_blocksize=1024\n")
     ini.write_text(settings, encoding="utf-8")
     return ini
+
+
+def seed_private_au_bridge_caches(resource):
+    if sys.platform != "darwin":
+        return
+    # The native AU inventory still sees macOS-registered components.
+    # Empty bridge caches prevent a separate scan of bridged AUs.
+    for name in ("reaper-auplugins_arm64-bc.ini", "reaper-auplugins64-bc.ini"):
+        try:
+            (resource / name).touch(exist_ok=False)
+        except FileExistsError:
+            pass
 
 
 def _windows_job(process):

@@ -399,6 +399,7 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
     profile = scratch / "composition"
     profile.mkdir(mode=0o700, parents=True)
     (profile / "reaper.ini").write_bytes(seed_ini)
+    common.seed_private_au_bridge_caches(profile)
     (profile / "composition.rpp").write_bytes(SEEDED_PROJECT)
     spool, output, wrapper = (scratch / name for name in ("bridge", "result.json", "composition.lua"))
 

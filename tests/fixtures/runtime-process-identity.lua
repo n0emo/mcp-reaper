@@ -56,8 +56,11 @@ H.check(store.process_alive({
     process_id = store.process_id, process_start = mismatched, process_start_kind = kind,
 }) == false, "a mismatched start identity was not rejected")
 
+local exited_pid = assert(os.getenv("MCP_REAPER_TEST_EXITED_PID"), "a reaped child PID is required")
+local exited = store.process_identity(exited_pid, kind)
+H.check(exited.state == "absent", "the reaped child PID was not absent: " .. tostring(exited.state))
 H.check(store.process_alive({
-    process_id = "2147483647", process_start = store.process_start, process_start_kind = kind,
+    process_id = exited_pid, process_start = store.process_start, process_start_kind = kind,
 }) == false, "an absent PID was not reported as dead")
 
 H.check(store.process_alive({
@@ -70,7 +73,7 @@ if windows then
         "a foreign process identity kind was treated as a Windows probe")
     for _, stamp in ipairs({"0", "01234", "abcd", "9999999999999999999"}) do
         H.check(store.process_alive({
-            process_id = "2147483647", process_start = stamp, process_start_kind = kind,
+            process_id = exited_pid, process_start = stamp, process_start_kind = kind,
         }) == nil, "malformed FILETIME provided false death evidence: " .. stamp)
     end
 end

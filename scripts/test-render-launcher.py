@@ -221,7 +221,9 @@ exit 18
             assert alive(child_pid) and not done.exists()
             if cancel:
                 path(".cancel").touch()
-            (root / "release").touch()
+            if cancel != "running":
+                # Let a clean child exit compete with cancellation polling.
+                (root / "release").touch()
             stdout, stderr = worker.communicate(timeout=6)
             assert worker.returncode == 0, (stdout, stderr)
             digests = [hashlib.sha256(payload).hexdigest() for payload in payloads]
@@ -229,7 +231,7 @@ exit 18
                 f"sha256={digest}\n" for digest in digests)
             if cancel:
                 expected = BINDING + "exit_code=1\nfiles=2\nsha256=\nsha256=\n"
-            assert done.read_text() == expected, done.read_text()
+            assert done.read_text() == expected, (platform, cancel, done.read_text())
             assert lock.is_file(), "Launcher must leave child identity for Lua/collector"
             assert not alive(child_pid)
             if cancel:
@@ -412,11 +414,11 @@ def main():
         for variant in ("success", "publication", "cancel", "malformed"):
             exercise(lua, ["/bin/sh"], "posix", variant, scratch / (f"posix {variant} Δ's"))
         for platform in ("posix",) + (("windows",) if pwsh else ()):
-            exercise_multi(lua, ["/bin/sh"] if platform == "posix" else [pwsh, "-NoProfile", "-NonInteractive", "-File"],
-                           platform, scratch / (f"multi {platform} Δ's"))
-            exercise_multi(lua, ["/bin/sh"] if platform == "posix" else [pwsh, "-NoProfile", "-NonInteractive", "-File"],
-                           platform, scratch / (f"multi cancel {platform} Δ's"), cancel=True)
-        exercise_multi(lua, ["/bin/sh"], "posix", scratch / "multi cancel before launcher", cancel="prelaunch")
+            launcher = ["/bin/sh"] if platform == "posix" else [pwsh, "-NoProfile", "-NonInteractive", "-File"]
+            exercise_multi(lua, launcher, platform, scratch / f"multi {platform} Δ's")
+            for mode in ("prelaunch", "running", "exiting"):
+                exercise_multi(lua, launcher, platform, scratch / f"multi cancel {mode} {platform} Δ's",
+                               cancel=mode)
         exercise_plan(lua, scratch / "plan Δ's")
         exercise_publisher(lua, scratch / "publisher")
         windows_contract = scratch / "windows fail-closed"
