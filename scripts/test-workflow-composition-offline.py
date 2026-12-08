@@ -120,6 +120,8 @@ class FixtureCalls:
             if self.settings["pattern"] == "cancelled":
                 return self.job(state="running", message="dummy child")
             targets = self.targets()
+            if any(Path(target).exists() for target in targets):
+                return self.job(state="failed", error="Render target already exists.")
             if self.settings["pattern"] == "$region" and len(targets) > 1:
                 artifacts = {}
                 for index, target in enumerate(targets, 1):

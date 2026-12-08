@@ -584,6 +584,7 @@ store.private_child = private_child
 local function job_path(owner, id)
     return path_join(path_join(path_join(instances, owner), "jobs"), id .. ".json")
 end
+store.job_path = job_path
 
 local function manifest_path(owner)
     return path_join(instances, owner .. ".json")
@@ -2103,6 +2104,19 @@ function store.read_job(id, verified)
         or not valid_artifact_producer(record.artifact_producer) then return end
     if not terminal[record.state] then
         local now = os.time() * 1000
+        local token = record.render_transaction
+        if type(token) == "string" and #token <= 64 and token:match("^mcp%-render%-%x+$") then
+            local directory = path_join(path_join(instances, owner), token .. ".transaction")
+            local settlement = read_bytes(path_join(directory, "status"), 4096)
+            local binding = table.concat({"version=2", "token=" .. token, "instance_id=" .. owner,
+                "session_id=" .. record.session_id, "project_id=" .. record.project_id, "job_id=" .. id, ""}, "\n")
+            if settlement and settlement:sub(1, #binding) == binding
+                and settlement:sub(#binding + 1, #binding + 10) == "uncertain\n" then
+                record.state = "unreachable"
+                record.error = "Render publication could not confirm rollback. Owned staging was retained."
+                return record
+            end
+        end
         local manifest
         if verified then
             manifest = store.read_private_record(manifest_path(owner))
@@ -2111,11 +2125,11 @@ function store.read_job(id, verified)
         end
         local process_gone = manifest and manifest.instance_id == owner and manifest.session_id == record.session_id
             and store.process_alive(manifest) == false
-        if process_gone then
+        if process_gone and not record.render_transaction then
             -- Concrete owner-process death is terminal evidence.
             persist_terminal_inference(record, "lost",
                 "The owning REAPER process ended before this job recorded a terminal outcome.")
-        elseif type(record.deadline_unix_ms) == "number" and now >= record.deadline_unix_ms then
+        elseif process_gone or type(record.deadline_unix_ms) == "number" and now >= record.deadline_unix_ms then
             -- Elapsed time alone cannot expire or clean a job whose owner may
             -- still be alive or blocked in native code.
             record.state = "unreachable"

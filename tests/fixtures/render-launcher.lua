@@ -6,6 +6,9 @@ local token = "mcp-render-" .. ("a"):rep(32)
 local instance, session, project = ("1"):rep(32), ("2"):rep(32), ("3"):rep(32)
 local id = instance .. "-" .. ("4"):rep(32)
 local finalizer
+local transaction = workspace .. "/spool/" .. token .. ".transaction"
+local binding = ("version=2\ntoken=%s\ninstance_id=%s\nsession_id=%s\nproject_id=%s\njob_id=%s\n")
+    :format(token, instance, session, project, id)
 local function write(name, content)
     local file = assert(io.open(name, "wb"))
     assert(file:write(content))
@@ -17,6 +20,8 @@ local runtime = {
     project_id = function() return project end,
     store = {
         private_directory = function() end,
+        exclusive_directory = function() return true end,
+        job_path = function() return workspace .. "/spool/job.json" end,
         publish_private_record = function(name, record)
             write(name, json.encode(record))
             return true
@@ -51,13 +56,19 @@ reaper = {
     genGuid = function() return ("a"):rep(32) end,
     RecursiveCreateDirectory = function() return 1 end,
     Main_SaveProjectEx = function(_, snapshot) write(snapshot, '\n  RENDER_FILE "output.wav"\n') end,
-    ExecProcess = function() return "started" end,
+    time_precise = os.clock,
+    ExecProcess = function(command)
+        if command:find("publisher.sh", 1, true) then write(transaction .. "/status", binding .. "ready\n") end
+        return "started"
+    end,
 }
 local common = {check_revision = function() end, utf8_string = tostring,
     integer = function(n, min, max) return n >= min and n <= max and n % 1 == 0 end}
 local tools = assert(loadfile(root .. "/bridge/mcp_reaper_render.lua"))(
     json, assert, common, {absolute_path = function(value) return value end}, runtime)
 if platform == "windows" then
+    local started, unsupported = pcall(tools.start_render, project, {})
+    assert(not started and tostring(unsupported):find("no reparse%-safe publisher"))
     local base = workspace .. "/spool/" .. token
     local stage = workspace .. "/results/." .. token .. "/output.wav"
     local owner = {token = token, instance_id = instance, session_id = session, project_id = project, job_id = id}
@@ -77,6 +88,11 @@ for command in io.lines() do
     elseif command == "cleanup" then
         finalizer()
         print("cleanup")
+    elseif command == "publisher-failed" then
+        os.remove(transaction .. "/audio/output.wav")
+        os.remove(transaction .. "/audio")
+        write(transaction .. "/status", binding .. "failed\ncancelled")
+        print("publisher-failed")
     else
         break
     end

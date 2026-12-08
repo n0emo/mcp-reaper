@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -38,7 +39,8 @@ def alive(pid):
 
 def exercise(lua, launcher, platform, variant, root):
     root.mkdir(mode=0o700)
-    stage = root / "results" / ("." + TOKEN) / "output.wav"
+    stage = (root / "spool" / (TOKEN + ".transaction") / "audio" / "output.wav"
+             if platform == "posix" else root / "results" / ("." + TOKEN) / "output.wav")
     snapshot = root / "project" / ("." + TOKEN + ".rpp")
     target = root / "results/output.wav"
     sentinel = root / "project/input.rpp"
@@ -49,6 +51,8 @@ def exercise(lua, launcher, platform, variant, root):
         resource.parent.mkdir(mode=0o700)
         resource.write_bytes(b"resource sentinel")
     sentinel.write_bytes(b"project sentinel")
+    stage.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     (root / "reaper.ini").write_bytes(b"private settings")
     dummy = root / "reaper"
     dummy.write_text("""#!/bin/sh
@@ -83,7 +87,6 @@ exit 18
             subprocess.run(generator, check=True, timeout=5)
         if variant == "publication":
             lock.write_bytes(b"contested lock sentinel")
-        stage.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         stage.write_bytes(b"dummy rendered samples")
         target.write_bytes(b"existing output sentinel")
         worker = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -129,6 +132,7 @@ exit 18
                 worker.communicate(timeout=6)
                 assert done.read_text() == BINDING + "exit_code=1\nsha256=\n" or (
                     done.read_text() == BINDING + "exit_code=9\nsha256=\n")
+                assert lua_command("publisher-failed") == "publisher-failed"
                 assert lua_command("step").startswith("error ")
                 assert json.loads(owner.read_text())["state"] == "settled"
                 assert lua_command("cleanup") == "cleanup"
@@ -163,7 +167,7 @@ exit 18
 
 
 def exercise_multi(lua, launcher, platform, root, cancel=False):
-    """Exercise the manifest-driven multi-output worker and publication modes."""
+    """Exercise the manifest-driven multi-output renderer."""
     root.mkdir(mode=0o700)
     results = root / "results"
     for folder in (root / "project", root / "resources", root / "spool/render-workers-v1", results):
@@ -187,15 +191,12 @@ exit 18
         (stage / name).write_bytes(payload)
     manifest = stage / (".mcp-render-targets-" + TOKEN + ".txt")
     manifest.write_text("".join(name + "\n" for name in names))
-    publish_manifest = stage / (".mcp-render-publish-" + TOKEN + ".txt")
     targets = [results / name for name in names]
-    publish_manifest.write_text("".join(
-        f"{stage / name}\t{target}\n" for name, target in zip(names, targets)))
     base = root / "spool" / TOKEN
     path = lambda suffix: base.with_name(base.name + suffix)
     lock, done = path(".lock"), path(".done")
     generator = [lua, ROOT / "tests/fixtures/render-multi-launcher.lua", ROOT, root, platform,
-                 manifest, publish_manifest, stage, targets[0]]
+                 manifest, stage, targets[0]]
     command = [*launcher, path(".ps1" if platform == "windows" else ".sh")]
     env = {**os.environ, "DUMMY_ROOT": str(root), "DUMMY_EXIT": "0"}
     controller = None
@@ -206,6 +207,12 @@ exit 18
             assert controller.stdout.readline().strip() == "ready"
         else:
             subprocess.run(generator, check=True, timeout=5)
+        if cancel == "prelaunch":
+            path(".cancel").touch()
+            subprocess.run(command, env=env, check=True, timeout=5)
+            assert done.read_text() == BINDING + "exit_code=1\nfiles=2\nsha256=\nsha256=\n"
+            assert not lock.exists() and not (root / "child.pid").exists()
+            return
         worker = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             raw = wait_for(lambda: lock.read_text() if lock.is_file() else None)
@@ -229,27 +236,10 @@ exit 18
                 assert not any(target.exists() for target in targets)
                 return
 
-            first = subprocess.run([*command, "publish-list"], capture_output=True, timeout=5)
-            assert first.returncode == 0, (first.stdout, first.stderr)
-            assert [target.read_bytes() for target in targets] == payloads
-            assert all((stage / name).is_file() for name in names)
-            if platform == "posix":
-                assert all(os.stat(target).st_ino == os.stat(stage / name).st_ino
-                           for target, name in zip(targets, names))
-            unpublished = subprocess.run([*command, "unpublish-list"], capture_output=True, timeout=5)
-            assert unpublished.returncode == 0 and not any(target.exists() for target in targets)
-            assert all((stage / name).is_file() for name in names)
-
-            targets[0].write_bytes(b"existing output sentinel")
-            contested = subprocess.run([*command, "publish-list"], capture_output=True, timeout=5)
-            assert contested.returncode != 0
-            assert targets[0].read_bytes() == b"existing output sentinel" and not targets[1].exists()
-
-            targets[0].unlink()
-            published = subprocess.run([*command, "publish-list"], capture_output=True, timeout=5)
-            assert published.returncode == 0 and [target.read_bytes() for target in targets] == payloads
-            unpublished = subprocess.run([*command, "unpublish-list"], capture_output=True, timeout=5)
-            assert unpublished.returncode == 0 and not any(target.exists() for target in targets)
+            targets[1].write_bytes(payloads[1])
+            for mode in ("publish-list", "unpublish-list"):
+                assert subprocess.run([*command, mode], capture_output=True, timeout=5).returncode != 0
+                assert not targets[0].exists() and targets[1].read_bytes() == payloads[1]
             assert all((stage / name).read_bytes() == payload for name, payload in zip(names, payloads))
         finally:
             (root / "release").touch(exist_ok=True)
@@ -288,6 +278,131 @@ def exercise_plan(lua, root):
     assert [target for target, _ in rows] == targets
 
 
+def exercise_publisher(lua, root):
+    root.mkdir()
+    module = ROOT / "bridge/mcp_reaper_render_publisher.lua"
+    source = subprocess.check_output([lua, "-e", "io.write(dofile(arg[1])); os.exit()", "--", "-", module],
+                                     stdin=subprocess.DEVNULL)
+    worker = root / "publisher.py"
+    worker.write_bytes(source)
+    payloads = [b"first rendered samples", b"second rendered samples"]
+    for case in ("commit", "root-link", "child-link", "replaced", "raced", "identical",
+                 "digest", "cancel", "timeout", "journal", "uncertain", "retry"):
+        case_root = root / case
+        txn, output, outside = (case_root / name for name in ("transaction", "output", "outside"))
+        for path in (txn, outside):
+            path.mkdir(parents=True)
+        sentinel = outside / "first.wav"
+        sentinel.write_bytes(b"foreign sentinel")
+        child = output / "child"
+        if case == "root-link":
+            output.symlink_to(outside, target_is_directory=True)
+        elif case == "child-link":
+            output.mkdir()
+            child.symlink_to(outside, target_is_directory=True)
+        journal = case_root / "job.json"
+        owner = {"render_transaction": TOKEN, "job_id": "job", "session_id": "session",
+                 "instance_id": "instance", "project_id": "project"}
+        if case == "journal":
+            journal.mkdir()
+        else:
+            journal.write_text(json.dumps({**owner, "state": "running"}))
+        relatives = ["child/first.wav", "child/second.wav"]
+        (txn / "request.json").write_text(json.dumps({
+            "directory": str(output), "relative": relatives, "token": TOKEN, "binding": BINDING,
+            "journal": str(journal), "deadline": time.time() + 12,
+        }))
+        # Invoke the production worker with real syscalls. Inject faults at the
+        # link boundary to make between-file races and deadlines repeatable.
+        code = """
+import os, runpy, sys, time
+from pathlib import Path
+publish = runpy.run_path(sys.argv[1])['publish']
+txn, child, outside = map(Path, sys.argv[2:5])
+case = sys.argv[5]
+link, rename, monotonic = os.link, os.rename, time.monotonic
+def intercepted(src, dst, *args, **kwargs):
+    if dst == 'first.wav' and case == 'raced':
+        child.rename(child.with_name('moved'))
+        child.symlink_to(outside)
+    link(src, dst, *args, **kwargs)
+    if dst == 'first.wav':
+        if case == 'cancel':
+            (txn / 'cancel').touch()
+        if case == 'timeout':
+            time.monotonic = lambda: monotonic() + 100
+def rollback(src, dst, *args, **kwargs):
+    if kwargs.get('src_dir_fd') is not None and str(dst).endswith('.rollback'):
+        raise PermissionError('injected rollback uncertainty')
+    return rename(src, dst, *args, **kwargs)
+os.link = intercepted
+if case == 'uncertain':
+    os.rename = rollback
+publish(txn)
+"""
+        status = txn / "status"
+        with subprocess.Popen([sys.executable, "-c", code, worker, txn, child, outside, case],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            first_status = wait_for(lambda: status.read_text() if status.is_file() else None)
+            assert first_status.startswith(BINDING), (case, first_status)
+            if case not in ("root-link", "child-link"):
+                assert first_status == BINDING + "ready\n", (case, first_status)
+                if case == "replaced":
+                    child.rename(child.with_name("moved"))
+                    child.symlink_to(outside)
+                if case in ("identical", "uncertain"):
+                    (child / "second.wav").write_bytes(payloads[1])
+                stage = txn / "audio"
+                for relative, data in zip(relatives, payloads):
+                    (stage / relative).write_bytes(data)
+                (stage / "unexpected.wav").write_bytes(b"owned unexpected output")
+                (stage / "foreign-link").symlink_to(outside)
+                files = [{"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for data in payloads]
+                if case in ("digest", "retry"):
+                    files[1]["sha256"] = "0" * 64
+                record = {**owner, "state": "completed", "render_files": files,
+                          "values": [{"type": "string", "value": "durable result"}]}
+                (txn / "candidate.json").write_text(json.dumps(record))
+                (txn / "release").touch()
+                (txn / "go").touch()
+            stdout, stderr = process.communicate(timeout=10)
+            assert process.returncode == 0, (case, stdout, stderr)
+        assert sentinel.read_bytes() == b"foreign sentinel" and list(outside.iterdir()) == [sentinel]
+        final = status.read_text().removeprefix(BINDING)
+        if case == "uncertain":
+            assert final.startswith("uncertain\n") and (txn / "audio").is_dir(), final
+            assert (child / "first.wav").read_bytes() == payloads[0]
+        else:
+            assert not (txn / "audio").exists(), (case, final)
+            assert not list(case_root.rglob("." + TOKEN)), (case, final)
+        if case in ("identical", "uncertain"):
+            assert (child / "second.wav").read_bytes() == payloads[1]
+        if case == "commit":
+            assert final == "committed\n" and json.loads(journal.read_bytes()) == record
+            assert [(output / name).read_bytes() for name in relatives] == payloads
+        elif case != "uncertain":
+            assert final.startswith("failed\n"), (case, final)
+            if case in ("raced", "replaced"):
+                assert not (child.with_name("moved") / "first.wav").exists(), case
+            elif case not in ("child-link", "root-link"):
+                assert not (child / "first.wav").exists(), case
+        if case not in ("commit", "journal"):
+            assert json.loads(journal.read_bytes())["state"] == "running", case
+        if case == "retry":
+            status.unlink()
+            (txn / "go").unlink()
+            with subprocess.Popen([sys.executable, worker, txn]) as process:
+                assert wait_for(lambda: status.read_text() if status.is_file() else None) == BINDING + "ready\n"
+                for relative, data in zip(relatives, payloads):
+                    (txn / "audio" / relative).write_bytes(data)
+                files[1]["sha256"] = hashlib.sha256(payloads[1]).hexdigest()
+                (txn / "candidate.json").write_text(json.dumps(record))
+                (txn / "go").touch()
+                assert process.wait(timeout=10) == 0
+            assert status.read_text() == BINDING + "committed\n" and json.loads(journal.read_bytes()) == record
+    print("Publisher: fd-bound symlink/rename races, identical collision, journal failure, cancel, timeout, retained uncertainty and retry passed.")
+
+
 def main():
     lua = shutil.which("lua5.4") or shutil.which("lua")
     assert lua, "Lua 5.4 is required"
@@ -301,19 +416,26 @@ def main():
                            platform, scratch / (f"multi {platform} Δ's"))
             exercise_multi(lua, ["/bin/sh"] if platform == "posix" else [pwsh, "-NoProfile", "-NonInteractive", "-File"],
                            platform, scratch / (f"multi cancel {platform} Δ's"), cancel=True)
+        exercise_multi(lua, ["/bin/sh"], "posix", scratch / "multi cancel before launcher", cancel="prelaunch")
         exercise_plan(lua, scratch / "plan Δ's")
+        exercise_publisher(lua, scratch / "publisher")
+        windows_contract = scratch / "windows fail-closed"
+        (windows_contract / "spool").mkdir(parents=True)
+        subprocess.run([lua, ROOT / "tests/fixtures/render-launcher.lua", ROOT, windows_contract, "windows"],
+                       check=True, timeout=5)
+        assert b"unpublish-list" not in (windows_contract / "spool" / (TOKEN + ".ps1")).read_bytes()
         if pwsh:
             for variant in ("success", "publication", "cancel"):
                 exercise(lua, [pwsh, "-NoProfile", "-NonInteractive", "-File"], "windows",
                          variant, scratch / (f"pwsh {variant} Δ's"))
     print("POSIX production launcher: success, cancel, occupied child lock, malformed live settlement and sentinels passed.")
-    print("Multi-output launcher: manifest digests, cancellation, no-overwrite publication and inode-checked rollback passed.")
+    print("Multi-output launcher: manifest digests, cancellation and refusal of legacy publication commands passed.")
     print("Render planning: 107 targets (including spaces and non-ASCII paths) passed.")
     if pwsh:
         print("Production PowerShell script: dummy-child success, cancel and occupied lock passed on local pwsh.")
     else:
         print("PowerShell script was not exercised: pwsh is unavailable.")
-    print("Windows PowerShell 5.1 and Windows junction behavior require a Windows runner.")
+    print("Windows managed render admission fails closed in the Lua contract fixture; Windows native execution is untested.")
 
 
 if __name__ == "__main__":

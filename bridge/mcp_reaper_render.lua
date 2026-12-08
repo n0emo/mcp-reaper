@@ -6,6 +6,10 @@ local artifact_ttl = 3600
 local max_artifacts = 4096
 local max_render_outputs = 1024
 local max_render_target_bytes = 512 * 1024
+-- The job wire has a separate 4096-node / 128 KiB string budget. Each
+-- descriptor has at most 12 fields and less than 400 bytes of non-path text.
+local max_managed_outputs = 128
+local max_managed_path_bytes = 64 * 1024
 local max_render_status_bytes = 1024 * 1024
 local artifacts = rawget(common, "render_artifacts") or {}
 common.render_artifacts = artifacts
@@ -142,29 +146,7 @@ local function relative_under(directory, target)
     return path:sub(#root_key + 1)
 end
 
-local function native_relative(value)
-    if windows then return (value:gsub("/", "\\")) end
-    return value
-end
-
-local function native_path(value)
-    if windows then return (value:gsub("/", "\\")) end
-    return value
-end
-
-local function parent_path(value)
-    return value:match("^(.*[/\\])[^/\\]+$")
-end
-
-local function trim_separators(value)
-    if value:match("^[/\\]+$") then return value end
-    if windows and value:match("^%a:[/\\]*$") then return value end
-    return (value:gsub("[/\\]+$", ""))
-end
-
--- The public settings shape is bounded by its output schema. start_render
--- reads the complete native target list independently so wildcard renders can
--- exceed the 64 predicted paths exposed by get_render_settings.
+-- Settings can report a larger preview than the managed job result can hold.
 local function render_state(project)
     local properties = {}
     for key, setting in pairs(settings) do properties[key] = read_setting(project, setting) end
@@ -347,9 +329,10 @@ local function project_dir(project)
         local candidate, path = reaper.EnumProjects(index, "")
         if not candidate then break end
         if candidate == project then
-            local parent = path and path:match("^(.*[/\\])")
+            local parent, name
+            if path then parent, name = path:match("^(.*[/\\])([^/\\]+)$") end
             check(parent, "Save the project in a local directory before starting a managed render.")
-            return parent
+            return parent, (name:gsub("%.[Rr][Pp][Pp]$", ""))
         end
         index = index + 1
     end
@@ -402,58 +385,15 @@ local function decode_settlement(body, binding, count)
 end
 
 local function worker_script(executable, ini, resources, profile, snapshot, staged, target, status, cancel, log,
-        lock, deadline, owner, manifest, publish_manifest)
+        lock, deadline, owner, manifest)
     local args = {executable, ini, resources, profile, snapshot, staged, target, status, cancel, log, lock,
-        tostring(deadline), worker_binding(owner), manifest or "", publish_manifest or ""}
+        tostring(deadline), worker_binding(owner), manifest or ""}
     if windows then
         for index, value in ipairs(args) do args[index] = powershell_quote(value) end
-        return "\239\187\191" .. "$exe,$ini,$resources,$profile,$snapshot,$stage,$target,$statusFile,$cancel,$log,$lock,$deadline,$binding,$manifest,$publishManifest = "
+        return "\239\187\191" .. "$exe,$ini,$resources,$profile,$snapshot,$stage,$target,$statusFile,$cancel,$log,$lock,$deadline,$binding,$manifest = "
             .. table.concat(args, ",") .. [[
 
-if ($args[0] -eq 'publish') {
-    try { [IO.File]::Move($stage, $target); exit 0 } catch { exit 1 }
-}
-if ($args[0] -eq 'publish-file') {
-    # Multi-output publication copies so every staged file remains available
-    # for rollback checks. Copy(..., false) refuses an existing destination.
-    try { [IO.File]::Copy($args[1], $args[2], $false); exit 0 } catch { exit 1 }
-}
-if ($args[0] -eq 'unpublish-file') {
-    try {
-        if ((Test-Path -LiteralPath $args[1]) -and (Test-Path -LiteralPath $args[2])) {
-            $stageHash = (Get-FileHash -LiteralPath $args[1] -Algorithm SHA256).Hash
-            $targetHash = (Get-FileHash -LiteralPath $args[2] -Algorithm SHA256).Hash
-            if ($stageHash -eq $targetHash) { [IO.File]::Delete($args[2]) }
-        }
-        exit 0
-    } catch { exit 1 }
-}
-if ($args[0] -eq 'publish-list') {
-    try {
-        foreach ($line in [IO.File]::ReadAllLines($publishManifest, [Text.Encoding]::UTF8)) {
-            $separator = $line.IndexOf([char]9)
-            if ($separator -lt 0) { exit 1 }
-            [IO.File]::Copy($line.Substring(0, $separator), $line.Substring($separator + 1), $false)
-        }
-        exit 0
-    } catch { exit 1 }
-}
-if ($args[0] -eq 'unpublish-list') {
-    try {
-        foreach ($line in [IO.File]::ReadAllLines($publishManifest, [Text.Encoding]::UTF8)) {
-            $separator = $line.IndexOf([char]9)
-            if ($separator -lt 0) { continue }
-            $stagedFile = $line.Substring(0, $separator)
-            $targetFile = $line.Substring($separator + 1)
-            if ((Test-Path -LiteralPath $stagedFile) -and (Test-Path -LiteralPath $targetFile)) {
-                $stageHash = (Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256).Hash
-                $targetHash = (Get-FileHash -LiteralPath $targetFile -Algorithm SHA256).Hash
-                if ($stageHash -eq $targetHash) { [IO.File]::Delete($targetFile) }
-            }
-        }
-        exit 0
-    } catch { exit 1 }
-}
+if ($args.Count -ne 0) { exit 1 }
 $ErrorActionPreference = 'Stop'
 $binding = $binding.Replace("`r`n", "`n")
 function Publish-Record($path, $body) {
@@ -565,42 +505,19 @@ if ($manifest) {
 ]]
     end
     local names = {"exe", "ini", "resources", "profile", "snapshot", "stage", "target", "status_file",
-        "cancel", "log", "lock", "deadline", "binding", "manifest", "publish_manifest"}
+        "cancel", "log", "lock", "deadline", "binding", "manifest"}
     for index, value in ipairs(args) do args[index] = names[index] .. "=" .. shell_quote(value) end
     return table.concat(args, "\n") .. [[
 
-if [ "$1" = publish ]; then
-    # The single-target link utility fails atomically if the destination already exists.
-    exec link "$stage" "$target"
-fi
-if [ "$1" = publish-file ]; then
-    # Multi-output publication links every verified file without overwriting.
-    exec link "$2" "$3"
-fi
-if [ "$1" = unpublish-file ]; then
-    # Remove only a link that still names the same inode as its staged file.
-    if [ -f "$2" ] && [ -f "$3" ] && [ "$2" -ef "$3" ]; then rm -f "$3"; fi
-    exit 0
-fi
-if [ "$1" = publish-list ]; then
-    while IFS='	' read -r staged_file target_file; do
-        link "$staged_file" "$target_file" || exit 1
-    done <"$publish_manifest"
-    exit 0
-fi
-if [ "$1" = unpublish-list ]; then
-    while IFS='	' read -r staged_file target_file; do
-        if [ -f "$staged_file" ] && [ -f "$target_file" ] && [ "$staged_file" -ef "$target_file" ]; then
-            rm -f "$target_file" || exit 1
-        fi
-    done <"$publish_manifest"
-    exit 0
-fi
+[ "$#" -eq 0 ] || exit 1
 code=1
 digest=
 file_count=0
 digest_file="$stage/.mcp-render-digests"
 umask 077
+if [ -n "$manifest" ]; then
+    file_count=$(wc -l <"$manifest" | tr -d ' \t\r\n')
+fi
 publish_record() {
     path=$1
     shift
@@ -673,7 +590,6 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     [ "$lock_published" = yes ] || exit 1
     if [ -e "$cancel" ]; then code=1; fi
     if [ -n "$manifest" ]; then
-        file_count=$(wc -l <"$manifest" | tr -d ' \t\r\n')
         if [ "$code" -eq 0 ]; then
             : >"$digest_file"
             index=0
@@ -728,7 +644,7 @@ fi
 ]]
 end
 
-local function stage_snapshot(snapshot, staged_output, stage_dir)
+local function stage_snapshot(snapshot, staged_output, stage_dir, project_name)
     local input = assert(io.open(snapshot, "rb"))
     local temporary = snapshot .. ".stage"
     local output, failure = io.open(temporary, "wb")
@@ -741,6 +657,20 @@ local function stage_snapshot(snapshot, staged_output, stage_dir)
             return prefix .. '"' .. staged_output .. '"'
         end, 1)
         check(count == 1, "The saved snapshot does not contain its native render path.")
+        -- The snapshot lives next to the original so relative media remains
+        -- usable. Preserve the original basename when REAPER expands $project.
+        header = header:gsub('(\n  RENDER_PATTERN )([^\r\n]+)', function(prefix, pattern)
+            local expanded = pattern:gsub("%$([%w_]+)", function(name)
+                if name:lower() ~= "project" then return "$" .. name end
+                check(not project_name:find('[%z\1-\31\127$/\\;"]'),
+                    "The original project name cannot be safely expanded in this render pattern.")
+                return project_name
+            end)
+            if expanded ~= pattern and expanded:find("%s") and not expanded:match('^["\'`]') then
+                expanded = '"' .. expanded .. '"'
+            end
+            return prefix .. expanded
+        end, 1)
         header = header:gsub('(\n  RENDER_EXTRAFILEDIR )[^\r\n]+', function(prefix)
             return prefix .. '"' .. stage_dir .. '"'
         end, 1)
@@ -766,21 +696,23 @@ local function render_text(value, maximum, label)
     return value
 end
 
-local function render_plan(project)
+local function render_plan(project, maximum, maximum_bytes)
     local directory = read_setting(project, settings.directory)
     item.absolute_path(directory)
     render_text(directory, 4096, "render directory")
-    check(not directory:find("[%z\1-\31\127]") and not directory:find('[;"]'),
+    check(not has_parent_component(directory) and not directory:find("[%z\1-\31\127]") and not directory:find('[;"]'),
         "Render directory cannot contain control characters, quotes or semicolons.")
     local pattern = read_setting(project, settings.pattern)
     render_text(pattern, 1024, "render pattern")
-    check(pattern ~= "" and pattern ~= "." and pattern ~= ".." and not pattern:find("[\r\n;]"),
-        "Managed rendering requires a nonempty render pattern without semicolons or line breaks.")
-    local rows = targets(project, max_render_outputs, max_render_target_bytes, false)
+    local portable_pattern = pattern:gsub("\\", "/")
+    check(not portable_pattern:match("^[/~]") and not portable_pattern:match("^%a:")
+        and not portable_pattern:find("[%z\1-\31\127;]") and not portable_pattern:find("/+$")
+        and not portable_pattern:match("^%.%.?/?$") and not ("/" .. portable_pattern .. "/"):find("/%.%.?/"),
+        "Managed rendering requires a relative render pattern without parent components or control characters.")
+    local rows = targets(project, maximum or max_managed_outputs, maximum_bytes or max_managed_path_bytes, false)
     check(#rows > 0, "REAPER predicted no render outputs for the current render settings.")
     local plan = {directory = directory, directory_key = path_key(directory), pattern = pattern, rows = rows}
     local seen = {}
-    local total = 0
     for index = 1, #rows do
         local target = rows[index]
         item.absolute_path(target)
@@ -791,9 +723,6 @@ local function render_plan(project)
         local key = path_key(target)
         check(not seen[key], "REAPER predicted duplicate render target paths.")
         seen[key] = true
-        total = total + #target
-        check(total <= max_render_target_bytes, "REAPER predicted an oversized render target list.")
-        check(not file_size(target) and not reaper.file_exists(target), "Render target already exists.")
         plan[index] = {target = target, relative = relative, key = key}
     end
     return plan
@@ -808,24 +737,6 @@ local function same_plan(first, second)
         end
     end
     return true
-end
-
-local function remove_stage_directory(plan, stage_dir)
-    local directories = {}
-    for _, row in ipairs(plan) do
-        local parent = parent_path(row.staged)
-        while parent do
-            parent = trim_separators(parent)
-            if #parent <= #stage_dir then break end
-            directories[parent] = true
-            parent = parent_path(parent)
-        end
-    end
-    local ordered = {}
-    for directory in pairs(directories) do ordered[#ordered + 1] = directory end
-    table.sort(ordered, function(left, right) return #left > #right end)
-    for _, directory in ipairs(ordered) do os.remove(directory) end
-    os.remove(stage_dir)
 end
 
 local function prune_artifacts()
@@ -856,7 +767,9 @@ local function verify_output(path, digest)
         local channels = reaper.GetMediaSourceNumChannels(source)
         check(not in_qn and common.finite(length) and length > 0 and rate > 0 and channels > 0,
             "The rendered output does not contain readable sampled audio.")
-        return {format = common.utf8_string(reaper.GetMediaSourceType(source, "") or ""), length_seconds = length,
+        local format = common.utf8_string(reaper.GetMediaSourceType(source, "") or "")
+        check(#format <= 64, "The rendered audio format name exceeds the descriptor limit.")
+        return {format = format, length_seconds = length,
             sample_rate = rate, channels = channels}
     end)
     reaper.PCM_Source_Destroy(source)
@@ -869,12 +782,10 @@ local function verify_output(path, digest)
     return metadata
 end
 
-local function add_artifact(project, path, metadata)
-    local id = common.guid(reaper.genGuid())
-    metadata.artifact_id, metadata.path = id, path
-    metadata.expires_unix = os.time() + artifact_ttl
+local function register_artifact(project, metadata)
+    local id = metadata.artifact_id
     prune_artifacts()
-    artifacts[id] = {artifact_id = id, project_id = runtime.project_id(project), path = path,
+    artifacts[id] = {artifact_id = id, project_id = runtime.project_id(project), path = metadata.path,
         bytes = metadata.bytes, sha256 = metadata.sha256, format = metadata.format,
         sample_rate = metadata.sample_rate, channels = metadata.channels,
         frame_count = metadata.frame_count, length_seconds = metadata.length_seconds,
@@ -882,21 +793,54 @@ local function add_artifact(project, path, metadata)
     return metadata
 end
 
+local function prepare_artifact(path, metadata)
+    metadata.artifact_id, metadata.path = common.guid(reaper.genGuid()), path
+    metadata.expires_unix = os.time() + artifact_ttl
+    return metadata
+end
+
 -- Internal producer seam for offline tests and artifact export. The bridge
 -- dispatches only named entries from the returned tools table.
-common.render_add_artifact = add_artifact
+common.render_add_artifact = function(project, path, metadata)
+    return register_artifact(project, prepare_artifact(path, metadata))
+end
 common.render_worker_script = worker_script
 common.render_plan = render_plan
+common.render_find_artifact = function(project, id)
+    local artifact = artifacts[id]
+    local project_id = runtime.project_id(project)
+    if artifact then
+        if artifact.project_id == project_id and artifact.expires_unix > os.time() then return artifact end
+        return
+    end
+    -- The publisher may have committed the canonical journal before Lua
+    -- observed its final notification. Recover descriptors on demand.
+    if not runtime.store or not runtime.store.jobs then return end
+    for _, job in ipairs(runtime.store.jobs(true, 64, project_id)) do
+        if job.state == "completed" and job.session_id == runtime.session_id and type(job.render_files) == "table" then
+            for _, row in ipairs(job.render_files) do
+                if row.artifact_id == id and row.expires_unix > os.time() then
+                    register_artifact(project, row)
+                    return artifacts[id]
+                end
+            end
+        end
+    end
+end
 
 function tools.start_render(project, args)
+    check(not windows, "Managed render publication is unavailable on Windows: no reparse-safe publisher is installed.")
     common.check_revision(project, args.expected_revision, true)
     local plan = render_plan(project)
-    local executable, parent = install_dir(), project_dir(project)
+    local executable = install_dir()
+    local parent, project_name = project_dir(project)
     local ini, resources = reaper.get_ini_file(), reaper.GetResourcePath()
     check(ini and reaper.file_exists(ini), "Could not locate the current native REAPER configuration.")
     local duration = args.deadline_seconds or 600
     return runtime.start_native_job(project, {deadline_seconds = duration, read_only = true,
-        cooperative_cancel = true}, function(mcp)
+        -- The trusted producer can encode a full bounded descriptor list and
+        -- its durable journal in one turn. User Lua jobs retain their budget.
+        cooperative_cancel = true, instruction_limit = 4000000}, function(mcp)
         common.check_revision(project, args.expected_revision, true)
         local current = render_plan(project)
         check(same_plan(plan, current), "The predicted render targets changed before starting.")
@@ -904,23 +848,20 @@ function tools.start_render(project, args)
         local token = "mcp-render-" .. reaper.genGuid():gsub("[{}%-]", "")
         local snapshot = parent .. "." .. token .. ".rpp"
         local base = runtime.directory .. separator .. token
-        local launcher, status, cancel, log = base .. (windows and ".ps1" or ".sh"), base .. ".done", base .. ".cancel", base .. ".log"
+        local launcher, status, cancel, log = base .. ".sh", base .. ".done", base .. ".cancel", base .. ".log"
         local lock = base .. ".lock"
         local profile = base .. ".profile"
-        local stage_dir = native_path(lexical_path(plan.directory))
-        if stage_dir:sub(-1) ~= separator then stage_dir = stage_dir .. separator end
-        stage_dir = stage_dir .. "." .. token
-        local manifest = stage_dir .. separator .. ".mcp-render-targets-" .. token .. ".txt"
-        local publish_manifest = stage_dir .. separator .. ".mcp-render-publish-" .. token .. ".txt"
+        local transaction = base .. ".transaction"
+        local stage_dir = transaction .. "/audio"
+        local manifest = transaction .. "/targets"
+        local publisher = transaction .. "/publisher.py"
+        local publisher_launcher = transaction .. "/publisher.sh"
         check(not launcher:find('["\r\n]'), "Bridge directory contains a character unsupported by the render launcher.")
         for _, row in ipairs(plan) do
-            local relative = native_relative(row.relative)
-            check(relative ~= "" and not relative:find("[\r\n]"), "Unsupported native render path.")
-            row.staged = stage_dir .. separator .. relative
-            check(row.staged ~= manifest and row.staged ~= publish_manifest,
-                "Render target collides with a private render manifest.")
+            row.staged = stage_dir .. "/" .. row.relative
         end
-        local job = mcp.artifact_job and mcp.artifact_job.record
+        local native_job = mcp.artifact_job
+        local job = native_job and native_job.record
         local project_id = runtime.project_id(project)
         check(job and job.job_id and job.instance_id == runtime.instance_id
             and job.session_id == runtime.session_id and job.project_id == project_id,
@@ -930,11 +871,26 @@ function tools.start_render(project, args)
             session_id = runtime.session_id, project_id = project_id,
             job_id = job.job_id, created_unix_ms = os.time() * 1000,
             state = "prepared",
-            known_files = json.array({token .. (windows and ".ps1" or ".sh"), token .. ".done",
+            known_files = json.array({token .. ".sh", token .. ".done",
                 token .. ".done.tmp", token .. ".cancel", token .. ".cancel.abandon", token .. ".log",
                 token .. ".log.err", token .. ".lock", token .. ".lock.tmp", token .. ".profile"}),
         }
         local binding = worker_binding(owner)
+        local function publication_status()
+            local body = read(transaction .. "/status", 4096)
+            if body and body:sub(1, #binding) == binding then
+                return body:sub(#binding + 1):match("^(%a+)\n(.*)$")
+            end
+        end
+        local function stop_publication()
+            write(transaction .. "/cancel", "")
+            local until_time = reaper.time_precise() + 6
+            repeat
+                local state = publication_status()
+                if state and state ~= "ready" then return end
+                mcp.sleep(0.025)
+            until reaper.time_precise() >= until_time
+        end
         local function read_settlement()
             return decode_settlement(read(status, max_render_status_bytes), binding, multi and #plan or nil)
         end
@@ -952,12 +908,16 @@ function tools.start_render(project, args)
             return false
         end
         mark_owner("prepared")
-        local launch_attempted = false
+        local launch_attempted, publisher_attempted, renderer_settled = false, false, false
         local function settle()
             mark_owner("settled", {worker_stopped = true, status_seen = true,
                 worker_exit_unix_ms = os.time() * 1000})
+            renderer_settled = true
+            write(transaction .. "/release", "")
         end
+        local transaction_created, snapshot_created = false, false
         mcp.finally(function()
+            if publisher_attempted then write(transaction .. "/cancel", "") end
             if launch_attempted then
                 if not read_settlement() then
                     write(cancel, "cancel")
@@ -965,30 +925,52 @@ function tools.start_render(project, args)
                 end
                 if owner.state ~= "settled" then settle() end
             end
-            for _, path in ipairs({snapshot, snapshot .. ".stage", launcher, status, status .. ".tmp", cancel,
-                cancel .. ".abandon", log, log .. ".err", lock, lock .. ".tmp", manifest,
-                publish_manifest, stage_dir .. separator .. ".mcp-render-digests",
-                stage_dir .. separator .. ".mcp-render-digests.body"}) do os.remove(path) end
-            for _, row in ipairs(plan) do
-                os.remove(row.staged)
-                os.remove(row.staged .. ".reapeaks")
+            if snapshot_created then
+                os.remove(snapshot)
+                os.remove(snapshot .. ".stage")
             end
-            remove_stage_directory(plan, stage_dir)
+            for _, path in ipairs({launcher, status, status .. ".tmp", cancel,
+                cancel .. ".abandon", log, log .. ".err", lock, lock .. ".tmp"}) do os.remove(path) end
+            local state = publication_status()
+            if transaction_created and (not publisher_attempted or state == "committed" or state == "failed")
+                and (not launch_attempted or renderer_settled) then
+                for _, name in ipairs({"request.json", "status", "cancel", "renderer", "release", "go",
+                    "targets", "candidate.json", "publisher.py", "publisher.sh", "publisher.log"}) do
+                    os.remove(transaction .. "/" .. name)
+                end
+                os.remove(transaction)
+            end
             if not owner_exists() then os.remove(render_owner_path(token)) end
         end)
-        check(not reaper.file_exists(stage_dir) and not file_size(stage_dir),
-            "Render staging directory already exists.")
-        check(reaper.RecursiveCreateDirectory(stage_dir, 0) > 0, "Could not create a private render staging directory.")
-        for _, row in ipairs(plan) do
-            local directory = parent_path(row.staged)
-            if directory then
-                directory = trim_separators(directory)
-                if directory ~= stage_dir then
-                    check(reaper.RecursiveCreateDirectory(directory, 0) > 0,
-                        "Could not create a private render output directory.")
-                end
-            end
-        end
+        check(runtime.store.exclusive_directory(transaction), "Could not create the private render transaction directory.")
+        transaction_created = true
+        local relative = json.array()
+        for index, row in ipairs(plan) do relative[index] = row.relative end
+        local deadline = os.time() + math.ceil(duration) + 2
+        check(runtime.store.publish_private_record(transaction .. "/request.json", {
+            directory = lexical_path(plan.directory), relative = relative, token = token, binding = binding,
+            deadline = deadline, journal = runtime.store.job_path(job.instance_id, job.job_id),
+        }), "Could not prepare the private render transaction.")
+        local module_dir = debug.getinfo(1, "S").source:match("^@(.*[/\\])")
+        write(publisher, assert(loadfile(module_dir .. "mcp_reaper_render_publisher.lua"))())
+        write(publisher_launcher, "exec python3 " .. shell_quote(publisher) .. " " .. shell_quote(transaction)
+            .. " > " .. shell_quote(transaction .. "/publisher.log") .. " 2>&1\n")
+        publisher_attempted = true
+        local worker_started = reaper.ExecProcess('/bin/sh "' .. publisher_launcher .. '"', -1)
+        check(worker_started ~= nil and worker_started ~= "", "Could not start the render publication worker.")
+        local startup_deadline = reaper.time_precise() + 5
+        repeat
+            local state, detail = publication_status()
+            if state == "ready" then break end
+            check(not state, "Render output preflight failed: " .. (detail or "no settlement"))
+            if mcp.cancelled() then stop_publication(); return end
+            check(reaper.time_precise() < startup_deadline,
+                "Render output preflight did not settle. Safe publication requires Python 3.11+.")
+            mcp.sleep(0.025)
+        until false
+        if mcp.cancelled() then stop_publication(); return end
+        check(not reaper.file_exists(snapshot), "The private render snapshot already exists.")
+        snapshot_created = true
         reaper.Main_SaveProjectEx(project, snapshot, 0)
         check(file_size(snapshot), "REAPER could not save the render project snapshot.")
         local header = read(snapshot, 1024 * 1024) or ""
@@ -1002,25 +984,17 @@ function tools.start_render(project, args)
         else
             render_file = plan[1].staged
         end
-        stage_snapshot(snapshot, render_file, stage_dir)
+        stage_snapshot(snapshot, render_file, stage_dir, project_name)
         if multi then
-            local lines = {}
-            for index, row in ipairs(plan) do lines[index] = row.relative end
-            write(manifest, table.concat(lines, "\n") .. "\n")
-            local publications = {}
-            for index, row in ipairs(plan) do
-                publications[index] = row.staged .. "\t" .. row.target
-            end
-            write(publish_manifest, table.concat(publications, "\n") .. "\n")
+            write(manifest, table.concat(relative, "\n") .. "\n")
         end
         write(launcher, worker_script(executable, ini, resources, profile, snapshot,
             multi and stage_dir or plan[1].staged, plan[1].target, status, cancel,
-            log, lock, os.time() + math.ceil(duration) + 10, owner, multi and manifest or nil,
-            multi and publish_manifest or nil))
-        local command = windows and 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' or '/bin/sh "'
-        command = command .. launcher .. '"'
+            log, lock, deadline, owner, multi and manifest or nil))
+        local command = '/bin/sh "' .. launcher .. '"'
         mark_owner("launching")
         -- A failed/throwing ExecProcess can be ambiguous once asked to launch.
+        write(transaction .. "/renderer", "")
         launch_attempted = true
         local started = reaper.ExecProcess(command, -1)
         check(started ~= nil and started ~= "", "REAPER could not start the render worker.")
@@ -1030,6 +1004,7 @@ function tools.start_render(project, args)
             mcp.sleep(0.1, nil, cancel_time and "Waiting for the render worker to stop" or "Rendering in a separate REAPER process")
             if mcp.cancelled() and not cancel_time then
                 write(cancel, "cancel")
+                write(transaction .. "/cancel", "")
                 cancel_time = reaper.time_precise()
             end
             code, digests = read_settlement()
@@ -1037,8 +1012,9 @@ function tools.start_render(project, args)
                 "The render worker did not confirm cancellation within ten seconds.")
         until code
         settle()
-        if mcp.cancelled() then return end
+        if mcp.cancelled() then stop_publication(); return end
         if code ~= 0 then
+            stop_publication()
             for _, path in ipairs({log, log .. ".err"}) do
                 local diagnostic = read(path, 4096)
                 if diagnostic and diagnostic ~= "" then mcp.log(common.utf8_string(diagnostic)) end
@@ -1046,55 +1022,49 @@ function tools.start_render(project, args)
             error("The native REAPER render worker failed with status " .. code .. ".", 0)
         end
         check(#digests == #plan, "The render worker did not report every predicted output.")
-        local metadata = {}
-        for index, row in ipairs(plan) do
-            metadata[index] = verify_output(row.staged, digests[index])
-        end
-        if multi then
-            for _, row in ipairs(plan) do
-                check(not reaper.file_exists(row.target) and not file_size(row.target),
-                    "Render target appeared before publication.")
-            end
-            if mcp.cancelled() then return end
-            local output = reaper.ExecProcess(command .. " publish-list", 2000)
-            local complete = output and output:match("^0[\r\n]") ~= nil
-            if complete then
-                for index, row in ipairs(plan) do
-                    if file_size(row.target) ~= metadata[index].bytes then
-                        complete = false
-                        break
-                    end
-                end
-            end
-            if not complete or mcp.cancelled() then
-                local rollback = reaper.ExecProcess(command .. " unpublish-list", 2000)
-                if not (rollback and rollback:match("^0[\r\n]")) then
-                    mcp.log("Could not roll back every published render output in " .. stage_dir .. ".")
-                end
-                if mcp.cancelled() then return end
-                error("Could not publish every staged render without overwriting an existing file. Worker reply: "
-                    .. tostring(output), 0)
-            end
-        else
-            local output = reaper.ExecProcess(command .. " publish", 2000)
-            check(output and output:match("^0[\r\n]") and file_size(plan[1].target) == metadata[1].bytes,
-                "Could not publish the staged render without overwriting an existing file.")
-        end
         local added = json.array()
         for index, row in ipairs(plan) do
-            added[#added + 1] = add_artifact(project, row.target, metadata[index])
+            if index % 8 == 1 then
+                mcp.sleep(0)
+                if mcp.cancelled() then stop_publication(); return end
+            end
+            local verified, metadata = pcall(verify_output, row.staged, digests[index])
+            if not verified then stop_publication(); error(metadata, 0) end
+            added[index] = prepare_artifact(row.target, metadata)
         end
-        if multi then return {artifacts = added, count = #added} end
-        return {artifact = added[1]}
+        local result = multi and {artifacts = added, count = #added} or {artifact = added[1]}
+        mcp.sleep(0, nil, "Preparing the render result")
+        if mcp.cancelled() then stop_publication(); return end
+        local prepared, problem = pcall(runtime.prepare_render_result,
+            native_job, transaction .. "/candidate.json", token, result)
+        if not prepared then stop_publication(); error(problem, 0) end
+        write(transaction .. "/go", "")
+        local wait_deadline = reaper.time_precise() + math.max(0, deadline - os.time()) + 5
+        repeat
+            local state, detail = publication_status()
+            if state == "committed" or (state == "uncertain" and runtime.check_render_commit(native_job)) then
+                for _, metadata in ipairs(added) do register_artifact(project, metadata) end
+                return
+            elseif state == "failed" then
+                native_job.render_publication, job.render_transaction = nil, nil
+                if mcp.cancelled() then return end
+                error("Render publication failed: " .. detail, 0)
+            elseif state == "uncertain" then
+                error("Render publication outcome is uncertain; staging retained: " .. detail, 0)
+            end
+            if mcp.cancelled() then write(transaction .. "/cancel", "") end
+            check(reaper.time_precise() < wait_deadline,
+                "Render publication did not settle; staging retained.")
+            mcp.sleep(0.025)
+        until false
     end)
 end
 
 function tools.read_render_artifact(project, args)
     common.check_revision(project, args.expected_revision)
     local id = common.guid(args.artifact_id)
-    local artifact = artifacts[id]
-    check(artifact and artifact.expires_unix > os.time() and artifact.project_id == runtime.project_id(project),
-        "The render artifact is unavailable in this project or has expired.")
+    local artifact = common.render_find_artifact(project, id)
+    check(artifact, "The render artifact is unavailable in this project or has expired.")
     local offset, limit = args.offset_bytes or 0, args.limit_bytes or 65536
     check(common.integer(offset, 0, artifact.bytes) and common.integer(limit, 1, 65536), "Invalid artifact byte range.")
     local file = io.open(artifact.path, "rb")

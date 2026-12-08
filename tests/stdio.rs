@@ -2,6 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -646,6 +648,50 @@ fn track_schemas_route_calls_and_guard_writes() {
         );
     }
     assert!(fs::read_dir(spool).unwrap().next().is_none());
+}
+
+#[test]
+fn accepts_old_bridge_render_previews_without_completeness_fields() {
+    let temp = TemporaryDirectory::new();
+    let spool = temp.0.join("spool");
+    let legacy = json!({
+        "revision": "revision-1", "targets": ["/output/tone.wav"],
+        "settings": {
+            "settings_mask": 0, "bounds_flag": 0, "channels": 1, "sample_rate": 44100,
+            "start_seconds": 0, "end_seconds": 1, "tail_flags": 0, "tail_ms": 0,
+            "dither_flags": 0, "normalize_flags": 0, "normalize_target": 0, "brickwall_limit": 0,
+            "directory": "/output", "pattern": "tone", "format": "evaw", "secondary_format": ""
+        }
+    });
+    let get = json!({});
+    let set = json!({"settings": {"pattern": "tone"}, "expected_revision": "revision-1"});
+    thread::scope(|scope| {
+        let responder = scope.spawn(|| {
+            for (tool, arguments) in [("get_render_settings", &get), ("set_render_settings", &set)]
+            {
+                reply_to_request(
+                    &spool,
+                    &format!(
+                        "v013_json\n{}\n",
+                        json!({"tool": tool, "arguments": arguments})
+                    ),
+                    &legacy.to_string(),
+                );
+            }
+        });
+        let replies = run_server(
+            &spool,
+            "3000",
+            &[
+                tool_call(1, "get_render_settings", &get),
+                tool_call(2, "set_render_settings", &set),
+            ],
+        );
+        responder.join().unwrap();
+        for reply in replies {
+            assert_eq!(reply["result"]["structuredContent"], legacy, "{reply}");
+        }
+    });
 }
 
 #[test]
@@ -2333,14 +2379,17 @@ fn refresh_fixture_heartbeat(spool: &Path, instance_id: &str, session_id: &str) 
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis();
+    let manifest = spool.join("instances").join(format!("{instance_id}.json"));
+    let temporary = manifest.with_extension("heartbeat");
     write_fixture_json(
-        &spool.join("instances").join(format!("{instance_id}.json")),
+        &temporary,
         &json!({
             "instance_id": instance_id, "session_id": session_id,
             "heartbeat_unix_ms": heartbeat, "reaper_version": "7.86",
             "bridge_version": "0.1.5"
         }),
     );
+    fs::rename(temporary, manifest).unwrap();
     heartbeat
 }
 
@@ -2425,10 +2474,19 @@ fn get_job_request(job_id: &str) -> String {
 
 #[cfg(unix)]
 fn reply_live_projects(destination: &Path, instance_id: &str, session_id: &str, project_id: &str) {
-    reply_to_request(
-        destination,
-        "v013_json\n{\"tool\":\"list_projects\",\"arguments\":{}}\n",
-        &json!({
+    let (request, response) = live_projects_fixture_reply(instance_id, session_id, project_id);
+    reply_to_request(destination, &request, &response);
+}
+
+#[cfg(unix)]
+fn live_projects_fixture_reply(
+    instance_id: &str,
+    session_id: &str,
+    project_id: &str,
+) -> (String, String) {
+    (
+        "v013_json\n{\"tool\":\"list_projects\",\"arguments\":{}}\n".into(),
+        json!({
             "instance_id": instance_id, "session_id": session_id,
             "projects": [{
                 "project_id": project_id, "index": 0, "active": true,
@@ -2436,7 +2494,7 @@ fn reply_live_projects(destination: &Path, instance_id: &str, session_id: &str, 
             }]
         })
         .to_string(),
-    );
+    )
 }
 
 #[cfg(unix)]
@@ -2449,38 +2507,42 @@ fn read_job_views(
     let job_id = job["job_id"].as_str().unwrap();
     let mut summary = job.clone();
     summary.as_object_mut().unwrap().remove("values");
-    let replies = thread::scope(|scope| {
-        scope.spawn(|| {
-            for (request, response) in [
-                (get_job_request(job_id), json!({"job": job})),
-                (
-                    format!(
-                        "v013_json\n{}\n",
-                        json!({"tool": "list_jobs", "arguments": {}})
-                    ),
-                    json!({"jobs": [summary]}),
-                ),
-            ] {
-                reply_to_request(destination, &request, &response.to_string());
-                if verify_project {
-                    reply_live_projects(
-                        destination,
-                        job["instance_id"].as_str().unwrap(),
-                        job["session_id"].as_str().unwrap(),
-                        job["project_id"].as_str().unwrap(),
-                    );
-                }
-            }
-        });
-        run_server(
-            spool,
-            "3000",
-            &[
-                tool_call(1, "get_job", &get_job_arguments(job_id)),
-                tool_call(2, "list_jobs", &json!({})),
-            ],
+    let heartbeat = verify_project.then(|| {
+        (
+            job["instance_id"].as_str().unwrap(),
+            job["session_id"].as_str().unwrap(),
         )
     });
+    let mut protocol = Vec::new();
+    for (request, response) in [
+        (get_job_request(job_id), json!({"job": job})),
+        (
+            format!(
+                "v013_json\n{}\n",
+                json!({"tool": "list_jobs", "arguments": {}})
+            ),
+            json!({"jobs": [summary]}),
+        ),
+    ] {
+        protocol.push((request, response.to_string()));
+        if let Some((instance, session)) = heartbeat {
+            protocol.push(live_projects_fixture_reply(
+                instance,
+                session,
+                job["project_id"].as_str().unwrap(),
+            ));
+        }
+    }
+    let replies = run_artifact_fixture_requests(
+        spool,
+        destination,
+        heartbeat,
+        &protocol,
+        &[
+            tool_call(1, "get_job", &get_job_arguments(job_id)),
+            tool_call(2, "list_jobs", &json!({})),
+        ],
+    );
     for reply in &replies {
         assert!(reply["result"].get("isError").is_none(), "{reply}");
     }
@@ -2489,6 +2551,63 @@ fn read_job_views(
         replies[0]["result"]["structuredContent"]["job"].clone(),
         replies[1]["result"]["structuredContent"]["jobs"][0].clone(),
     ]
+}
+
+#[cfg(unix)]
+fn run_artifact_fixture_requests(
+    spool: &Path,
+    destination: &Path,
+    heartbeat: Option<(&str, &str)>,
+    protocol: &[(String, String)],
+    inputs: &[Value],
+) -> Vec<Value> {
+    let finished = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let heartbeat = heartbeat.map(|(instance, session)| {
+            refresh_fixture_heartbeat(spool, instance, session);
+            scope.spawn(move || {
+                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    stopped.recv_timeout(Duration::from_secs(1))
+                {
+                    refresh_fixture_heartbeat(spool, instance, session);
+                }
+            })
+        });
+        let responder = scope.spawn(|| {
+            for (request, response) in protocol {
+                // Verification/commit can sync several files between RPCs.
+                // The bridge's real timeout starts when it publishes each
+                // request; the emulator must stay available through that call.
+                assert!(
+                    send_bridge_response_while(
+                        destination,
+                        request,
+                        &format!("ok\n{response}"),
+                        || !finished.load(Ordering::Acquire)
+                    ),
+                    "missing request {request:?} in {}",
+                    destination.display()
+                );
+            }
+        });
+        let replies = std::panic::catch_unwind(|| run_server(spool, "3000", inputs));
+        finished.store(true, Ordering::Release);
+        drop(stop);
+        if let Some(heartbeat) = heartbeat {
+            heartbeat.join().unwrap();
+        }
+        if let Err(failure) = responder.join() {
+            eprintln!("Server replies: {replies:#?}\nRegistry:");
+            for entry in fs::read_dir(spool.join("instances")).unwrap().flatten() {
+                if let Ok(record) = fs::read_to_string(entry.path()) {
+                    eprintln!("{}: {record}", entry.path().display());
+                }
+            }
+            std::panic::resume_unwind(failure);
+        }
+        replies.unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+    })
 }
 
 #[cfg(unix)]
@@ -2682,23 +2801,18 @@ fn open_fixture_lease(fixture: &ArtifactJobFixture) -> Value {
         "target": {"instance_id": fixture.instance_id, "project_id": fixture.project_id},
         "expected_session_id": fixture.session_id, "artifact_id": fixture.artifact_id
     });
-    let replies = thread::scope(|scope| {
-        scope.spawn(|| {
-            for _ in 0..2 {
-                reply_live_projects(
-                    &destination,
-                    &fixture.instance_id,
-                    &fixture.session_id,
-                    &fixture.project_id,
-                );
-            }
-        });
-        run_server(
-            &fixture.spool,
-            "3000",
-            &[tool_call(1, "open_artifact", &arguments)],
-        )
-    });
+    let project = live_projects_fixture_reply(
+        &fixture.instance_id,
+        &fixture.session_id,
+        &fixture.project_id,
+    );
+    let replies = run_artifact_fixture_requests(
+        &fixture.spool,
+        &destination,
+        Some((&fixture.instance_id, &fixture.session_id)),
+        &[project.clone(), project],
+        &[tool_call(1, "open_artifact", &arguments)],
+    );
     let result = &replies[0]["result"];
     assert!(result.get("isError").is_none(), "{result}");
     assert_eq!(
@@ -4008,7 +4122,21 @@ fn reply_to_request(spool: &Path, expected: &str, body: &str) {
 
 fn send_bridge_response(spool: &Path, expected: &str, response: &str) {
     let started = Instant::now();
-    loop {
+    assert!(
+        send_bridge_response_while(spool, expected, response, || started.elapsed()
+            < Duration::from_secs(3)),
+        "missing request {expected:?} in {}",
+        spool.display()
+    );
+}
+
+fn send_bridge_response_while(
+    spool: &Path,
+    expected: &str,
+    response: &str,
+    waiting: impl Fn() -> bool,
+) -> bool {
+    while waiting() {
         if let Ok(files) = fs::read_dir(spool) {
             for file in files {
                 let path = file.unwrap().path();
@@ -4020,16 +4148,13 @@ fn send_bridge_response(spool: &Path, expected: &str, response: &str) {
                     fs::rename(path.with_extension("reply"), path.with_extension("res")).unwrap();
                     // The client may consume the response and remove the claim first.
                     let _ = fs::remove_file(claimed);
-                    return;
+                    return true;
                 }
             }
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(3),
-            "missing request"
-        );
         thread::sleep(Duration::from_millis(5));
     }
+    false
 }
 
 struct TemporaryDirectory(PathBuf);

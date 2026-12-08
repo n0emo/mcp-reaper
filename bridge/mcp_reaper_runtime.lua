@@ -700,6 +700,9 @@ local function valid_artifact_id(value)
 end
 
 write_job = function(job)
+    -- The render publisher becomes the sole writer once the candidate is
+    -- staged. A cancellation or bridge reload must not overwrite its commit.
+    if job.render_publication then return false end
     local record = job.record
     record.updated_unix_ms = os.time() * 1000
     local ok, written = pcall(store.write_job, record)
@@ -848,6 +851,35 @@ function runtime.start_native_job(pointer, args, callback)
     return admit(project, args, {n = 0}, function(api) return function() return callback(api) end end)
 end
 
+function runtime.prepare_render_result(job, candidate_path, token, result)
+    local values = wire.encode(table.pack(result), function()
+        error("A render result cannot contain native handles.")
+    end)
+    local candidate = {}
+    for key, value in pairs(job.record) do candidate[key] = value end
+    candidate.state, candidate.persistence_phase = "completed", "terminal"
+    candidate.updated_unix_ms, candidate.values = os.time() * 1000, values
+    candidate.render_transaction = token
+    candidate.render_files = result.artifacts or json.array({result.artifact})
+    check(store.publish_private_record(candidate_path, candidate),
+        "Could not prepare the durable render result.")
+    job.record.render_transaction = token
+    check(write_job(job), "Could not record ownership of render publication.")
+    local path = store.job_path(candidate.instance_id, candidate.job_id)
+    job.render_publication = {path = path, token = token, candidate = candidate}
+end
+
+function runtime.check_render_commit(job)
+    local publication = job.render_publication
+    if not publication then return end
+    local record = store.read_private_record(publication.path)
+    if record and record.render_transaction == publication.token and record.state == "completed"
+        and record.job_id == job.record.job_id and record.session_id == job.record.session_id
+        and record.project_id == job.record.project_id then
+        return publication.candidate
+    end
+end
+
 function handlers.start_lua_job(args, target)
     options(args, job_options)
     local name = source_name(args)
@@ -931,6 +963,20 @@ end
 
 local function finish(job, state, failure, values, primary_error)
     local record = job.record
+    if job.render_publication then
+        local committed = runtime.check_render_commit(job)
+        if committed then
+            state, failure, values = "completed", nil, committed.values
+        else
+            -- There is no worker settlement proof. Keep the journal and
+            -- staging available to the publisher and to recovery readers.
+            job.finishing = true
+            for index = #job.finalizers, 1, -1 do pcall(job.finalizers[index]) end
+            pcall(coroutine.close, job.thread)
+            live_jobs[record.job_id] = nil
+            return
+        end
+    end
     if job.finalized then
         job.persistence_pending = true
         if write_job(job) then
@@ -972,6 +1018,10 @@ local function finish(job, state, failure, values, primary_error)
     record.state, record.error, record.values = state, failure, values
     record.persistence_phase = "terminal"
     job.finalized = true
+    if job.render_publication then
+        live_jobs[record.job_id], terminal_retry[record.job_id] = nil, nil
+        return
+    end
     -- Mark the terminal state unacknowledged *before* the potentially yielding
     -- write. Public reads keep projecting the last durable snapshot while this
     -- is true; forget/cancel cannot race the acknowledgement window.
@@ -1092,7 +1142,10 @@ local function advance(job, now)
             job.wait_ticket = returned[2].ticket
             write_job(job)
         elseif coroutine.status(job.thread) == "dead" then
-            if job.cancel_state then
+            if job.render_publication then
+                finish(job, "failed", "Render publication did not confirm a durable result.")
+                return
+            elseif job.cancel_state then
                 finish(job, job.cancel_state, job.cancel_error)
                 return
             end
@@ -1110,7 +1163,15 @@ local function advance(job, now)
                 finish(job, "failed", diagnostic(encoded))
             end
         else
-            write_job(job)
+            -- Sleeping cooperative jobs frequently yield without changing any
+            -- public state. Avoid touching the spool on every such tick.
+            if not job.durable_public or record.state ~= job.durable_public.state
+                or record.progress ~= job.durable_public.progress
+                or record.message ~= job.durable_public.message
+                or record.log ~= job.durable_public.log
+                or record.log_truncated ~= job.durable_public.log_truncated then
+                write_job(job)
+            end
         end
     end
     local ok, problem

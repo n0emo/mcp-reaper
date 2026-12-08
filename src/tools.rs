@@ -111,12 +111,8 @@ const LEGACY_TOOLS: [LegacyTool; 4] = [
     LegacyTool::CreateMidiNotes,
 ];
 
-pub(crate) fn maintain_artifacts(bridge: &Bridge) {
-    schema::maintain_artifacts(bridge);
-}
-
-pub(crate) fn maintain_artifacts_at_force(root: &std::path::Path) {
-    schema::maintain_artifacts_at_force(root);
+pub(crate) fn maintain_artifacts_with_cursor(root: &std::path::Path, cursor: &mut usize) {
+    schema::maintain_artifacts_with_cursor(root, cursor);
 }
 
 pub fn list() -> Vec<Value> {

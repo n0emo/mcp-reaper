@@ -427,18 +427,17 @@ local function collect_apis(help, ext, manifest)
         local qualified = namespace .. "." .. name
         local adapter = runtime.api_adapter(namespace, name)
         local installed = help and help.entries[qualified]
-        local bundled = not installed and reference and reference.entries[qualified] or nil
+        local stock = reference and reference.entries[qualified] or nil
+        local bundled = not installed and stock or nil
         local documented = installed or bundled
         local provider = namespace == "reaper" and classify(name, ext, documented)
             or supported_namespaces[namespace] and "reaper" or "unknown"
         local supplied = manifest.entries[qualified]
         local metadata = supplied and supplied.metadata
         if adapter and provider == "unknown" then provider = adapter.provider end
-        -- Generated REAPER help, local or bundled, documents stock symbols. It is
-        -- evidence for a built-in provider even when the running build omits the
-        -- hand-maintained naming list above. A recognized extension prefix still
-        -- wins, and manifest declarations only name a provider for custom modules.
-        if documented and provider == "unknown" then provider = "reaper" end
+        -- Local REAPER-generated help also includes plug-in exports. Only the
+        -- bundled stock catalog can extend the explicit built-in naming list.
+        if stock and provider == "unknown" then provider = "reaper" end
         if supplied and provider == "unknown" then provider = supplied.module.id end
         local provenance = installed and help.provenance or bundled and bundled.provenance or runtime_provenance
         local row = {namespace = namespace, name = name, provider = provider, available = available,

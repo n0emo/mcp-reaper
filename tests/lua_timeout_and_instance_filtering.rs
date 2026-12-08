@@ -259,6 +259,9 @@ fn discovery_bounds_process_probes_for_a_large_registry() {
         let id = format!("{index:032x}");
         let directory = instances.join(&id);
         private_directory(&directory);
+        // Future-dated empty registrations are ineligible. A retained tree
+        // still needs real owner-process evidence before maintenance acts.
+        private_directory(&directory.join("jobs"));
         let path = instances.join(format!("{id}.json"));
         fs::write(
             &path,
@@ -302,9 +305,9 @@ fn discovery_bounds_process_probes_for_a_large_registry() {
     let probes = fs::read_to_string(&log)
         .map(|log| log.lines().count())
         .unwrap_or(0);
-    assert_eq!(
-        probes, 32,
-        "a large registry must use the bounded, rotating probe window"
+    assert!(
+        (1..=32).contains(&probes),
+        "maintenance must probe retained owners within the count/time budgets, got {probes}"
     );
     assert_eq!(
         replies[0]["result"]["structuredContent"]["instances"],

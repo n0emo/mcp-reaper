@@ -1042,6 +1042,12 @@ fn cap_pinned_old_deadlines_cannot_starve_a_new_eligible_job() {
 fn compiled_collector_manifest_only_orphan_uses_external_first_seen() {
     let root = Root::new("compiled-manifest-orphan");
     write_registry_identity(&root, DEAD_INSTANCE, DEAD_SESSION);
+    // Empty stale registrations are deliberately skipped. This fixture needs
+    // a fresh registration whose process identity can be disproved.
+    let path = root.registry(DEAD_INSTANCE);
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["heartbeat_unix_ms"] = json!(current_unix_ms());
+    write_json(&path, &manifest);
     let malformed = "a".repeat(32);
     let foreign = "b".repeat(32);
     private_directory(&root.instances());
@@ -1493,7 +1499,16 @@ fn compiled_render_collection_checks_real_v2_proof_and_preflights_every_private_
     private_file(&project, b"outside project");
     private_file(&resource, b"outside profile resource");
     private_file(&configuration, b"fixture ini");
-    private_file(&executable, b"#!/bin/sh\nsleep 1\nexit 19\n");
+    private_file(
+        &executable,
+        br#"#!/bin/sh
+for attempt in $(seq 1 200); do
+    if [ -f "$RENDER_TEST_LOCK" ]; then exit 19; fi
+    sleep 0.02
+done
+exit 20
+"#,
+    );
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
 
     let prepared = Root::new("render-prepared");
@@ -1526,6 +1541,7 @@ fn compiled_render_collection_checks_real_v2_proof_and_preflights_every_private_
     let mut launcher_process = TestChild(
         Command::new("/bin/sh")
             .arg(&launcher)
+            .env("RENDER_TEST_LOCK", &lock)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1535,7 +1551,11 @@ fn compiled_render_collection_checks_real_v2_proof_and_preflights_every_private_
     wait_owned(&mut launcher_process, Duration::from_secs(8));
     let actual_status = fs::read(&status).unwrap();
     let actual_lock = fs::read(&lock).unwrap();
-    assert!(actual_status.ends_with(b"\nexit_code=19\nsha256=\n"));
+    assert!(
+        actual_status.ends_with(b"\nexit_code=19\nsha256=\n"),
+        "unexpected test-owned render status: {}",
+        String::from_utf8_lossy(&actual_status)
+    );
 
     let held = fs::File::open(&lock).unwrap();
     assert_eq!(

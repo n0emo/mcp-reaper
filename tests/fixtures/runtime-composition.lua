@@ -195,6 +195,9 @@ reaper.atexit(cleanup)
 if mode == "standalone" and reaper.set_action_options then reaper.set_action_options(6) end
 local function loop()
     ticks = ticks + 1
+    if mode == "standalone" and lifecycle == "cancel" then
+        reaper.SetExtState("mcp-composition", "standalone-ticks", tostring(ticks), false)
+    end
     if initialized then
         gfx.set(0, 1, 0, 1)
         gfx.rect(0, 0, 8 + ticks, 8 + ticks)

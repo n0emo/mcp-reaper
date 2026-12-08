@@ -21,7 +21,6 @@ local function file_exists(path)
 end
 host.GetResourcePath = function() return workspace .. "/resources" end
 host.RecursiveCreateDirectory = function(path)
-    if mode == "render-prepared" then error("simulated stop before launch", 0) end
     assert(os.execute("umask 077; mkdir -p -- '" .. path:gsub("'", "'\\''") .. "'"))
     return 1
 end
@@ -130,7 +129,19 @@ elseif mode:match("^render") then
     host.get_ini_file = function() return workspace .. "/reaper.ini" end
     host.genGuid = function() return "{ABCDEF12-ABCD-EF12-ABCD-EF1234567890}" end
     host.Main_SaveProjectEx = function(_, snapshot) write(snapshot, '\n  RENDER_FILE "output.wav"\n') end
-    host.ExecProcess = function() return "fixture will run the generated script" end
+    local token = "mcp-render-ABCDEF12ABCDEF12ABCDEF1234567890"
+    local transaction = store.directory .. "/" .. token .. ".transaction"
+    if mode == "render-prepared" then
+        store.exclusive_directory = function() error("simulated stop before launch", 0) end
+    end
+    host.ExecProcess = function(command)
+        if command:find("publisher.sh", 1, true) then
+            write(transaction .. "/status", "version=2\ntoken=" .. token
+                .. "\ninstance_id=" .. instance .. "\nsession_id=" .. session
+                .. "\nproject_id=" .. project_id .. "\njob_id=" .. instance .. "-" .. ("b"):rep(32) .. "\nready\n")
+        end
+        return "fixture will run the generated script"
+    end
     local runtime = {
         directory = store.directory, store = store, instance_id = instance, session_id = session,
         project_id = function() return project_id end,
@@ -149,11 +160,20 @@ elseif mode:match("^render") then
     local tools = assert(loadfile(H.bridge .. "mcp_reaper_render.lua"))(json, check, {
         check_revision = function() end, utf8_string = tostring,
     }, {absolute_path = function(path) return path end}, runtime)
-    local ok, problem = coroutine.resume(tools.start_render(project.pointer, {deadline_seconds = 3}))
+    -- The Rust collector test launches the generated renderer after a
+    -- separate compiled maintenance pass. Renderer settlement has its own
+    -- bounded child watchdog in the test.
+    local ok, problem = coroutine.resume(tools.start_render(project.pointer, {deadline_seconds = 20}))
     if mode == "render-prepared" then
         check(not ok and problem == "simulated stop before launch", tostring(problem))
     else
         check(ok, tostring(problem))
+        -- This fixture exercises collection of the renderer's v2 owner
+        -- records, without a real publication worker or unresolved staging.
+        for _, name in ipairs({"request.json", "publisher.py", "publisher.sh", "status", "renderer"}) do
+            assert(os.remove(transaction .. "/" .. name))
+        end
+        assert(os.remove(transaction))
     end
 else
     error("unknown fixture mode")

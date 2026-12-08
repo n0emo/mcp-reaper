@@ -1,4 +1,4 @@
-local root, workspace, platform, manifest, publish_manifest, stage, target = ...
+local root, workspace, platform, manifest, stage, target = ...
 local sep = platform == "windows" and "\\" or "/"
 -- Generate the Windows launcher even on Unix.
 package.config = sep
@@ -24,6 +24,6 @@ write(base .. (platform == "windows" and ".ps1" or ".sh"),
     common.render_worker_script(workspace .. "/reaper", workspace .. "/reaper.ini",
         workspace .. "/resources", base .. ".profile", workspace .. "/project/." .. token .. ".rpp",
         stage, target, base .. ".done", base .. ".cancel", base .. ".log", base .. ".lock",
-        os.time() + 20, owner, manifest, publish_manifest))
+        os.time() + 20, owner, manifest))
 print("ready")
 io.stdout:flush()

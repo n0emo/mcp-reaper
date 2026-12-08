@@ -182,6 +182,18 @@ H.case("a Linux version suffix still matches a generated help page", function()
     H.check(not value.documentation:find("&amp;", 1, true), "local-help documentation was not entity-decoded")
 end)
 
+H.case("installed help documents custom exports without attributing them to REAPER", function()
+    local declaration = '<a name="AlienExtension_Read"><hr></a>\n'
+        .. '<div class="l_func"><span>Lua: </span><code><i>integer</i> reaper.AlienExtension_Read()</code></div>'
+        .. 'Read a value from the extension.<br><br>'
+    local handlers = environment({help = help_page(declaration), exports = {AlienExtension_Read = function() end}})
+    handlers.refresh_api_inventory({})
+    local value = api(handlers, "AlienExtension_Read")
+    H.check(value.provider == "unknown" and value.available, "local help attributed a third-party export to stock REAPER")
+    H.check(value.signature == "integer reaper.AlienExtension_Read()" and value.provenance.source == "local_help",
+        "local help no longer documents a third-party export")
+end)
+
 H.case("wrong-build, oversized declarations and stale help never replace the catalog", function()
     local handlers = environment()
     handlers.refresh_api_inventory({})

@@ -63,12 +63,13 @@ There is no live liveness probe in this path and no per-instance timeout wait.
 The reported approximately 12-second first discovery was not the manifest read.
 The server's startup artifact-maintenance pass walked the registry and spawned a
 POSIX `ps` process-identity probe for every historical manifest before the first
-tool request was handled. That pass now skips registrations that the artifact
-store cannot act on: non-32-hex IDs and stopped or expired instances with no
-retained artifact, worker, job or retired-generation tree. Remaining probes are
-bounded to 32 per pass and the window rotates across passes, so a large registry
-cannot stall the first tool call. Registrations with retained state still
-receive the same authoritative probe before cleanup. Empty historical
+tool request was handled. Maintenance now starts in a background thread and
+uses the same heartbeat rule as discovery to skip stale or far-future instances
+with no retained state. Each pass rotates through at most 32 candidates, uses a
+250 ms probe budget, and bounds each POSIX `ps` to 50 ms. A timed-out probe is
+terminated and reaped; it remains unknown and cannot authorize cleanup.
+Registrations with retained state continue to need authoritative evidence.
+Empty historical
 registrations remain in place and are hidden by the default stale filter instead
 of being deleted. The focused stdio regression replaces `ps` with a marker script
 and asserts that an empty historical registry starts no liveness probe, creates

@@ -21,10 +21,9 @@ are preserved in the predicted target paths and in the produced artifacts.
 The output directory and every target path may contain spaces and non-ASCII
 characters.
 
-Other native wildcard forms such as `$track`, `$project` and wildcard
-subdirectories are handled the same way. The bridge asks REAPER for its
-predicted `RENDER_TARGETS` list instead of interpreting the wildcard syntax
-itself.
+Other native forms such as `$track`, `$project` and relative subdirectories
+use REAPER's predicted `RENDER_TARGETS` list. The temporary snapshot preserves
+the original basename for `$project` in the render pattern.
 
 ## Result shape
 
@@ -53,45 +52,48 @@ entries for one hour.
 
 ## Staging and publication
 
-- The project snapshot is saved beside the saved project. Its `RENDER_FILE` is
-  redirected into a private hidden staging directory inside the configured
-  output directory, named `.mcp-render-<token>`. The wildcard pattern is left
-  unchanged, so REAPER creates the same relative names beneath that directory.
-- All predicted targets are checked before the worker starts. The job fails if
-  any target already exists, if two targets collide, if a target would escape
-  the configured render directory, or if more than 1024 outputs or 512 KiB of
-  target paths are predicted.
-- The worker verifies every staged file is nonempty and computes one SHA-256
-  digest per output before the bridge starts publication.
-- POSIX publication hard-links each staged file to its target without
-  overwriting. If a later link fails, links already created by this job are
-  removed after checking that they still name the staged inode.
-- Windows multi-output publication copies each staged file with an
-  overwrite-refusing operation. Rollback removes a copied target only when its
-  digest still matches the staged file.
-- Cancellation before publication removes the staging directory. Cancellation
-  during publication stops at the next file, rolls back files created by this
-  job when possible, and reports a cancelled job.
-- The existing single-output path keeps its original hard-link/`Move`
-  publication behavior.
+- The project snapshot is saved beside the original to preserve relative media
+  references. Audio is rendered into an owned staging tree in the private spool.
+- Before launching REAPER, the publisher opens the absolute output directory
+  and its ancestors and opens or creates target parents without following
+  symlinks. Use a real directory path. The publisher holds these directory
+  identities and refuses existing names, including links and special files.
+- The bridge independently decodes the staged audio and prepares the complete
+  wire result and artifact IDs before any output can be published. In a separate
+  process, the publisher copies and rehashes staged audio, creates no-overwrite
+  hard links in the verified destination directories, and installs the durable
+  completed job journal. A reconnecting MCP client can query the same job ID.
+- A cancellation, timeout, late collision, or failure to commit the journal
+  rolls back entries actually linked by the current publisher. Rollback checks
+  file identity and preserves another writer's destination, even if the bytes
+  match. It retains staging when it cannot prove rollback.
 
 Multi-file publication is not atomic as a set. Preflight and no-overwrite
 publication prevent an existing user file from being replaced, but a process
 crash in the middle of publication can leave some of this job's outputs
-published and others unpublished. A crash can also leave a hidden
-`.mcp-render-<token>` staging directory in the output directory. Its name makes
-it unambiguous; the bridge does not scan arbitrary output directories after a
-crash, so remove it manually if a failed process never finalized.
+published and others unpublished. Unsettled transactions can retain
+`mcp-render-<token>.transaction` in the private bridge spool and
+`.mcp-render-<token>` copy directories next to outputs. The job journal and
+transaction status provide evidence for reconciliation; compare the output
+files before retrying a crashed or unreachable job.
 
 ## Limits and compatibility
 
 `get_render_settings` and `set_render_settings` report up to 1024 predicted
 target paths and up to 512 KiB of target path text. `target_count` is the total
 native target count and `targets_truncated` is true only when those response
-bounds omit paths. The 107-region example is reported in full. `start_render`
-requires the complete list to fit the same limits and fails before rendering
-otherwise.
+bounds omit paths. The preview fields are absent on older bridge versions; in
+their absence the returned path list makes no completeness guarantee.
+`start_render` requires at most **128 outputs and 64 KiB of absolute target
+path text** so that every artifact fits in the job result. It refuses larger
+plans before starting REAPER. The 107-region example is reported in full.
 
-The Windows worker requires PowerShell. POSIX publication requires a target
-filesystem that supports hard links. Windows multi-output publication copies
-instead of moving so rollback can compare staged and published bytes.
+POSIX managed rendering requires Python 3.11+ with descriptor-relative
+filesystem support, and an output filesystem that supports hard links and
+directory synchronization. Windows `start_render` is unavailable until a
+publisher can bind Windows directory and file identities across reparse points.
+Settings and the artifact read contract are unchanged on that platform.
+
+Upgrade the server and bridge together when moving from releases with closed
+schemas that predate the new preview fields. The current server also accepts
+render previews from older bridges that omit them.

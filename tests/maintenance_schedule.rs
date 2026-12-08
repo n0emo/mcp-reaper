@@ -12,6 +12,8 @@ mod artifacts;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -141,6 +143,95 @@ fn seed_artifact(root: &TestRoot, base_ms: u64, retire: bool) -> String {
 fn readiness(root: &TestRoot, artifact_id: &str) -> Value {
     let bytes = fs::read(root.artifact_directory(artifact_id).join("record.json")).unwrap();
     serde_json::from_slice(&bytes).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn first_discovery_and_shutdown_stay_bounded_during_stalled_process_probes() {
+    let root = TestRoot::new("stalled-ps");
+    root.write_manifest();
+    let artifact = seed_artifact(&root, now_ms(), false);
+    let registry = root.path().join("instances");
+    let fake = root.path().join("ps");
+    let trace = root.path().join("ps-invocations");
+    fs::write(
+        &fake,
+        "#!/bin/sh\nprintf '%s %s\\n' \"$$\" \"$2\" >> \"$PS_TRACE\"\nexec /bin/sleep 30\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    for index in 1..=36 {
+        let id = if index == 36 {
+            INSTANCE.to_owned()
+        } else {
+            format!("{index:032x}")
+        };
+        let manifest = registry.join(format!("{id}.json"));
+        fs::write(&manifest, json!({
+            "instance_id": id, "session_id": SESSION, "reaper_version": "fixture",
+            "bridge_version": "fixture", "heartbeat_unix_ms": now_ms() + 60_000,
+            "process_id": index.to_string(), "process_start": "fixture", "process_start_kind": "posix-ps-start",
+        }).to_string()).unwrap();
+        fs::set_permissions(&manifest, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mcp-reaper"))
+        .args(["--bridge-dir", root.path().to_str().unwrap()])
+        .env("PATH", root.path())
+        .env("PS_TRACE", &trace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take();
+    let mut server = IdleServer {
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        child,
+        stdin,
+    };
+    let wait = std::time::Instant::now() + Duration::from_secs(1);
+    while !trace.exists() {
+        assert!(
+            std::time::Instant::now() < wait,
+            "retained owner was never probed"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    writeln!(server.stdin.as_mut().unwrap(),
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"list_instances","arguments":{{}}}}}}"#).unwrap();
+    let mut ready = libc::pollfd {
+        fd: server.stdout.get_ref().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    assert_eq!(
+        unsafe { libc::poll(&mut ready, 1, 500) },
+        1,
+        "first discovery stalled"
+    );
+    let mut line = String::new();
+    server.stdout.read_line(&mut line).unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["result"]["structuredContent"]["instances"], json!([]));
+    drop(server.stdin.take());
+    let wait = std::time::Instant::now() + Duration::from_secs(1);
+    while server.child.try_wait().unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < wait,
+            "stdio shutdown waited for stalled ps"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    let probes = fs::read_to_string(trace).unwrap();
+    let (pid, requested) = probes.trim_end().split_once(' ').unwrap();
+    assert_eq!(
+        requested, "36",
+        "empty future-dated registrations were probed: {probes}"
+    );
+    assert!(
+        !Path::new("/proc").join(pid).exists(),
+        "stalled probe was not reaped"
+    );
+    assert_eq!(readiness(&root, &artifact)["state"], "ready");
 }
 
 struct IdleServer {

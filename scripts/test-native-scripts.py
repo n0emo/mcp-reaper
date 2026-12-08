@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
+from unittest.mock import Mock
 import uuid
 
 
@@ -329,6 +331,70 @@ def stop_composition(mcp, project, route, action):
         execute(mcp, project, "reaper.Main_OnCommand(args[1], 0)", [value("integer", str(action["command_id"]))])
 
 
+def standalone_stop_result(observe_live, control_kept_running, release_and_verify):
+    """Classify only a live, cleanly releasable action with a matching control."""
+    observe_live()
+    assert control_kept_running(), "Standalone toggle stopped the control but the tested action did not finalize."
+    observe_live()
+    release_and_verify()
+    return "blocked"
+
+
+def standalone_tick(mcp, project, key):
+    response = execute(mcp, project, "return reaper.GetExtState('mcp-composition', args[1])",
+                       [value("string", key)])
+    return response["values"][0]["value"]
+
+
+def standalone_control(mcp, project, control_path, evidence):
+    """Try the same toggle with only defer/atexit, independent of the payload."""
+    control_path.write_text("""
+        local section = 'mcp-composition'
+        if reaper.GetExtState(section, 'control-ticks') ~= '' then return end
+        if reaper.set_action_options then reaper.set_action_options(6) end
+        reaper.atexit(function() reaper.SetExtState(section, 'control-exit', 'observed', false) end)
+        local ticks = 0
+        local function loop()
+            ticks = ticks + 1
+            reaper.SetExtState(section, 'control-ticks', tostring(ticks), false)
+            if reaper.GetExtState(section, 'control-release') == '' then reaper.defer(loop) end
+        end
+        reaper.defer(loop)
+    """, encoding="utf-8")
+    command, = execute(mcp, project, """
+        local command = reaper.AddRemoveReaScript(true, 0, args[1], true)
+        assert(command > 0)
+        reaper.Main_OnCommand(command, 0)
+        return command
+    """, [value("string", str(control_path))])["values"]
+    before = int(until(lambda: standalone_tick(mcp, project, "control-ticks"), timeout=5))
+    stop_composition(mcp, project, "standalone", {"command_id": int(command["value"])})
+    def toggled():
+        if standalone_tick(mcp, project, "control-exit"):
+            return "stopped", int(standalone_tick(mcp, project, "control-ticks"))
+        ticks = int(standalone_tick(mcp, project, "control-ticks"))
+        if ticks >= before + 10:
+            return "running", ticks
+    state, after = until(toggled, timeout=5)
+    evidence["standalone_toggle_control"] = {"before_ticks": before, "after_ticks": after, "after_toggle": state}
+    execute(mcp, project, "reaper.SetExtState('mcp-composition', 'control-release', 'yes', false)")
+    assert until(lambda: standalone_tick(mcp, project, "control-exit"), timeout=5) == "observed"
+    execute(mcp, project, "reaper.AddRemoveReaScript(false, 0, args[1], true)",
+            [value("string", str(control_path))])
+    return state == "running"
+
+
+def cleanup_observed(host, marker, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        assert host.process.poll() is None, "REAPER exited while the standalone action was settling."
+        if marker.is_file():
+            assert marker.read_bytes() == b"observed\n", "Invalid standalone cleanup marker."
+            return True
+        time.sleep(0.04)
+    return False
+
+
 def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
     profile = scratch / "composition"
     profile.mkdir(mode=0o700, parents=True)
@@ -404,22 +470,30 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
                 if scenario != "cancel" and (scenario != "reload" or route == "standalone"):
                     sidecar(".release").touch()
                 if route == "standalone":
-                    try:
-                        until(lambda: sidecar(".cleanup").is_file(), timeout=10)
-                    except Exception:
-                        if scenario != "cancel":
-                            raise
-                        # Some Linux hosts expose set_action_options but do not
-                        # auto-terminate a running ReaScript when its command is
-                        # invoked again. Record that as an unavailable native
-                        # prerequisite instead of a product failure.
+                    blocked = not cleanup_observed(host, sidecar(".cleanup"), 10)
+                    if blocked:
+                        assert scenario == "cancel", "Standalone cleanup did not run after release."
+                        def observe_live():
+                            assert independent_snapshot(mcp, project, command)["registered"], "Standalone action lost registration."
+                            before = int(standalone_tick(mcp, project, "standalone-ticks"))
+                            after = until(lambda: (tick if (tick := int(standalone_tick(
+                                mcp, project, "standalone-ticks"))) > before else None), timeout=3)
+                            evidence.setdefault("standalone_post_toggle_ticks", []).append([before, after])
+                        def release_and_verify():
+                            sidecar(".release").touch()
+                            assert cleanup_observed(host, sidecar(".cleanup"), 5), "Standalone action failed to finalize on release."
+                            assert independent_snapshot(mcp, project, command)["track"] == "Composition finalized"
+                        state = standalone_stop_result(
+                            observe_live,
+                            lambda: standalone_control(mcp, project, scratch / "toggle-control.lua", evidence),
+                            release_and_verify)
                         result.update(
-                            state="blocked", cleanup="unknown",
-                            reason="Standalone ReaScript action toggle stop did not terminate on this host.")
-                        return {**result, "evidence": evidence}
+                            state=state, cleanup="unknown",
+                            reason="Both live standalone actions kept deferring after toggle; release ran both finalizers.")
                     execute(mcp, project, "reaper.AddRemoveReaScript(false, 0, args[1], true)",
                             [value("string", str(wrapper))])
-                    result["state"] = "stopped" if scenario == "cancel" else "completed"
+                    if not blocked:
+                        result["state"] = "stopped" if scenario == "cancel" else "completed"
                 elif route == "managed_native":
                     terminal = until(lambda: status(mcp, action, instance, "completed", "failed", "stopped",
                                                      "lost"), timeout=10)
@@ -439,7 +513,8 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
                 cleaned = evidence["after"]["track"] == "Composition finalized" and not evidence["after"]["registered"]
                 if route != "cooperative_job" and evidence["after"]["window"] is True:
                     cleaned = False
-                result["cleanup"] = "observed" if clean_marker and cleaned else "failed"
+                if result["state"] != "blocked" or not (clean_marker and cleaned):
+                    result["cleanup"] = "observed" if clean_marker and cleaned else "failed"
     except Exception as error:
         result.update(state="failed", reason=str(error)[:512] or type(error).__name__)
     try:
@@ -635,7 +710,27 @@ def main():
     target_dir = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
     parser.add_argument("--binary", type=Path, default=target_dir / "release" / executable)
     parser.add_argument("--reaper", default=os.environ.get("REAPER_EXE", "reaper"))
+    parser.add_argument("--self-test", action="store_true", help="Check standalone stop classifications without REAPER.")
     args = parser.parse_args()
+    if args.self_test:
+        observe, control, release = Mock(), Mock(return_value=True), Mock()
+        assert standalone_stop_result(observe, control, release) == "blocked"
+        assert observe.call_count == 2
+        release.assert_called_once()
+        for observe, control, release, expected in (
+            (Mock(side_effect=RuntimeError("host exited")), Mock(), Mock(), "host exited"),
+            (Mock(side_effect=AssertionError("action not live")), Mock(), Mock(), "action not live"),
+            (Mock(), Mock(return_value=False), Mock(), "stopped the control"),
+            (Mock(), Mock(return_value=True), Mock(side_effect=OSError("cleanup failed")), "cleanup failed"),
+        ):
+            try:
+                standalone_stop_result(observe, control, release)
+            except (RuntimeError, AssertionError, OSError) as error:
+                assert expected in str(error), error
+            else:
+                raise AssertionError(f"Standalone regression was not reported: {expected}")
+        print("Standalone toggle control classifications passed.")
+        return
     reaper = shutil.which(args.reaper)
     binary = args.binary.resolve()
     if reaper is None or not binary.is_file():

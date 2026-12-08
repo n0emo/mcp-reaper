@@ -647,9 +647,6 @@ fn mark_instance_swept(root: &Path, instance_id: &str) {
         .insert(store_scope_key(root, instance_id));
 }
 
-static LAST_ARTIFACT_MAINTENANCE: LazyLock<Mutex<Option<std::time::Instant>>> =
-    LazyLock::new(|| Mutex::new(None));
-
 #[cfg(unix)]
 fn read_private_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::io::Read;
@@ -738,17 +735,9 @@ fn metadata_entries(path: &Path) -> std::io::Result<impl Iterator<Item = PathBuf
     Ok(fs::read_dir(path)?.flatten().map(|entry| entry.path()))
 }
 
-pub(super) fn maintain_artifacts(bridge: &Bridge) {
-    if let Some(root) = bridge.directory() {
-        maintain_artifacts_impl(root, false);
-    }
-}
-
 pub(super) fn maintain_artifacts_at_force(root: &Path) {
-    maintain_artifacts_impl(root, true);
+    maintain_artifacts_with_cursor(root, &mut 0);
 }
-
-static NEXT_INSTANCE_PROBE: Mutex<usize> = Mutex::new(0);
 
 fn instance_has_retained_state(instances: &Path, instance_id: &str) -> bool {
     let directory = instances.join(instance_id);
@@ -769,22 +758,13 @@ fn instance_has_retained_state(instances: &Path, instance_id: &str) -> bool {
     })
 }
 
-fn maintain_artifacts_impl(root: &Path, force: bool) {
+pub(super) fn maintain_artifacts_with_cursor(root: &Path, cursor: &mut usize) {
     use crate::artifacts::{MaintenanceEvidence, MaintenanceOwnerEvidence, maintain};
     use std::collections::BTreeMap;
 
     let instances = root.join("instances");
     if !trusted_directory(root, false) || !trusted_directory(&instances, false) {
         return;
-    }
-    if !force {
-        let mut last = LAST_ARTIFACT_MAINTENANCE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if last.is_some_and(|last| last.elapsed() < std::time::Duration::from_secs(60)) {
-            return;
-        }
-        *last = Some(std::time::Instant::now());
     }
     let mut evidence = MaintenanceEvidence::default();
     let mut candidates: Vec<(String, Value)> = Vec::new();
@@ -816,13 +796,10 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
                 continue;
             }
             let retained = instance_has_retained_state(&instances, instance_id);
-            let expired = manifest["heartbeat_unix_ms"]
-                .as_u64()
-                .is_none_or(|heartbeat| {
-                    heartbeat == 0
-                        || (heartbeat <= now.saturating_add(5000)
-                            && now.saturating_sub(heartbeat) >= 10_000)
-                });
+            let expired = !crate::bridge::heartbeat_is_fresh(
+                manifest["heartbeat_unix_ms"].as_u64().unwrap_or_default(),
+                now,
+            );
             if expired && !retained {
                 continue;
             }
@@ -835,20 +812,17 @@ fn maintain_artifacts_impl(root: &Path, force: bool) {
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
     let total = candidates.len();
     if total > 0 {
-        let start = if total > MAX_INSTANCE_PROBES_PER_PASS {
-            let mut cursor = NEXT_INSTANCE_PROBE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let start = *cursor % total;
-            *cursor = (start + MAX_INSTANCE_PROBES_PER_PASS) % total;
-            start
-        } else {
-            0
-        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        let start = *cursor % total;
         let count = total.min(MAX_INSTANCE_PROBES_PER_PASS);
         for offset in 0..count {
-            let (instance_id, manifest) = &candidates[(start + offset) % total];
-            if crate::process_identity::probe(manifest)
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            let index = (start + offset) % total;
+            let (instance_id, manifest) = &candidates[index];
+            *cursor = (index + 1) % total;
+            if crate::process_identity::probe_until(manifest, deadline)
                 == crate::process_identity::ProcessState::Dead
             {
                 evidence.dead_instances.insert(instance_id.clone());
@@ -2447,9 +2421,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn retired_generation_proof_reclaims_the_matching_old_scope() {
-        use crate::bridge::Bridge;
         use std::os::unix::fs::PermissionsExt;
-        use std::time::Duration;
 
         let root = std::env::temp_dir().join(format!(
             "mcp-reaper-retired-generation-test-{}-{}",
@@ -2511,11 +2483,7 @@ mod tests {
         for name in ["payload", "staged.json"] {
             fs::set_permissions(artifacts.join(name), fs::Permissions::from_mode(0o600)).unwrap();
         }
-        *LAST_ARTIFACT_MAINTENANCE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        let bridge = Bridge::new(Some(root.clone()), Duration::from_millis(100));
-        super::maintain_artifacts(&bridge);
+        super::maintain_artifacts_at_force(&root);
         assert!(
             !artifacts.exists(),
             "retired generation staging was not reclaimed"
@@ -2530,10 +2498,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn startup_maintenance_reclaims_a_spool_for_a_verified_dead_host() {
-        use crate::bridge::Bridge;
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
-        use std::time::Duration;
 
         let mut child = Command::new("sleep")
             .arg("30")
@@ -2611,11 +2577,7 @@ mod tests {
             &workers,
             Owner::new(&instance, &session, &project, &job).unwrap(),
         );
-        *LAST_ARTIFACT_MAINTENANCE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        let bridge = Bridge::new(Some(root.clone()), Duration::from_millis(100));
-        super::maintain_artifacts(&bridge);
+        super::maintain_artifacts_at_force(&root);
         assert!(
             artifacts.exists() && workers.exists(),
             "a non-private registry must stay pending"
@@ -2625,10 +2587,7 @@ mod tests {
             fs::Permissions::from_mode(0o600),
         )
         .unwrap();
-        *LAST_ARTIFACT_MAINTENANCE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        super::maintain_artifacts(&bridge);
+        super::maintain_artifacts_at_force(&root);
         assert!(
             !artifacts.exists(),
             "verified dead host staging was not reclaimed"
@@ -2643,9 +2602,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn startup_maintenance_uses_terminal_journal_evidence_and_pins_unknown_workers() {
-        use crate::bridge::Bridge;
         use std::os::unix::fs::PermissionsExt;
-        use std::time::Duration;
 
         let root = std::env::temp_dir().join(format!(
             "mcp-reaper-maintenance-test-{}-{}",
@@ -2714,11 +2671,7 @@ mod tests {
         fs::set_permissions(&unknown_worker, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(unknown_worker.join("request.json"), b"{}").unwrap();
 
-        *LAST_ARTIFACT_MAINTENANCE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        let bridge = Bridge::new(Some(root.clone()), Duration::from_millis(100));
-        super::maintain_artifacts(&bridge);
+        super::maintain_artifacts_at_force(&root);
 
         assert!(!artifacts.exists(), "terminal staging was not reclaimed");
         assert!(

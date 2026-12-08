@@ -275,10 +275,14 @@ fn read_instances(root: &Path) -> Result<Vec<Value>, String> {
         instances.push(json!({"instance_id": id, "session_id": session,
             "spool_directory": spool.to_string_lossy(), "heartbeat_unix_ms": heartbeat,
             "reaper_version": version, "bridge_version": bridge_version,
-            "available": heartbeat > 0 && heartbeat <= now.saturating_add(5000) && now.saturating_sub(heartbeat) < 10000}));
+            "available": heartbeat_is_fresh(heartbeat, now)}));
     }
     instances.sort_by(|a, b| a["instance_id"].as_str().cmp(&b["instance_id"].as_str()));
     Ok(instances)
+}
+
+pub(crate) fn heartbeat_is_fresh(heartbeat: u64, now: u64) -> bool {
+    heartbeat > 0 && heartbeat <= now.saturating_add(5000) && now.saturating_sub(heartbeat) < 10_000
 }
 
 #[cfg(windows)]

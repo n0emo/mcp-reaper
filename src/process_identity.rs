@@ -11,6 +11,7 @@
 //! reuse is rejected by the creation timestamp rather than by the PID alone.
 
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessState {
@@ -34,7 +35,15 @@ pub fn known_start_kind(kind: &str) -> bool {
 /// Probe a registry manifest carrying `process_id`, `process_start` and a
 /// `process_start_kind`-style field. Invalid or missing identity is `Unknown`,
 /// never `Dead`.
+#[cfg(test)]
 pub fn probe(manifest: &Value) -> ProcessState {
+    probe_until(manifest, Instant::now() + Duration::from_millis(100))
+}
+
+pub fn probe_until(manifest: &Value, deadline: Instant) -> ProcessState {
+    if Instant::now() >= deadline {
+        return ProcessState::Unknown;
+    }
     let Some(pid) = manifest["process_id"]
         .as_str()
         .filter(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()))
@@ -60,7 +69,7 @@ pub fn probe(manifest: &Value) -> ProcessState {
     .find_map(|field| manifest[*field].as_str());
     match kind {
         Some("linux-proc-start") => probe_linux(pid, started),
-        Some("posix-ps-start") => probe_posix_ps(pid, started),
+        Some("posix-ps-start") => probe_posix_ps(pid, started, deadline),
         Some("windows-creation-handle") => probe_windows(pid, started),
         _ => ProcessState::Unknown,
     }
@@ -107,27 +116,64 @@ fn linux_state(expected_start: &str, result: std::io::Result<String>) -> Process
 }
 
 #[cfg(unix)]
-fn probe_posix_ps(pid: u32, expected_start: &str) -> ProcessState {
-    use std::process::Command;
+fn probe_posix_ps(pid: u32, expected_start: &str, deadline: Instant) -> ProcessState {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
 
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return ProcessState::Unknown;
     };
-    let output = Command::new("ps")
+    let deadline = deadline.min(Instant::now() + Duration::from_millis(50));
+    let Ok(mut child) = Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "lstart="])
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
-        .output()
-        .map(|output| PsOutput {
-            code: output.status.code(),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        });
-    ps_state(expected_start, output.map_err(|_| ()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+    else {
+        return ProcessState::Unknown;
+    };
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            _ => {
+                // Both pipes may be held by a descendant. Terminate the
+                // probe's own group and reap its direct child.
+                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                let _ = child.wait();
+                return ProcessState::Unknown;
+            }
+        }
+    };
+    fn read_pipe(pipe: impl Read + AsRawFd) -> Result<Vec<u8>, ()> {
+        if unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+            return Err(());
+        }
+        let mut data = Vec::new();
+        // A descendant keeping the pipe open cannot supply death evidence.
+        pipe.take(1025).read_to_end(&mut data).map_err(|_| ())?;
+        (data.len() <= 1024).then_some(data).ok_or(())
+    }
+    let output = (|| {
+        Ok(PsOutput {
+            code: result.code(),
+            stdout: read_pipe(child.stdout.take().ok_or(())?)?,
+            stderr: read_pipe(child.stderr.take().ok_or(())?)?,
+        })
+    })();
+    ps_state(expected_start, output)
 }
 
 #[cfg(not(unix))]
-fn probe_posix_ps(_pid: u32, _expected_start: &str) -> ProcessState {
+fn probe_posix_ps(_pid: u32, _expected_start: &str, _deadline: Instant) -> ProcessState {
     ProcessState::Unknown
 }
 

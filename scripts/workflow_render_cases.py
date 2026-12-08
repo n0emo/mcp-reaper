@@ -74,7 +74,7 @@ def wave_samples(data):
     return samples, rate, channels
 
 
-def exercise_render_analysis(mcp, reaper, scratch, track_guid, take_guid):
+def exercise_render_analysis(mcp, reaper, scratch, track_guid, take_guid, new_client=None):
     scratch = Path(scratch)
     take = {"take_guid": take_guid}
     audio = {**take, "sample_rate": 44100, "channels": 1}
@@ -128,7 +128,7 @@ def exercise_render_analysis(mcp, reaper, scratch, track_guid, take_guid):
     interrupted = wait_job(mcp, reaper, interrupted_id, lambda record: record["state"] == "failed")
     assert "revision" in interrupted["error"] and not interrupted.get("cleanup_error"), interrupted
 
-    render = exercise_render(mcp, reaper, scratch)
+    render = exercise_render(mcp, reaper, scratch, new_client)
     return {
         "analysis": {"frames": analysis["frames"], "channels": analysis["channels"],
                      "bins": len(spans), "signal_stage": analysis["signal_stage"],
@@ -153,7 +153,7 @@ def live_render_worker(scratch):
     return None
 
 
-def exercise_render(mcp, reaper, scratch):
+def exercise_render(mcp, reaper, scratch, new_client):
     output = scratch / "render results"
     output.mkdir(exist_ok=True)
     settings = mcp.tool("get_render_settings", {})
@@ -218,7 +218,8 @@ def exercise_render(mcp, reaper, scratch):
         assert row["eof"] == (len(capture) == len(data))
     assert capture == data
     mcp.tool("read_render_artifact", {"artifact_id": artifact["artifact_id"], "offset_bytes": len(data)+1}, error=True)
-    mcp.tool("start_render", {"expected_revision": mcp.tool("get_render_settings", {})["revision"]}, error=True)
+    rejected = wait_job(mcp, reaper, start(), lambda record: record["state"] == "failed")
+    assert "already exists" in rejected["error"], rejected
     assert path.read_bytes() == data
 
     multi_output = scratch / "render multi Δ's"
@@ -256,6 +257,8 @@ def exercise_render(mcp, reaper, scratch):
     capture = bytes.fromhex(mcp.tool("read_render_artifact", {
         "artifact_id": first_multi["artifact_id"], "limit_bytes": 10003})["data_hex"])
     assert capture == first_target.read_bytes()[:10003]
+    native_edges = exercise_native_render_edges(mcp, reaper, scratch, new_client, start) if new_client else {}
+
     for region in regions:
         mcp.tool("delete_project_marker", {
             "marker_guid": region["marker_guid"],
@@ -301,4 +304,81 @@ def exercise_render(mcp, reaper, scratch):
     return {"artifact_id": artifact["artifact_id"], "sha256": artifact["sha256"], "bytes": len(data),
              "frames": frames, "sample_rate_hz": rate, "channels": channels,
              "peak": peak, "zero_crossings": crossings,
-            "reassembled_bytes": len(capture), "cancelled_output_absent": True}
+             "reassembled_bytes": len(capture), "cancelled_output_absent": True, **native_edges}
+
+
+def exercise_native_render_edges(mcp, reaper, scratch, new_client, start):
+    wildcard_cases = {}
+    project_name = "MCP workflow test"
+    for label, pattern, relative in (
+        ("child", "child/$region", lambda name: Path("child") / f"{name}.wav"),
+        ("nested", "child/nested/$region", lambda name: Path("child/nested") / f"{name}.wav"),
+        ("project", "$project-$region", lambda name: Path(f"{project_name}-{name}.wav")),
+    ):
+        base = scratch / f"render {label}"
+        settings = mcp.tool("set_render_settings", {
+            "expected_revision": mcp.tool("get_render_settings", {})["revision"],
+            "settings": {"directory": str(base), "pattern": pattern}})
+        names = ["Multi A Δ", "Multi B's 漢"]
+        expected = {base / relative(name) for name in names}
+        assert set(map(Path, settings["targets"])) == expected, settings
+        rows = list(completed(mcp, reaper, start())["artifacts"].values())
+        assert {Path(row["path"]) for row in rows} == expected
+        for row in rows:
+            data_at_path = Path(row["path"]).read_bytes()
+            assert row["bytes"] == len(data_at_path) and row["sha256"] == hashlib.sha256(data_at_path).hexdigest()
+            assert wave_samples(data_at_path)[1:] == (44100, 1)
+        assert {entry for entry in base.rglob("*") if entry.is_file()} == expected
+        wildcard_cases[label] = rows
+
+    if os.name == "posix":
+        outside = scratch / "render sentinel"
+        outside.mkdir()
+        sentinel = outside / "Multi A Δ.wav"
+        sentinel.write_bytes(b"untouched external content")
+        unsafe = scratch / "render symlink"
+        unsafe.mkdir()
+        (unsafe / "child").symlink_to(outside, target_is_directory=True)
+        mcp.tool("set_render_settings", {
+            "expected_revision": mcp.tool("get_render_settings", {})["revision"],
+            "settings": {"directory": str(unsafe), "pattern": "child/$region"}})
+        job = wait_job(mcp, reaper, start(), lambda record: record["state"] == "failed")
+        assert "preflight failed" in job["error"] and list(outside.iterdir()) == [sentinel], job
+        assert sentinel.read_bytes() == b"untouched external content"
+
+    limit_directory = scratch / "render supported maximum"
+    mcp.tool("set_render_settings", {
+        "expected_revision": mcp.tool("get_render_settings", {})["revision"],
+        "settings": {"directory": str(limit_directory), "pattern": "outputs/$region"}})
+    # Native REAPER produces a real target preview and WAV for each region.
+    mcp.tool("execute_lua", {"source": """
+        for id=1001,1127 do
+            assert(reaper.AddProjectMarker2(0, true, 0, 0.02, 'Limit ' .. id, id, 0) == id)
+        end
+    """})
+    settings = mcp.tool("get_render_settings", {})
+    assert settings["target_count"] == 129, settings
+    too_many = mcp.tool_result("start_render", {"expected_revision": settings["revision"]})
+    assert too_many["isError"] and "128" in str(too_many) and not limit_directory.exists(), too_many
+    mcp.tool("execute_lua", {"source": "assert(reaper.DeleteProjectMarker(0, 1127, true))"})
+    settings = mcp.tool("get_render_settings", {})
+    assert settings["target_count"] == 128 and not settings["targets_truncated"], settings
+    with new_client() as started_by:
+        limit_job = started_by.tool("start_render", {"expected_revision": settings["revision"]})["job"]["job_id"]
+    maximum = completed(mcp, reaper, limit_job)
+    limit_rows = list(maximum["artifacts"].values())
+    assert maximum["count"] == len(limit_rows) == len({row["artifact_id"] for row in limit_rows}) == 128
+    assert {row["path"] for row in limit_rows} == set(settings["targets"])
+    for row in limit_rows:
+        local = Path(row["path"]).read_bytes()
+        assert len(local) == row["bytes"] and hashlib.sha256(local).hexdigest() == row["sha256"]
+        expected_frames = 22050 if Path(row["path"]).name.startswith("Multi ") else 882
+        samples, wav_rate, wav_channels = wave_samples(local)
+        assert (len(samples), wav_rate, wav_channels) == (expected_frames, 44100, 1)
+    last = min(limit_rows, key=lambda row: row["bytes"])
+    persisted = mcp.tool("read_render_artifact", {"artifact_id": last["artifact_id"]})
+    assert persisted["eof"] and bytes.fromhex(persisted["data_hex"]) == Path(last["path"]).read_bytes()
+    mcp.tool("execute_lua", {"source": """
+        for id=1001,1126 do assert(reaper.DeleteProjectMarker(0, id, true)) end
+    """})
+    return {"wildcards": wildcard_cases, "maximum_render_job": limit_job, "maximum_outputs": len(limit_rows)}

@@ -36,16 +36,17 @@ pub(crate) fn serve_with_maintenance_interval(
     maintenance_interval: Duration,
 ) -> io::Result<()> {
     let mut line = Vec::new();
-    tools::maintain_artifacts(bridge);
     let (stop_tx, stop_rx) = std::sync::mpsc::channel();
     let maintenance = bridge.directory().map(Path::to_path_buf).map(|root| {
         let interval = maintenance_interval.max(Duration::from_millis(1));
         std::thread::spawn(move || {
+            let mut cursor = 0;
+            tools::maintain_artifacts_with_cursor(&root, &mut cursor);
             loop {
                 match stop_rx.recv_timeout(interval) {
                     Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        tools::maintain_artifacts_at_force(&root);
+                        tools::maintain_artifacts_with_cursor(&root, &mut cursor);
                     }
                 }
             }
@@ -79,7 +80,6 @@ pub(crate) fn serve_with_maintenance_interval(
                 output.write_all(b"\n")?;
                 output.flush()?;
             }
-            tools::maintain_artifacts(bridge);
         }
     })();
 

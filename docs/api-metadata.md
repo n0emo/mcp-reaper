@@ -12,7 +12,7 @@ runtime is separate evidence from having a documented signature.
 | `runtime` | Only the live Lua export was observed. The signature and prose are unknown (`null`). |
 
 Provider identity is separate from metadata provenance. Stock `reaper` and
-`gfx` symbols, including symbols documented in generated REAPER help, report
+`gfx` symbols, including symbols in the matching bundled stock catalog, report
 provider `reaper`. Recognized extension prefixes (for example `CF_`, `SNM_`,
 `JS_` and `ImGui_`) report the extension provider even when a help page also
 mentions the symbol. Manifest-only symbols report the manifest module ID, and
@@ -93,7 +93,10 @@ returns an error and leaves the current catalog unchanged.
 
 ## Regenerating the bundled catalog
 
-The fallback is generated from the pinned official help page:
+Use the official stock help for REAPER 7.86 with SHA-256
+`01d00def7691698f2699ccfe98f8595ba31a00b02fb8cfde207cdab5477063f7`.
+The upstream URL is mutable. The generator verifies the original bytes and the
+build header before it writes the catalog:
 
 ```sh
 curl -sSLo "$TMPDIR/reascripthelp.html" \
@@ -104,11 +107,22 @@ python3 scripts/generate-api-catalog.py \
 python3 scripts/test-provider-contracts.py
 ```
 
-Update the pinned release and regenerate the module when the supported REAPER
-version changes. A catalog from a different build is not applied, so a new build
+Verify the stock origin and update the expected build and SHA-256 in the
+generator when the supported REAPER version changes. A catalog from a different build is not applied, so a new build
 keeps runtime-only metadata until a matching catalog is generated or the user
 supplies matching local help. The fallback is not a claim that the running build
 was independently qualified.
+
+Local help supplies documentation, including documentation for third-party
+exports. A matching local build header does not identify those exports as stock
+REAPER APIs. Stock attribution uses the built-in name list and the matching
+bundled catalog; known extension and configured module evidence can identify
+other providers.
+
+Use the bundled bridge and server from the same release when upgrading:
+earlier servers with closed discovery schemas can reject `bundled_help`.
+The current reader still accepts the previous provenance values in stored
+inventory snapshots. An upgrade does not rewrite historical snapshots.
 
 Offline coverage lives in
 `tests/fixtures/provider-contracts/discovery.lua`. The native discovery suite

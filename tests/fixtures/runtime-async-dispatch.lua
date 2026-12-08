@@ -68,6 +68,7 @@ local bridge_modules = {
     "mcp_reaper_edit_requests.lua", "mcp_reaper_execution.lua", "mcp_reaper_items.lua",
     "mcp_reaper_json.lua", "mcp_reaper_midi.lua", "mcp_reaper_native_scripts.lua",
     "mcp_reaper_preference_registry.lua", "mcp_reaper_preferences.lua", "mcp_reaper_render.lua",
+    "mcp_reaper_render_publisher.lua",
     "mcp_reaper_runtime_resources.lua", "mcp_reaper_runtime_store.lua", "mcp_reaper_runtime_wire.lua",
     "mcp_reaper_runtime.lua", "mcp_reaper_take_fx.lua", "mcp_reaper_timeline.lua",
     "mcp_reaper_track_common.lua", "mcp_reaper_track_envelopes.lua", "mcp_reaper_track_fx.lua",

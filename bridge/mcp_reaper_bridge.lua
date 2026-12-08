@@ -16,7 +16,9 @@ local max_notes = 1024
 -- POSIX deferred callbacks often run at roughly 40 ms cadence. A 50 ms poll
 -- gate then skips a turn and doubles request latency; keep the gate below the
 -- native defer cadence while leaving the Windows helper path unchanged.
-local poll_interval = separator == "\\" and 0.05 or 0.03
+-- POSIX request discovery is a directory enumeration, not an external helper.
+-- Poll every deferred turn so a fast/irregular host turn does not skip RPC.
+local poll_interval = separator == "\\" and 0.05 or 0
 local next_poll = 0
 
 local function normalized_path(path)

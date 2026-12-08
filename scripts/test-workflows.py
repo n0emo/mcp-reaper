@@ -2,6 +2,7 @@
 """Exercise the item, audio, take FX, render, transport and UI tools in isolated native REAPER."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -171,7 +172,14 @@ def exercise(mcp, reaper, scratch, ready, binary):
     assert len(items_readback["items"]) == 1
 
     fx_summary = exercise_take_fx(mcp, reaper, scratch, track, signal_take)
-    render_summary = exercise_render_analysis(mcp, reaper, scratch, track, signal_take)
+    @contextmanager
+    def new_client():
+        with run_process([binary, "--bridge-dir", scratch / "bridge", "--timeout-ms", "5000"],
+                         cwd=scratch, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, encoding="utf-8") as process:
+            yield Mcp(process)
+
+    render_summary = exercise_render_analysis(mcp, reaper, scratch, track, signal_take, new_client)
 
     state = edit("set_transport", position_seconds=0.125, repeat_enabled=True)["transport"]
     assert state["edit_cursor_seconds"] == 0.125 and state["repeat_enabled"]

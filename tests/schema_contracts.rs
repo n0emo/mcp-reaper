@@ -169,8 +169,16 @@ fn render_settings_report_full_bounded_target_lists() {
             .iter()
             .map(|value| value.as_str().unwrap())
             .collect();
-        assert!(required.contains("target_count") && required.contains("targets_truncated"));
+        assert_eq!(
+            required,
+            BTreeSet::from(["revision", "settings", "targets"])
+        );
         let validate = jsonschema::draft202012::new(schema).unwrap();
+        assert!(validate.is_valid(&json!({
+            "settings": settings,
+            "targets": targets,
+            "revision": "pre-preview-bridge-revision"
+        })));
         assert!(validate.is_valid(&json!({
             "settings": settings,
             "targets": targets,

@@ -4505,7 +4505,7 @@
   },
   {
     "name": "get_render_settings",
-    "description": "Read native render settings and up to 64 predicted output paths.",
+    "description": "Read native render settings and up to 1024 predicted output paths. Older bridges may omit the total and truncation fields.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4637,8 +4637,6 @@
       "required": [
         "settings",
         "targets",
-        "target_count",
-        "targets_truncated",
         "revision"
       ],
       "additionalProperties": false
@@ -4885,8 +4883,6 @@
       "required": [
         "settings",
         "targets",
-        "target_count",
-        "targets_truncated",
         "revision"
       ],
       "additionalProperties": false
@@ -4897,7 +4893,7 @@
   },
   {
     "name": "start_render",
-    "description": "Start a cooperative job that renders a live project snapshot in a separate native REAPER process and verifies every predicted output file. Literal patterns keep the single-artifact result. Wildcard patterns such as $region or $track render all native outputs; the completed job returns an artifacts array with one verified record per published file.",
+    "description": "Start a cooperative job that renders and verifies up to 128 native outputs (64 KiB of target paths). One output returns a single artifact; multiple outputs return one artifact per file. Safe publication requires Python 3.11+ on POSIX and is unavailable on Windows.",
     "inputSchema": {
       "type": "object",
       "properties": {
