@@ -84,7 +84,10 @@ def prepare_profile(scratch, *, skip_resource_install=False):
 def write_private_profile(resource):
     """Write the INI shared by disposable native test hosts."""
     ini = resource / "reaper.ini"
-    settings = "[reaper]\nnewprojdo=0\nvstpathlinux=\n"
+    # Keep media items online when the disposable REAPER window loses focus so
+    # desktop focus changes do not trigger unsolicited AudioAccessorStateChanged
+    # aborts during multi-second audio analysis or waveform export suites.
+    settings = "[reaper]\nnewprojdo=0\nofflineinact=0\nvstpathlinux=\n"
     if sys.platform == "darwin":
         # Keep REAPER's default VST compatibility flags (0x0345), with its
         # portable-install "do not scan system paths" flags (0xe000). Empty
