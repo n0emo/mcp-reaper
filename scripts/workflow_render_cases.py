@@ -331,14 +331,22 @@ def exercise_native_render_edges(mcp, reaper, scratch, new_client, start):
         assert {entry for entry in base.rglob("*") if entry.is_file()} == expected
         wildcard_cases[label] = rows
 
-    if os.name == "posix":
+    if os.name in ("posix", "nt"):
         outside = scratch / "render sentinel"
         outside.mkdir()
         sentinel = outside / "Multi A Δ.wav"
         sentinel.write_bytes(b"untouched external content")
         unsafe = scratch / "render symlink"
         unsafe.mkdir()
-        (unsafe / "child").symlink_to(outside, target_is_directory=True)
+        if os.name == "posix":
+            (unsafe / "child").symlink_to(outside, target_is_directory=True)
+        else:
+            import subprocess
+            result = subprocess.run(
+                ["cmd.exe", "/D", "/C", "mklink", "/J", str(unsafe / "child"), str(outside)],
+                capture_output=True, text=True, check=False,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
         mcp.tool("set_render_settings", {
             "expected_revision": mcp.tool("get_render_settings", {})["revision"],
             "settings": {"directory": str(unsafe), "pattern": "child/$region"}})

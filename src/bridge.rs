@@ -321,11 +321,28 @@ fn primary_published_during_backup_read_wins_the_replace_window() {
 fn read_instance_manifest(path: &Path, id: &str) -> io::Result<Option<Value>> {
     const MANIFEST_LIMIT: u64 = 16_384;
     #[cfg(windows)]
-    let content = match crate::artifacts::windows_metadata::read_metadata_file(path, MANIFEST_LIMIT)
-        .map_err(io::Error::other)?
-    {
-        Some(content) => content,
-        None => return Ok(None),
+    let content = {
+        let mut last_error = None;
+        let mut loaded = None;
+        for attempt in 0..10 {
+            match crate::artifacts::windows_metadata::read_metadata_file(path, MANIFEST_LIMIT) {
+                Ok(result) => {
+                    loaded = Some(result);
+                    break;
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                    if attempt + 1 < 10 {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        }
+        match loaded {
+            Some(Some(content)) => content,
+            Some(None) => return Ok(None),
+            None => return Err(io::Error::other(last_error.unwrap())),
+        }
     };
     #[cfg(not(windows))]
     let content = {

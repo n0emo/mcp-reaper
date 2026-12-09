@@ -124,7 +124,9 @@ function tools.read_audio_samples(project, args)
         local position = item.number(args.start_seconds, start, finish, "start_seconds")
         check(position + args.frames / args.sample_rate <= finish + 1e-8, "Requested samples extend past the accessor.")
         local buffer = reaper.new_array(args.frames * args.channels)
-        local samples, has_audio = sample_block(accessor, buffer, position, args.frames, args.sample_rate, args.channels)
+        local samples, has_audio = (runtime.on_main or function(fn) return fn() end)(function()
+            return sample_block(accessor, buffer, position, args.frames, args.sample_rate, args.channels)
+        end)
         for _, value in ipairs(samples) do check(common.finite(value), "Audio accessor returned a non-finite sample.") end
         return item.result(project, {kind = kind, start_seconds = position, frames = args.frames, samples = json.array(samples),
             sample_rate = args.sample_rate, channels = args.channels, has_audio = has_audio})

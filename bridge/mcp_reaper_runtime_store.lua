@@ -840,6 +840,10 @@ local function fast_special_path(filename)
             return {read = true, write = true}
         end
         if rel == "worker-inspect.ps1" then return {read = true, write = true} end
+        local tx_name = rel:match("^mcp%-render%-[0-9a-f]+%.transaction/([^/]+)$")
+        if tx_name == "request.json" or tx_name == "candidate.json" or tx_name == "status" then
+            return {read = true, write = true}
+        end
     end
     local inventory_root = path_join(root, "inventory")
     local inventory_rel = under(inventory_root, filename)
@@ -873,9 +877,13 @@ local function fast_directory_ref(filename, owner, mode)
                 return {kind = "worker_dir", job_id = rest},
                     owner or derived_owner(job)
             end
+        elseif rest == "" and first:match("^mcp%-render%-[0-9a-f]+%.transaction$") then
+            return {direct = true, exclusive = mode == "create_new"}
         end
     end
-    if under(path_join(root, "inventory"), filename) then
+    local inventory_root = path_join(root, "inventory")
+    local normalized = type(filename) == "string" and filename:gsub("[\\/]+$", "") or nil
+    if normalized and (normalized:lower() == inventory_root:lower() or under(inventory_root, normalized)) then
         return {direct = true}
     end
     return nil
@@ -1213,7 +1221,8 @@ function fast_ensure_directory(filename, mode, owner)
     local ref_, resolved_owner = fast_directory_ref(filename, owner, mode)
     if not ref_ then return false end
     if ref_.direct then
-        os.execute('cmd.exe /D /C mkdir "' .. filename:gsub('"', '""') .. '" >NUL 2>NUL')
+        local ok = os.execute('cmd.exe /D /C mkdir "' .. filename:gsub('"', '""') .. '" >NUL 2>NUL')
+        if ref_.exclusive then return ok == true or ok == 0 end
         return true
     end
     local fields = {mode = mode or "ensure", ref = ref_}

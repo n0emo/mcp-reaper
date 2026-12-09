@@ -336,8 +336,11 @@ local function selected_deferred(project, callback, always_restore)
     end
     local thread = coroutine.create(function() return callback(project.pointer) end)
     target_guards[thread] = {project = project, previous = previous, always_restore = always_restore}
+    local resume_args = {n = 0}
     while true do
-        local returned = table.pack(coroutine.resume(thread))
+        local returned = table.pack(coroutine.resume(
+            thread, table.unpack(resume_args, 1, resume_args.n)))
+        resume_args = {n = 0}
         if not returned[1] then
             target_guards[thread] = nil
             restore_selection(previous, project, always_restore)
@@ -349,57 +352,77 @@ local function selected_deferred(project, callback, always_restore)
             return table.unpack(returned, 2, returned.n)
         end
         local yielded = returned[2]
-        -- Native guards must not span the wait. Always put the user's tab
-        -- selection back first, even when a guard forces an immediate failure.
-        restore_selection(previous, project, always_restore)
-        if async.is_wait(yielded) then
-            local guarded, guard = native_guard_active()
-            if guarded then
-                async.settle(yielded.ticket,
-                    "The bridge cannot suspend while a native " .. guard .. " is open; the request was not deferred.")
-                local valid, problem = pcall(validate_target, project)
-                if not valid then
-                    pcall(coroutine.close, thread)
-                    target_guards[thread] = nil
-                    error(problem, 0)
-                end
-                -- Resume once so the await raises and the native scope unwinds
-                -- and rolls back in this same deferred turn.
-            else
-                coroutine.yield(yielded)
-                local guard = target_guards[thread]
-                local valid, problem = true, nil
-                if not (guard and guard.metadata) then
-                    valid, problem = pcall(validate_target, project)
-                end
-                if not valid then
-                    -- Mark the ticket itself as failed before dropping the
-                    -- suspended waiter; it must never look like a durable reply
-                    -- for a project that is no longer the intended target.
-                    yielded.ticket.error = problem
-                    yielded.ticket.ready = true
-                    pcall(coroutine.close, thread)
-                    target_guards[thread] = nil
-                    error(problem, 0)
-                end
-            end
+        if async.is_main_call(yielded) then
+            -- Synchronous main-thread dispatch runs inside the same deferred
+            -- turn with the target project still selected.
+            local outcome = coroutine.yield(yielded)
+            resume_args = {outcome, n = 1}
         else
-            pcall(coroutine.close, thread)
-            target_guards[thread] = nil
-            error("The REAPER bridge handler suspended without a bridge-fs ticket.", 0)
+            -- Native guards must not span the wait. Always put the user's tab
+            -- selection back first, even when a guard forces an immediate failure.
+            restore_selection(previous, project, always_restore)
+            if async.is_wait(yielded) then
+                local guarded, guard = native_guard_active()
+                if guarded then
+                    async.settle(yielded.ticket,
+                        "The bridge cannot suspend while a native " .. guard .. " is open; the request was not deferred.")
+                    local valid, problem = pcall(validate_target, project)
+                    if not valid then
+                        pcall(coroutine.close, thread)
+                        target_guards[thread] = nil
+                        error(problem, 0)
+                    end
+                    -- Resume once so the await raises and the native scope unwinds
+                    -- and rolls back in this same deferred turn.
+                else
+                    coroutine.yield(yielded)
+                    local guard = target_guards[thread]
+                    local valid, problem = true, nil
+                    if not (guard and guard.metadata) then
+                        valid, problem = pcall(validate_target, project)
+                    end
+                    if not valid then
+                        -- Mark the ticket itself as failed before dropping the
+                        -- suspended waiter; it must never look like a durable reply
+                        -- for a project that is no longer the intended target.
+                        yielded.ticket.error = problem
+                        yielded.ticket.ready = true
+                        pcall(coroutine.close, thread)
+                        target_guards[thread] = nil
+                        error(problem, 0)
+                    end
+                end
+            else
+                pcall(coroutine.close, thread)
+                target_guards[thread] = nil
+                error("The REAPER bridge handler suspended without a bridge-fs ticket.", 0)
+            end
         end
     end
 end
 
+local function in_coroutine()
+    local _, is_main = coroutine.running()
+    return not is_main
+end
+
+function runtime.on_main(fn)
+    local _, is_main = coroutine.running()
+    if is_main or not async.can_main_call() then return fn() end
+    local outcome = coroutine.yield(async.main_call(fn))
+    if not outcome[1] then error(outcome[2], 0) end
+    return table.unpack(outcome, 2, outcome.n)
+end
+
 local function selected(project, callback, always_restore)
-    if windows then return selected_deferred(project, callback, always_restore) end
+    if windows and in_coroutine() then return selected_deferred(project, callback, always_restore) end
     return selected_direct(project, callback, always_restore)
 end
 
 function runtime.with_target(target, callback)
     local project = target_project(target)
     if target and target.project_id then return selected(project, callback, false) end
-    if windows then return selected(project, callback, false) end
+    if windows and in_coroutine() then return selected(project, callback, false) end
     return callback(project.pointer)
 end
 
@@ -597,9 +620,12 @@ function handlers.execute_lua_typed(args, target)
         end
         return result
     end
-    if target and target.project_id then return selected(project, run, false) end
-    if windows then return selected(project, run, false) end
-    return run()
+    local function run_on_main()
+        return runtime.on_main(run)
+    end
+    if target and target.project_id then return selected(project, run_on_main, false) end
+    if windows and in_coroutine() then return selected(project, run_on_main, false) end
+    return run_on_main()
 end
 
 function runtime.call_api(callback, args, target, validate, namespace, name)
@@ -613,7 +639,9 @@ function runtime.call_api(callback, args, target, validate, namespace, name)
             values = json.array(), wire_version = wire.version, instance_id = instance_id,
             session_id = runtime.session_id, project_id = project.id}
         common.invalidate_revision()
-        local returned = table.pack(pcall(invoke, table.unpack(inputs, 1, inputs.n)))
+        local returned = table.pack(pcall(runtime.on_main, function()
+            return invoke(table.unpack(inputs, 1, inputs.n))
+        end))
         sync_projects()
         if projects_by_id[project.id] then result.revision = common.project_revision(project.pointer) end
         if not returned[1] then
@@ -636,7 +664,7 @@ function runtime.call_api(callback, args, target, validate, namespace, name)
         return result
     end
     if target and target.project_id then return selected(project, run, false) end
-    if windows then return selected(project, run, false) end
+    if windows and in_coroutine() then return selected(project, run, false) end
     return run()
 end
 
@@ -1209,7 +1237,7 @@ local function flush_pending_main()
             job.cancel_error or "The originating REAPER project tab closed before its main-thread operation.")
         return
     end
-    local ok, problem = pcall(selected, job.project, function()
+    local ok, problem = pcall(selected_direct, job.project, function()
         job.main_result = main_step(job, pending.call)
     end, true)
     if not ok and live_jobs[job.record.job_id] then

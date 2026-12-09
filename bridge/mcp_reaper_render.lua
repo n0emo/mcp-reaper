@@ -437,7 +437,7 @@ try {
     $workerIni = Join-Path $profile "reaper.ini"
     Copy-Item -LiteralPath $ini -Destination $workerIni -ErrorAction Stop
     Get-ChildItem -LiteralPath $resources -File |
-        Where-Object { $_.Name -match '^reaper-(vstplugins|clap|fxoptions|install-rev)' } |
+        Where-Object { $_.Name -match '^reaper-(vstplugins|clap|fxoptions|install-rev|jsfx|license\.rk|reginfo2\.ini)' } |
         Copy-Item -Destination $profile
     foreach ($name in 'Effects','Presets','Data','UserPlugins') {
         $source = Join-Path $resources $name
@@ -543,7 +543,8 @@ fi
 if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     for cache in "$resources"/reaper-vstplugins*.ini "$resources"/reaper-clap*.ini \
             "$resources"/reaper-auplugins*-bc.ini \
-            "$resources"/reaper-fxoptions.ini "$resources"/reaper-install-rev.txt; do
+            "$resources"/reaper-fxoptions.ini "$resources"/reaper-install-rev.txt \
+            "$resources"/reaper-license.rk "$resources"/reaper-reginfo2.ini; do
         if [ -f "$cache" ]; then cp -- "$cache" "$profile/"; fi
     done
     for name in Effects Presets presets Data UserPlugins; do
@@ -837,7 +838,6 @@ common.render_find_artifact = function(project, id)
 end
 
 function tools.start_render(project, args)
-    check(not windows, "Managed render publication is unavailable on Windows: no reparse-safe publisher is installed.")
     common.check_revision(project, args.expected_revision, true)
     local plan = render_plan(project)
     local executable = install_dir()
@@ -853,20 +853,22 @@ function tools.start_render(project, args)
         local current = render_plan(project)
         check(same_plan(plan, current), "The predicted render targets changed before starting.")
         local multi = #plan > 1
-        local token = "mcp-render-" .. reaper.genGuid():gsub("[{}%-]", "")
+        local token = "mcp-render-" .. reaper.genGuid():gsub("[{}%-]", ""):lower()
         local snapshot = parent .. "." .. token .. ".rpp"
         local base = runtime.directory .. separator .. token
-        local launcher, status, cancel, log = base .. ".sh", base .. ".done", base .. ".cancel", base .. ".log"
+        local launcher_ext = windows and ".ps1" or ".sh"
+        local launcher, status, cancel, log = base .. launcher_ext, base .. ".done", base .. ".cancel", base .. ".log"
         local lock = base .. ".lock"
         local profile = base .. ".profile"
         local transaction = base .. ".transaction"
-        local stage_dir = transaction .. "/audio"
-        local manifest = transaction .. "/targets"
-        local publisher = transaction .. "/publisher.py"
-        local publisher_launcher = transaction .. "/publisher.sh"
-        check(not launcher:find('["\r\n]'), "Bridge directory contains a character unsupported by the render launcher.")
+        local stage_dir = transaction .. separator .. "audio"
+        local manifest = transaction .. separator .. "targets"
+        local publisher = transaction .. separator .. (windows and "publisher.ps1" or "publisher.py")
+        local publisher_launcher = transaction .. separator .. "publisher.sh"
+        check(not launcher:find('["\r\n]') and not transaction:find('["\r\n]'),
+            "Bridge directory contains a character unsupported by the render launcher.")
         for _, row in ipairs(plan) do
-            row.staged = stage_dir .. "/" .. row.relative
+            row.staged = stage_dir .. separator .. (windows and row.relative:gsub("/", "\\") or row.relative)
         end
         local native_job = mcp.artifact_job
         local job = native_job and native_job.record
@@ -879,19 +881,22 @@ function tools.start_render(project, args)
             session_id = runtime.session_id, project_id = project_id,
             job_id = job.job_id, created_unix_ms = os.time() * 1000,
             state = "prepared",
-            known_files = json.array({token .. ".sh", token .. ".done",
+            known_files = json.array({token .. launcher_ext, token .. ".done",
                 token .. ".done.tmp", token .. ".cancel", token .. ".cancel.abandon", token .. ".log",
                 token .. ".log.err", token .. ".lock", token .. ".lock.tmp", token .. ".profile"}),
         }
         local binding = worker_binding(owner)
+        local function tx_path(name)
+            return transaction .. separator .. name
+        end
         local function publication_status()
-            local body = read(transaction .. "/status", 4096)
+            local body = read(tx_path("status"), 4096)
             if body and body:sub(1, #binding) == binding then
                 return body:sub(#binding + 1):match("^(%a+)\n(.*)$")
             end
         end
         local function stop_publication()
-            write(transaction .. "/cancel", "")
+            write(tx_path("cancel"), "")
             local until_time = reaper.time_precise() + 6
             repeat
                 local state = publication_status()
@@ -921,11 +926,11 @@ function tools.start_render(project, args)
             mark_owner("settled", {worker_stopped = true, status_seen = true,
                 worker_exit_unix_ms = os.time() * 1000})
             renderer_settled = true
-            write(transaction .. "/release", "")
+            write(tx_path("release"), "")
         end
         local transaction_created, snapshot_created = false, false
         mcp.finally(function()
-            if publisher_attempted then write(transaction .. "/cancel", "") end
+            if publisher_attempted then write(tx_path("cancel"), "") end
             if launch_attempted then
                 if not read_settlement() then
                     write(cancel, "cancel")
@@ -943,10 +948,14 @@ function tools.start_render(project, args)
             if transaction_created and (not publisher_attempted or state == "committed" or state == "failed")
                 and (not launch_attempted or renderer_settled) then
                 for _, name in ipairs({"request.json", "status", "cancel", "renderer", "release", "go",
-                    "targets", "candidate.json", "publisher.py", "publisher.sh", "publisher.log"}) do
-                    os.remove(transaction .. "/" .. name)
+                    "targets", "candidate.json", "publisher.py", "publisher.sh", "publisher.ps1", "publisher.log"}) do
+                    os.remove(tx_path(name))
                 end
-                os.remove(transaction)
+                if windows then
+                    os.execute('cmd.exe /D /C rmdir "' .. transaction:gsub('"', '""') .. '" >NUL 2>NUL')
+                else
+                    os.remove(transaction)
+                end
             end
             if not owner_exists() then os.remove(render_owner_path(token)) end
         end)
@@ -955,25 +964,37 @@ function tools.start_render(project, args)
         local relative = json.array()
         for index, row in ipairs(plan) do relative[index] = row.relative end
         local deadline = os.time() + math.ceil(duration) + 2
-        check(runtime.store.publish_private_record(transaction .. "/request.json", {
+        check(runtime.store.publish_private_record(tx_path("request.json"), {
             directory = lexical_path(plan.directory), relative = relative, token = token, binding = binding,
             deadline = deadline, journal = runtime.store.job_path(job.instance_id, job.job_id),
         }), "Could not prepare the private render transaction.")
         local module_dir = debug.getinfo(1, "S").source:match("^@(.*[/\\])")
-        write(publisher, assert(loadfile(module_dir .. "mcp_reaper_render_publisher.lua"))())
-        write(publisher_launcher, "exec python3 " .. shell_quote(publisher) .. " " .. shell_quote(transaction)
-            .. " > " .. shell_quote(transaction .. "/publisher.log") .. " 2>&1\n")
+        local powershell = windows and ((os.getenv("SystemRoot") or "C:\\Windows")
+            .. "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe") or nil
+        local publisher_command
+        if windows then
+            write(publisher, "\239\187\191" .. assert(loadfile(module_dir .. "mcp_reaper_render_publisher_windows.lua"))())
+            publisher_command = '"' .. powershell .. '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'
+                .. publisher .. '" "' .. transaction .. '"'
+        else
+            write(publisher, assert(loadfile(module_dir .. "mcp_reaper_render_publisher.lua"))())
+            write(publisher_launcher, "exec python3 " .. shell_quote(publisher) .. " " .. shell_quote(transaction)
+                .. " > " .. shell_quote(tx_path("publisher.log")) .. " 2>&1\n")
+            publisher_command = '/bin/sh "' .. publisher_launcher .. '"'
+        end
         publisher_attempted = true
-        local worker_started = reaper.ExecProcess('/bin/sh "' .. publisher_launcher .. '"', -1)
-        check(worker_started ~= nil and worker_started ~= "", "Could not start the render publication worker.")
-        local startup_deadline = reaper.time_precise() + 5
+        local worker_started = reaper.ExecProcess(publisher_command, -1)
+        check(worker_started ~= nil and (windows or worker_started ~= ""),
+            "Could not start the render publication worker.")
+        local startup_deadline = reaper.time_precise() + (windows and 15 or 5)
         repeat
             local state, detail = publication_status()
             if state == "ready" then break end
             check(not state, "Render output preflight failed: " .. (detail or "no settlement"))
             if mcp.cancelled() then stop_publication(); return end
             check(reaper.time_precise() < startup_deadline,
-                "Render output preflight did not settle. Safe publication requires Python 3.11+.")
+                windows and "Render output preflight did not settle."
+                    or "Render output preflight did not settle. Safe publication requires Python 3.11+.")
             mcp.sleep(0.025)
         until false
         if mcp.cancelled() then stop_publication(); return end
@@ -999,20 +1020,22 @@ function tools.start_render(project, args)
         write(launcher, worker_script(executable, ini, resources, profile, snapshot,
             multi and stage_dir or plan[1].staged, plan[1].target, status, cancel,
             log, lock, deadline, owner, multi and manifest or nil))
-        local command = '/bin/sh "' .. launcher .. '"'
+        local command = windows
+            and ('"' .. powershell .. '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' .. launcher .. '"')
+            or ('/bin/sh "' .. launcher .. '"')
         mark_owner("launching")
         -- A failed/throwing ExecProcess can be ambiguous once asked to launch.
-        write(transaction .. "/renderer", "")
+        write(tx_path("renderer"), "")
         launch_attempted = true
         local started = reaper.ExecProcess(command, -1)
-        check(started ~= nil and started ~= "", "REAPER could not start the render worker.")
+        check(started ~= nil and (windows or started ~= ""), "REAPER could not start the render worker.")
         mark_owner("running", {launched_unix_ms = os.time() * 1000})
         local code, digests, cancel_time
         repeat
             mcp.sleep(0.1, nil, cancel_time and "Waiting for the render worker to stop" or "Rendering in a separate REAPER process")
             if mcp.cancelled() and not cancel_time then
                 write(cancel, "cancel")
-                write(transaction .. "/cancel", "")
+                write(tx_path("cancel"), "")
                 cancel_time = reaper.time_precise()
             end
             code, digests = read_settlement()
@@ -1044,9 +1067,9 @@ function tools.start_render(project, args)
         mcp.sleep(0, nil, "Preparing the render result")
         if mcp.cancelled() then stop_publication(); return end
         local prepared, problem = pcall(runtime.prepare_render_result,
-            native_job, transaction .. "/candidate.json", token, result)
+            native_job, tx_path("candidate.json"), token, result)
         if not prepared then stop_publication(); error(problem, 0) end
-        write(transaction .. "/go", "")
+        write(tx_path("go"), "")
         local wait_deadline = reaper.time_precise() + math.max(0, deadline - os.time()) + 5
         repeat
             local state, detail = publication_status()
@@ -1060,7 +1083,7 @@ function tools.start_render(project, args)
             elseif state == "uncertain" then
                 error("Render publication outcome is uncertain; staging retained: " .. detail, 0)
             end
-            if mcp.cancelled() then write(transaction .. "/cancel", "") end
+            if mcp.cancelled() then write(tx_path("cancel"), "") end
             check(reaper.time_precise() < wait_deadline,
                 "Render publication did not settle; staging retained.")
             mcp.sleep(0.025)

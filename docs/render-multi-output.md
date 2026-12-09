@@ -9,7 +9,7 @@ output keeps the existing single-artifact result.
 
 ```json
 {"settings": {
-  "directory": "/home/albert/Desktop/sfx",
+  "directory": "/path/to/renders/sfx",
   "pattern": "$region",
   "bounds_flag": 3
 }}
@@ -90,9 +90,12 @@ plans before starting REAPER. The 107-region example is reported in full.
 
 POSIX managed rendering requires Python 3.11+ with descriptor-relative
 filesystem support, and an output filesystem that supports hard links and
-directory synchronization. Windows `start_render` is unavailable until a
-publisher can bind Windows directory and file identities across reparse points.
-Settings and the artifact read contract are unchanged on that platform.
+directory synchronization. Windows managed rendering requires Windows
+PowerShell 5.1+ (.NET) and an NTFS output volume that supports hard links; its
+publisher pins directory and file handles across reparse points using native NT
+handle-relative operations (`FILE_OPEN_REPARSE_POINT`, `NtCreateFile`,
+`FileLinkInformation`, and `FileRenameInformation`). Settings and the artifact
+read contract are identical on both platforms.
 
 Upgrade the server and bridge together when moving from releases with closed
 schemas that predate the new preview fields. The current server also accepts

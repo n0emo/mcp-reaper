@@ -9,6 +9,8 @@ local check = ...
 
 local async = {}
 local wait_key = "__mcp_bridge_fs_wait_v1"
+local main_key = "__mcp_main_call_v1"
+local main_dispatch_active = false
 
 function async.wait(ticket)
     check(type(ticket) == "table", "A bridge-fs wait requires a ticket.")
@@ -17,6 +19,19 @@ end
 
 function async.is_wait(value)
     return type(value) == "table" and value[wait_key] == true and type(value.ticket) == "table"
+end
+
+function async.main_call(fn)
+    check(type(fn) == "function", "A main-thread call requires a function.")
+    return {[main_key] = true, fn = fn}
+end
+
+function async.is_main_call(value)
+    return type(value) == "table" and value[main_key] == true and type(value.fn) == "function"
+end
+
+function async.can_main_call()
+    return main_dispatch_active == true
 end
 
 function async.ready(ticket)
@@ -125,22 +140,35 @@ function async.requests(options)
     end
     function self:resume(entry)
         if entry.done then return end
-        local returned = table.pack(coroutine.resume(entry.thread))
-        if not returned[1] then
-            self:finish(entry, false, returned[2])
-            return
+        local _, main_thread = coroutine.running()
+        local resume_args = {n = 0}
+        while true do
+            local previous_main = main_dispatch_active
+            if main_thread then main_dispatch_active = true end
+            local returned = table.pack(coroutine.resume(
+                entry.thread, table.unpack(resume_args, 1, resume_args.n)))
+            main_dispatch_active = previous_main
+            if not returned[1] then
+                self:finish(entry, false, returned[2])
+                return
+            end
+            if coroutine.status(entry.thread) == "dead" then
+                self:finish(entry, true, table.unpack(returned, 2, returned.n))
+                return
+            end
+            local yielded = returned[2]
+            if async.is_main_call(yielded) then
+                local outcome = table.pack(pcall(yielded.fn))
+                resume_args = {outcome, n = 1}
+            elseif async.is_wait(yielded) then
+                entry.ticket = yielded.ticket
+                return
+            else
+                pcall(coroutine.close, entry.thread)
+                self:finish(entry, false, "The bridge handler suspended without a bridge-fs ticket.")
+                return
+            end
         end
-        if coroutine.status(entry.thread) == "dead" then
-            self:finish(entry, true, table.unpack(returned, 2, returned.n))
-            return
-        end
-        local yielded = returned[2]
-        if async.is_wait(yielded) then
-            entry.ticket = yielded.ticket
-            return
-        end
-        pcall(coroutine.close, entry.thread)
-        self:finish(entry, false, "The bridge handler suspended without a bridge-fs ticket.")
     end
     function self:drive(limit)
         if self.closed then return 0 end

@@ -311,6 +311,11 @@ local function track_envelope(data, handlers)
     local handler = handlers[request.tool]
     check(type(handler) == "function", "Unknown bridge tool.")
     return runtime.with_target(request.target, function(project)
+        if request.tool == "execute_lua" and runtime.on_main then
+            return track_json.encode(runtime.on_main(function()
+                return handler(project, request.arguments)
+            end))
+        end
         return track_json.encode(handler(project, request.arguments))
     end)
 end

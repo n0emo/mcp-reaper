@@ -58,7 +58,9 @@ reaper = {
     Main_SaveProjectEx = function(_, snapshot) write(snapshot, '\n  RENDER_FILE "output.wav"\n') end,
     time_precise = os.clock,
     ExecProcess = function(command)
-        if command:find("publisher.sh", 1, true) then write(transaction .. "/status", binding .. "ready\n") end
+        if command:find("publisher.sh", 1, true) or command:find("publisher.ps1", 1, true) then
+            write(transaction .. sep .. "status", binding .. "ready\n")
+        end
         return "started"
     end,
 }
@@ -67,14 +69,37 @@ local common = {check_revision = function() end, utf8_string = tostring,
 local tools = assert(loadfile(root .. "/bridge/mcp_reaper_render.lua"))(
     json, assert, common, {absolute_path = function(value) return value end}, runtime)
 if platform == "windows" then
-    local started, unsupported = pcall(tools.start_render, project, {})
-    assert(not started and tostring(unsupported):find("no reparse%-safe publisher"))
     local base = workspace .. "/spool/" .. token
+    local tx = base .. ".transaction"
     local stage = workspace .. "/results/." .. token .. "/output.wav"
     local owner = {token = token, instance_id = instance, session_id = session, project_id = project, job_id = id}
     write(base .. ".ps1", common.render_worker_script(workspace .. "/reaper", workspace .. "/reaper.ini",
         workspace .. "/resources", base .. ".profile", workspace .. "/project/." .. token .. ".rpp",
         stage, target, base .. ".done", base .. ".cancel", base .. ".log", base .. ".lock", os.time() + 20, owner))
+    -- Verify Windows start_render admits the job and emits the reparse-safe publisher.
+    local original_exists = reaper.file_exists
+    reaper.file_exists = function(name)
+        if name == workspace .. "\\reaper.exe" or name == workspace .. "/reaper.ini" then return true end
+        return original_exists(name)
+    end
+    local original_open = io.open
+    local opened = {}
+    io.open = function(name, mode)
+        local normalized = name:gsub("\\", "/")
+        if mode and mode:find("w", 1, true) then opened[normalized] = true end
+        return original_open(normalized, mode)
+    end
+    local worker = tools.start_render(project, {})
+    assert(coroutine.resume(worker))
+    io.open = original_open
+    reaper.file_exists = original_exists
+    local tx_key = tx:gsub("\\", "/")
+    assert(opened[tx_key .. "/publisher.ps1"], "Windows start_render did not emit publisher.ps1")
+    local pub = assert(original_open(tx_key .. "/publisher.ps1", "rb"))
+    local pub_src = pub:read("*a")
+    pub:close()
+    assert(pub_src:find("McpWindowsRenderPublisher", 1, true), "Missing McpWindowsRenderPublisher in publisher.ps1")
+    assert(pub_src:find("FILE_OPEN_REPARSE_POINT", 1, true), "Missing FILE_OPEN_REPARSE_POINT in publisher.ps1")
     return
 end
 local worker = tools.start_render(project, {})

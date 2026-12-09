@@ -820,6 +820,7 @@ def build_checks(
                 "file:tests/fixtures/render-launcher.lua",
                 "file:bridge/mcp_reaper_render.lua",
                 "file:bridge/mcp_reaper_render_publisher.lua",
+                "file:bridge/mcp_reaper_render_publisher_windows.lua",
             ),
         ),
         Check(

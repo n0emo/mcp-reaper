@@ -262,19 +262,19 @@ exit 18
 def exercise_plan(lua, root):
     """Check planning for more targets than the public settings schema exposes."""
     root.mkdir(mode=0o700)
-    directory = root / "render multi Δ's"
+    directory = root / ("render multi's" if os.name == "nt" else "render multi Δ's")
     directory.mkdir(mode=0o700)
     names = [f"role-{index:03d}" for index in range(1, 107)]
     names.append("role 107 Δ's")
     targets = [str(directory / (name + ".wav")) for name in names]
     target_file = root / "targets.txt"
     output = root / "plan.tsv"
-    target_file.write_text("".join(target + "\n" for target in targets))
+    target_file.write_text("".join(target + "\n" for target in targets), encoding="utf-8")
     result = subprocess.run(
         [lua, ROOT / "tests/fixtures/render-plan.lua", ROOT, str(directory), "$region", target_file, output],
-        capture_output=True, text=True)
+        capture_output=True, text=True, encoding="utf-8")
     assert result.returncode == 0, (result.stdout, result.stderr)
-    rows = [line.split("\t", 1) for line in output.read_text().splitlines()]
+    rows = [line.split("\t", 1) for line in output.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 107 and result.stdout.strip() == "107\t107\t107\tfalse"
     assert [relative for _, relative in rows] == [name + ".wav" for name in names]
     assert [target for target, _ in rows] == targets
@@ -405,12 +405,184 @@ publish(txn)
     print("Publisher: fd-bound symlink/rename races, identical collision, journal failure, cancel, timeout, retained uncertainty and retry passed.")
 
 
+def _make_windows_junction(link_path, target_path):
+    result = subprocess.run(
+        ["cmd.exe", "/D", "/C", "mklink", "/J", str(link_path), str(target_path)],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+
+
+def exercise_windows_publisher(lua, root):
+    """Exercise the Windows handle-pinned, reparse-safe render publisher with real NTFS syscalls."""
+    root.mkdir(parents=True)
+    module = ROOT / "bridge/mcp_reaper_render_publisher_windows.lua"
+    source = subprocess.check_output(
+        [lua, "-e", "io.write(dofile(arg[1])); os.exit()", "--", "-", str(module)],
+        stdin=subprocess.DEVNULL,
+    )
+    worker = root / "publisher.ps1"
+    worker.write_bytes(b"\xef\xbb\xbf" + source)
+    powershell = str(
+        Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    )
+    payloads = [b"first rendered samples", b"second rendered samples"]
+    for case in ("commit", "root-link", "child-link", "replaced", "raced", "identical",
+                 "digest", "cancel", "timeout", "journal", "uncertain", "retry"):
+        case_root = root / case
+        txn, output, outside = (case_root / name for name in ("transaction", "output", "outside"))
+        for path in (txn, outside):
+            path.mkdir(parents=True)
+        sentinel = outside / "first.wav"
+        sentinel.write_bytes(b"foreign sentinel")
+        child = output / "child"
+        if case == "root-link":
+            _make_windows_junction(output, outside)
+        elif case == "child-link":
+            output.mkdir()
+            _make_windows_junction(child, outside)
+        journal = case_root / "job.json"
+        owner = {"render_transaction": TOKEN, "job_id": "job", "session_id": "session",
+                 "instance_id": "instance", "project_id": "project"}
+        if case == "journal":
+            journal.mkdir()
+        else:
+            journal.write_text(json.dumps({**owner, "state": "running"}), encoding="utf-8")
+        relatives = (
+            ["child/Tone A Δ's.wav", "child/Tone B 漢.wav"]
+            if case == "commit"
+            else ["child/first.wav", "child/second.wav"]
+        )
+        deadline_offset = 0.0 if case == "timeout" else 20.0
+        (txn / "request.json").write_text(json.dumps({
+            "directory": str(output), "relative": relatives, "token": TOKEN, "binding": BINDING,
+            "journal": str(journal), "deadline": time.time() + (20.0 if case != "timeout" else 20.0),
+        }), encoding="utf-8")
+
+        driver = case_root / "driver.ps1"
+        ps_quote = lambda s: "'" + str(s).replace("'", "''") + "'"
+        driver.write_text(
+            f". {ps_quote(worker)} -Transaction {ps_quote(txn)}\n"
+            f"$case = {ps_quote(case)}\n"
+            f"$txnPath = {ps_quote(txn)}\n"
+            f"$childPath = {ps_quote(child)}\n"
+            f"$movedPath = {ps_quote(child.with_name('moved'))}\n"
+            f"$outsidePath = {ps_quote(outside)}\n"
+            f"$script:timedOut = $false\n"
+            "$hook = [Action[string,string]]{\n"
+            "    param($stage, $name)\n"
+            "    if ($stage -eq 'before_link' -and $name -eq 'first.wav' -and $case -eq 'raced') {\n"
+            "        [IO.Directory]::Move($childPath, $movedPath)\n"
+            "        $null = & cmd.exe /D /C mklink /J $childPath $outsidePath\n"
+            "    }\n"
+            "    if ($stage -eq 'after_link' -and $name -eq 'first.wav') {\n"
+            "        if ($case -eq 'cancel') { [IO.File]::WriteAllText((Join-Path $txnPath 'cancel'), '') }\n"
+            "        if ($case -eq 'timeout') { $script:timedOut = $true }\n"
+            "    }\n"
+            "    if ($stage -eq 'checkpoint' -and $script:timedOut) {\n"
+            "        throw (New-Object TimeoutException 'Injected deadline expiration')\n"
+            "    }\n"
+            "    if ($stage -eq 'before_rollback_rename' -and $case -eq 'uncertain') {\n"
+            "        throw (New-Object UnauthorizedAccessException 'injected rollback uncertainty')\n"
+            "    }\n"
+            "}\n"
+            "[McpWindowsRenderPublisher]::PublishWithHook($txnPath, $hook)\n",
+            encoding="utf-8-sig",
+        )
+        status = txn / "status"
+        with subprocess.Popen(
+            [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(driver)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            first_status = wait_for(lambda: status.read_text(encoding="utf-8") if status.is_file() else None, seconds=15)
+            assert first_status.startswith(BINDING), (case, first_status)
+            if case not in ("root-link", "child-link"):
+                assert first_status == BINDING + "ready\n", (case, first_status)
+                if case == "replaced":
+                    child.rename(child.with_name("moved"))
+                    _make_windows_junction(child, outside)
+                if case in ("identical", "uncertain"):
+                    (child / "second.wav").write_bytes(payloads[1])
+                stage = txn / "audio"
+                for relative, data in zip(relatives, payloads):
+                    (stage / relative).write_bytes(data)
+                (stage / "unexpected.wav").write_bytes(b"owned unexpected output")
+                _make_windows_junction(stage / "foreign-link", outside)
+                files = [{"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for data in payloads]
+                if case in ("digest", "retry"):
+                    files[1]["sha256"] = "0" * 64
+                record = {**owner, "state": "completed", "render_files": files,
+                          "values": [{"type": "string", "value": "durable result"}]}
+                (txn / "candidate.json").write_text(json.dumps(record), encoding="utf-8")
+                (txn / "release").touch()
+                (txn / "go").touch()
+            stdout, stderr = process.communicate(timeout=20)
+            assert process.returncode == 0, (case, stdout, stderr)
+        assert sentinel.read_bytes() == b"foreign sentinel" and list(outside.iterdir()) == [sentinel], case
+        final = status.read_text(encoding="utf-8").removeprefix(BINDING)
+        if case == "uncertain":
+            assert final.startswith("uncertain\n") and (txn / "audio").is_dir(), (case, final)
+            assert (child / "first.wav").read_bytes() == payloads[0]
+        else:
+            assert not (txn / "audio").exists(), (case, final)
+            assert not list(case_root.rglob("." + TOKEN)), (case, final)
+        if case in ("identical", "uncertain"):
+            assert (child / "second.wav").read_bytes() == payloads[1]
+        if case == "commit":
+            assert final == "committed\n" and json.loads(journal.read_bytes()) == record, (case, final)
+            assert [(output / name).read_bytes() for name in relatives] == payloads
+        elif case != "uncertain":
+            assert final.startswith("failed\n"), (case, final)
+            if case in ("raced", "replaced"):
+                assert not (child.with_name("moved") / "first.wav").exists(), case
+            elif case not in ("child-link", "root-link"):
+                assert not (child / "first.wav").exists(), case
+        if case not in ("commit", "journal"):
+            assert json.loads(journal.read_bytes())["state"] == "running", case
+        if case == "retry":
+            status.unlink()
+            (txn / "go").unlink()
+            with subprocess.Popen(
+                [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(worker), str(txn)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as process:
+                assert wait_for(
+                    lambda: status.read_text(encoding="utf-8") if status.is_file() else None, seconds=15
+                ) == BINDING + "ready\n"
+                for relative, data in zip(relatives, payloads):
+                    (txn / "audio" / relative).write_bytes(data)
+                files[1]["sha256"] = hashlib.sha256(payloads[1]).hexdigest()
+                (txn / "candidate.json").write_text(json.dumps(record), encoding="utf-8")
+                (txn / "go").touch()
+                stdout, stderr = process.communicate(timeout=20)
+                assert process.returncode == 0, (stdout, stderr)
+            assert status.read_text(encoding="utf-8") == BINDING + "committed\n"
+            assert json.loads(journal.read_bytes()) == record
+    print("Windows publisher: handle-pinned junction/rename races, identical collision, journal failure, cancel, timeout, retained uncertainty and retry passed.")
+
+
 def main():
-    lua = shutil.which("lua5.4") or shutil.which("lua")
+    lua = (os.environ.get("MCP_REAPER_LUA") or os.environ.get("LUA")
+           or shutil.which("lua5.4") or shutil.which("lua"))
     assert lua, "Lua 5.4 is required"
     pwsh = shutil.which("pwsh")
     with tempfile.TemporaryDirectory(prefix="render-launcher-") as directory:
         scratch = Path(directory)
+        if os.name == "nt":
+            exercise_plan(lua, scratch / "plan space's")
+            windows_contract = scratch / "windows contract"
+            (windows_contract / "spool" / (TOKEN + ".transaction")).mkdir(parents=True)
+            (windows_contract / "spool" / "render-workers-v1").mkdir(parents=True)
+            (windows_contract / "project").mkdir(parents=True)
+            subprocess.run([lua, ROOT / "tests/fixtures/render-launcher.lua", ROOT, windows_contract, "windows"],
+                           check=True, timeout=10)
+            assert b"unpublish-list" not in (windows_contract / "spool" / (TOKEN + ".ps1")).read_bytes()
+            exercise_windows_publisher(lua, scratch / "winpub")
+            print("Render planning: 107 targets (including spaces and non-ASCII paths) passed.")
+            print("Windows managed render contract and handle-pinned reparse-safe publisher passed.")
+            return
         for variant in ("success", "publication", "cancel", "malformed"):
             exercise(lua, ["/bin/sh"], "posix", variant, scratch / (f"posix {variant} Δ's"))
         for platform in ("posix",) + (("windows",) if pwsh else ()):
@@ -421,8 +593,10 @@ def main():
                                cancel=mode)
         exercise_plan(lua, scratch / "plan Δ's")
         exercise_publisher(lua, scratch / "publisher")
-        windows_contract = scratch / "windows fail-closed"
-        (windows_contract / "spool").mkdir(parents=True)
+        windows_contract = scratch / "windows contract"
+        (windows_contract / "spool" / (TOKEN + ".transaction")).mkdir(parents=True)
+        (windows_contract / "spool" / "render-workers-v1").mkdir(parents=True)
+        (windows_contract / "project").mkdir(parents=True)
         subprocess.run([lua, ROOT / "tests/fixtures/render-launcher.lua", ROOT, windows_contract, "windows"],
                        check=True, timeout=5)
         assert b"unpublish-list" not in (windows_contract / "spool" / (TOKEN + ".ps1")).read_bytes()
@@ -437,7 +611,7 @@ def main():
         print("Production PowerShell script: dummy-child success, cancel and occupied lock passed on local pwsh.")
     else:
         print("PowerShell script was not exercised: pwsh is unavailable.")
-    print("Windows managed render admission fails closed in the Lua contract fixture; Windows native execution is untested.")
+    print("Windows managed render contract emits the handle-pinned publisher; native Windows execution runs on Windows hosts.")
 
 
 if __name__ == "__main__":
