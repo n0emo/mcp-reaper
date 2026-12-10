@@ -3036,6 +3036,32 @@ fn child_reserve_helper() {
     );
 }
 
+#[test]
+fn recreated_empty_store_does_not_inherit_cached_clock_state() {
+    let root = TestRoot::new("recreated-clock-root");
+    let store = default_store(&root, Arc::new(ManualClock::new_with_monotonic(T0, 1_000)));
+    commit(&store, b"old store");
+    drop(store);
+
+    // Keep the directory inode but clear the store to reproduce the cache
+    // identity collision that occurs when Linux reuses a deleted inode.
+    let directory = root.store_path();
+    for entry in fs::read_dir(&directory).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            fs::remove_dir_all(entry.path()).unwrap();
+        } else {
+            fs::remove_file(entry.path()).unwrap();
+        }
+    }
+
+    let store = default_store(&root, Arc::new(ManualClock::new(T0)));
+    let artifact = commit(&store, b"new store");
+    let id = artifact["artifact_id"].as_str().unwrap();
+    let record = read_internal_json(&root.artifact_dir(id).join("record.json"));
+    assert_eq!(record["artifact"]["created_unix_ms"].as_u64(), Some(T0));
+}
+
 /// Deterministic seeding often opens several stores for one root with
 /// independent injected clocks. A later seed may intentionally represent an
 /// earlier wall time than a previous seed. Because the process-global UTC state

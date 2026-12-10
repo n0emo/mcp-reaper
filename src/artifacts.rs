@@ -1419,12 +1419,17 @@ mod unix {
         let mut states = utc_states()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let state = states.entry(root_key).or_insert(UtcState {
+        let initial = UtcState {
             watermark: persisted,
             anchor_mono: now_mono,
             persisted,
-        });
-        if persisted > state.watermark {
+        };
+        let state = states.entry(root_key).or_insert(initial);
+        if persisted == 0 {
+            // A new directory can reuse an inode whose previous clock state
+            // is still cached. Without a journal, start a fresh timeline.
+            *state = initial;
+        } else if persisted > state.watermark {
             state.watermark = persisted;
             state.persisted = persisted;
         }
@@ -1836,15 +1841,21 @@ mod unix {
             let metadata = root.metadata().map_err(map_io)?;
             let root_key = (metadata.dev(), metadata.ino());
             let lock_file = open_lock_file(&root)?;
-            let persisted = read_clock_watermark(&root)?;
-            init_utc_state(root_key, persisted, clock.now_monotonic_ms());
-            Ok(Self {
+            let inner = Self {
                 root,
                 root_key,
                 lock_file,
                 lock: Mutex::new(()),
                 clock,
-            })
+            };
+            {
+                // Serialize the journal read and cache initialization with
+                // writers so a stale missing-journal read cannot reset them.
+                let _guard = inner.acquire_lock(libc::LOCK_EX)?;
+                let persisted = read_clock_watermark(&inner.root)?;
+                init_utc_state(root_key, persisted, inner.clock.now_monotonic_ms());
+            }
+            Ok(inner)
         }
 
         fn lock(&self) -> Result<StoreLock<'_>, ArtifactError> {
@@ -1852,6 +1863,14 @@ mod unix {
         }
 
         fn lock_with(&self, mode: libc::c_int) -> Result<StoreLock<'_>, ArtifactError> {
+            let guard = self.acquire_lock(mode)?;
+            if mode & libc::LOCK_EX != 0 {
+                self.observe_utc()?;
+            }
+            Ok(guard)
+        }
+
+        fn acquire_lock(&self, mode: libc::c_int) -> Result<StoreLock<'_>, ArtifactError> {
             let guard = self
                 .lock
                 .lock()
@@ -1867,12 +1886,6 @@ mod unix {
                     continue;
                 }
                 return Err(map_io(error));
-            }
-            if mode & libc::LOCK_EX != 0
-                && let Err(error) = self.observe_utc()
-            {
-                let _ = unsafe { libc::flock(fd, libc::LOCK_UN) };
-                return Err(error);
             }
             Ok(StoreLock { fd, _guard: guard })
         }
