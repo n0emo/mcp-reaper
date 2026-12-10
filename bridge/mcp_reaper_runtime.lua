@@ -1357,6 +1357,9 @@ end)
 local async_was_available = false
 function runtime.tick()
     if stopped or not generation_current() then return end
+    local traced_gc = reaper.time_precise()
+    if collectgarbage("isrunning") then collectgarbage("step", 64) end
+    if _G.mcp_latency then _G.mcp_latency("gc_step", traced_gc) end
     local available = runtime.async_available()
     if available then
         async_was_available = true
