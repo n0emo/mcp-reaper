@@ -2,6 +2,7 @@
 """Exercise journaled edits, grouped undo, section-specific actions and provider adapters."""
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -16,6 +17,19 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("runtime_test", ROOT / "scripts/test-runtime.py")
 runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
+
+
+@contextmanager
+def diagnostic_host(reaper, scratch, spool, plugins):
+    try:
+        with runtime.start_host(reaper, scratch, spool, plugins) as host:
+            yield host
+    except Exception:
+        for pattern in ("**/*.log", "**/callback-observations/*.json", "**/native-scripts/*.json"):
+            for path in sorted(scratch.parent.glob(pattern)):
+                print(f"Diagnostic {path.relative_to(scratch.parent)}:\n"
+                      + path.read_text(encoding="utf-8", errors="replace")[-16384:], flush=True)
+        raise
 
 
 def value(kind, payload):
@@ -317,12 +331,27 @@ def exercise_actions(mcp, target, track, scratch, expected_providers):
     before = mcp.tool("get_action_state", explorer)["action"]
     assert before["dispatch_route"] == "media_explorer", before
     if execute(mcp, target, "return reaper.APIExists('JS_Window_OnCommand')") == [value("boolean", True)]:
-        execute(mcp, target, """
+        opened = execute(mcp, target, """
             local window = assert(reaper.OpenMediaExplorer(args[1], false))
             local dock = reaper.DockIsChildOfDock(window)
             if dock < 0 then reaper.DockWindowAddEx(window, 'Media Explorer', 'explorer', true) end
             reaper.DockWindowActivate(window)
+            local main = reaper.GetMainHwnd()
+            local title = reaper.LocalizeString('Media Explorer', 'common', 0)
+            local found = reaper.JS_Window_FindChild(main, title, true)
+            local rows = {'main=' .. tostring(main), 'window=' .. tostring(window),
+                'found=' .. tostring(found), 'dock=' .. tostring(reaper.DockIsChildOfDock(window)),
+                'visible=' .. tostring(reaper.JS_Window_IsVisible(window)),
+                'content=' .. tostring(reaper.JS_Window_FindChildByID(window, 1001))}
+            local cursor = window
+            for i=1,8 do
+                cursor = reaper.JS_Window_GetParent(cursor)
+                rows[#rows+1] = 'parent' .. i .. '=' .. tostring(cursor)
+                if not cursor or cursor == main then break end
+            end
+            return table.concat(rows, '; ')
         """, [value("string", str(scratch / "signal.wav"))])
+        print('Media Explorer ownership:', opened, flush=True)
         current = mcp.tool("get_action_state", explorer)["action"]
         if current["available_context"]:
             assert current["toggle_state"] in (0, 1), current
@@ -389,7 +418,7 @@ def main():
                 expected_providers.add("reaimgui")
             if plugin.name.startswith("reaper_js_ReaScriptAPI"):
                 expected_providers.add("js_reascriptapi")
-        with runtime.start_host(reaper, scratch / "first", spool, args.user_plugin) as (_, track):
+        with diagnostic_host(reaper, scratch / "first", spool, args.user_plugin) as (_, track):
             with runtime.client(binary, spool) as mcp:
                 first = runtime.until(lambda: runtime.only_instance(mcp))
                 instance = {"instance_id": first["instance_id"]}
