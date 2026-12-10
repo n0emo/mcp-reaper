@@ -215,13 +215,29 @@ jobs:
           ln -sf "$lua_bin" "$LUA"
           cargo test --locked --test artifact_lifecycle -- --nocapture
 
+      - name: Prepare private tmpfs for isolation timing
+        run: |
+          mkdir -p "$RUNNER_TEMP/isolation-ram" "$RUNNER_TEMP/native-evidence"
+          sudo mount -t tmpfs -o "size=1G,mode=0700,uid=$(id -u),gid=$(id -g),nodev,nosuid,exec" \
+            tmpfs "$RUNNER_TEMP/isolation-ram"
+          findmnt --target "$RUNNER_TEMP/isolation-ram" --output TARGET,FSTYPE,OPTIONS \
+            | tee "$RUNNER_TEMP/native-evidence/isolation-storage.txt"
+
       - name: Run isolated real-host suites
         env:
           MCP_REAPER_EVIDENCE_DIR: ${{ runner.temp }}/native-evidence/coverage-source/stock-suites
           MCP_REAPER_ARTIFACT_DIR: ${{ runner.temp }}/native-evidence/discovery
+          MCP_REAPER_ISOLATION_TMPDIR: ${{ runner.temp }}/isolation-ram
         run: |
           python3 scripts/release-verification.py native-command --evidence "$RUNNER_TEMP/native-evidence" -- \
             xvfb-run -a bash scripts/test-native.sh --binary "$RUNNER_TEMP/verified-package/mcp-reaper"
+
+      - name: Unmount private isolation timing volume
+        if: always()
+        run: |
+          if mountpoint -q "$RUNNER_TEMP/isolation-ram"; then
+            sudo umount "$RUNNER_TEMP/isolation-ram"
+          fi
 
       - name: Install pinned extension test fixtures
         env:
