@@ -177,4 +177,45 @@ H.case("context revision is bound to the originating project", function()
     H.check(route.dispatches == 0, "cross-project context reached the dispatcher")
 end)
 
+H.case("Media Explorer accepts owned dock ancestry and rejects foreign or cyclic owners", function()
+    local main, dock, window, content, foreign = {}, {}, {}, {}, {}
+    local parents = {[window] = dock, [dock] = main}
+    state.active_project = project
+    state.main_window = main
+    reaper.JS_Window_FindChild = function(parent)
+        H.check(parent == main, "Media Explorer lookup escaped the main window")
+        return window
+    end
+    reaper.JS_Window_FindChildByID = function(candidate, id)
+        return candidate == window and id == 1001 and content or nil
+    end
+    reaper.JS_Window_IsWindow = function(candidate) return candidate == window end
+    reaper.JS_Window_IsVisible = function(candidate) return candidate == window end
+    reaper.JS_Window_GetParent = function(candidate) return parents[candidate] end
+
+    local observed = tools.get_action_state(project.pointer, {section = 32063, command = 1000})
+    H.check(observed.action.available_context, "owned docked Media Explorer was rejected")
+    local before = #state.js_dispatches
+    H.check(tools.run_action(project.pointer, {
+        section = 32063, command = 1000, expected_revision = observed.revision,
+    }).dispatched, "owned docked action was not dispatched")
+    H.check(#state.js_dispatches == before + 1 and state.js_dispatches[#state.js_dispatches].window == window,
+        "action did not reach the owned Media Explorer")
+
+    for _, owner in ipairs({foreign, window}) do
+        parents[dock] = owner
+        observed = tools.get_action_state(project.pointer, {section = 32063, command = 1000})
+        H.check(not observed.action.available_context, "foreign or cyclic ownership was accepted")
+        H.expect_error(function()
+            tools.run_action(project.pointer, {
+                section = 32063, command = 1000, expected_revision = observed.revision,
+            })
+        end, nil, "unsafe Media Explorer dispatch")
+        H.check(#state.js_dispatches == before + 1, "unsafe ownership reached the dispatcher")
+    end
+    parents[window] = main
+    H.check(tools.get_action_state(project.pointer, {section = 32063, command = 1000}).action.available_context,
+        "direct main-window ownership regressed")
+end)
+
 H.finish("provider-workflows")

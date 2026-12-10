@@ -2,6 +2,7 @@
 """Exercise journaled edits, grouped undo, section-specific actions and provider adapters."""
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -16,6 +17,19 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("runtime_test", ROOT / "scripts/test-runtime.py")
 runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
+
+
+@contextmanager
+def diagnostic_host(reaper, scratch, spool, plugins):
+    try:
+        with runtime.start_host(reaper, scratch, spool, plugins) as host:
+            yield host
+    except Exception:
+        for pattern in ("**/*.log", "**/callback-observations/*.json", "**/native-scripts/*.json"):
+            for path in sorted(scratch.parent.glob(pattern)):
+                print(f"Diagnostic {path.relative_to(scratch.parent)}:\n"
+                      + path.read_text(encoding="utf-8", errors="replace")[-16384:], flush=True)
+        raise
 
 
 def value(kind, payload):
@@ -254,7 +268,7 @@ def exercise_adapters(mcp, target, track, scratch, expected_providers, instance)
             script = mcp.tool("get_native_script", {"target": target, "script_id": identifier})["script"]
             return script if script["state"] in ("completed", "failed", "stopped") else None
 
-        observed = runtime.until(terminal)
+        observed = runtime.until(terminal, 30)
         assert observed["state"] == "completed", observed
         journal = Path(instance["spool_directory"]) / "callback-observations" / (identifier + ".json")
         assert journal.is_file(), journal
@@ -389,8 +403,9 @@ def main():
                 expected_providers.add("reaimgui")
             if plugin.name.startswith("reaper_js_ReaScriptAPI"):
                 expected_providers.add("js_reascriptapi")
-        with runtime.start_host(reaper, scratch / "first", spool, args.user_plugin) as (_, track):
-            with runtime.client(binary, spool) as mcp:
+        with diagnostic_host(reaper, scratch / "first", spool, args.user_plugin) as (_, track):
+            # Provider-backed UI initialization can take longer on cold CI hosts.
+            with runtime.client(binary, spool, ("--timeout-ms", "30000")) as mcp:
                 first = runtime.until(lambda: runtime.only_instance(mcp))
                 instance = {"instance_id": first["instance_id"]}
                 project, = runtime.projects(mcp, instance)
