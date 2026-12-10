@@ -35,7 +35,7 @@ jobs:
         if: always()
         run: |
           if [[ -f "$RUNNER_TEMP/latency.tsv" ]]; then
-            sort -k2,2nr "$RUNNER_TEMP/latency.tsv" | head -80
+            sort -k2,2nr "$RUNNER_TEMP/latency.tsv" | sed -n '1,80p'
           fi
       - uses: actions/upload-artifact@v7
         if: always()

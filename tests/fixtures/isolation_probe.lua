@@ -15,6 +15,14 @@ local function timed(label, threshold, callback, ...)
     end
     return table.unpack(returned, 1, returned.n)
 end
+_G.mcp_latency = function(label, started)
+    local elapsed = reaper.time_precise() - started
+    if elapsed > 0.005 then
+        trace:write(string.format("%.9f\t%.3f\t%s\t%.0f KB\n", started, elapsed * 1000,
+            label, collectgarbage("count")))
+        trace:flush()
+    end
+end
 local execute, popen, defer = os.execute, io.popen, reaper.defer
 os.execute = function(command) return timed("execute:" .. command:match("^%S+"), 0.001, execute, command) end
 io.popen = function(command, mode) return timed("popen:" .. command:match("^%S+"), 0.001, popen, command, mode) end

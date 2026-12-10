@@ -733,7 +733,9 @@ write_job = function(job)
     if job.render_publication then return false end
     local record = job.record
     record.updated_unix_ms = os.time() * 1000
+    local traced_at = reaper.time_precise()
     local ok, written = pcall(store.write_job, record)
+    if _G.mcp_latency then _G.mcp_latency("write_job", traced_at) end
     if not ok or not written then
         if not job.persistence_error then report_cleanup("Could not save Lua job " .. record.job_id .. ".") end
         job.persistence_error = true
@@ -1075,6 +1077,7 @@ local function retry_terminal_writes()
 end
 
 local function main_step(job, call)
+    local traced_at = reaper.time_precise()
     local thread = coroutine.running()
     local hook, mask, count = debug.gethook(thread)
     local exhausted = {}
@@ -1084,6 +1087,7 @@ local function main_step(job, call)
         return call.callback(table.unpack(call.args, 1, call.args.n))
     end))
     if hook == nil or type(hook) == "function" then restore_hook(thread, hook, mask, count) end
+    if _G.mcp_latency then _G.mcp_latency("main_step", traced_at) end
     if exhausted[1] then return table.pack(false, "Lua instruction limit exceeded.") end
     return result
 end
@@ -1357,7 +1361,9 @@ function runtime.tick()
             "The bridge-fs fast-mode candidate became unavailable during maintenance."
         return "error", runtime.last_maintenance_error
     end
+    local traced_at = reaper.time_precise()
     local status, problem = maintenance:step()
+    if _G.mcp_latency then _G.mcp_latency("maintenance", traced_at) end
     if status == "error" then
         runtime.last_maintenance_error = diagnostic(problem)
     end

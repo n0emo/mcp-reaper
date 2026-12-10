@@ -1268,6 +1268,7 @@ local function wait_ready(mcp, directory, owner, hard_deadline_at)
 end
 
 local function pack_block(samples, channels)
+    local traced_at = reaper.time_precise()
     local parts = {}
     for index = 1, #samples do
         local sample = samples[index]
@@ -1275,7 +1276,9 @@ local function pack_block(samples, channels)
             "Audio accessor returned a nonfinite or float32-overflow sample.")
         parts[index] = string.pack("<d", sample)
     end
-    return table.concat(parts)
+    local result = table.concat(parts)
+    if _G.mcp_latency then _G.mcp_latency("pack_block", traced_at) end
+    return result
 end
 
 local function acknowledge(directory, outstanding)
