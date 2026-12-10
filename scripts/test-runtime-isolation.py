@@ -313,15 +313,16 @@ def read_heartbeat(path):
     return records
 
 
-def heartbeat_window_records(path, start_sequence, target_samples, watchdog_seconds, check=None):
-    wanted = start_sequence + target_samples + 1
+def heartbeat_window_records(path, start_sequence, target_samples, watchdog_seconds, check=None,
+                             *, end_sequence=None):
+    wanted = max(start_sequence + target_samples + 1, end_sequence or 0)
     def completed():
         if check is not None:
             check()
         rows = read_heartbeat(path)
         return rows if rows and rows[-1][0] >= wanted else None
     records, _ = watch_until(completed, watchdog_seconds)
-    selected = [row for row in records if start_sequence < row[0] <= start_sequence + target_samples + 1]
+    selected = [row for row in records if start_sequence < row[0] <= wanted]
     if [row[0] for row in selected] != list(range(start_sequence + 1, wanted + 1)):
         raise HarnessError("The heartbeat window did not contain every expected sequence")
     timestamps = [row[1] for row in selected]
@@ -591,7 +592,8 @@ def validate_load_item(item, raw_bytes=None):
     for series in ("heartbeat", "rpc"):
         value = item[series]
         assert value["p50_ms"] <= value["p95_ms"] <= value["max_ms"], (series, value)
-        assert value["count"] <= item["target_samples"], (series, value)
+        if series == "rpc":
+            assert value["count"] <= item["target_samples"], (series, value)
         assert len(item["evidence_id"]) == 64 and all(c in "0123456789abcdef" for c in item["evidence_id"])
     if raw_bytes is not None:
         validate_raw_load_item(item, raw_bytes)
@@ -738,8 +740,12 @@ def measure_scenario(mcp, project, heartbeat_path, scenario, *, session_id=None)
     rpc_samples, rpc_missed, rpc_errors = measure_rpc(
         lambda: mcp.tool("get_project_details", {"target": project}),
         observations=rpc_observations, check=check)
+    # Keep every callback through the RPC window, including faster host ticks.
+    records = read_heartbeat(heartbeat_path)
+    end_sequence = records[-1][0] if records else start_sequence
     heartbeat_records = heartbeat_window_records(
-        heartbeat_path, start_sequence, TARGET_SAMPLES, SCENARIO_WATCHDOG_SECONDS, check)
+        heartbeat_path, start_sequence, TARGET_SAMPLES, SCENARIO_WATCHDOG_SECONDS, check,
+        end_sequence=end_sequence)
     heartbeat_samples = [later[1] - earlier[1] for earlier, later in
                          zip(heartbeat_records, heartbeat_records[1:])]
     after = heartbeat_clock_observation(heartbeat_path) if session_id else None
@@ -1261,7 +1267,7 @@ def validate_bulk_raw(raw):
     before, after = (raw["worker_window"][key] for key in ("before", "after"))
     heartbeat = raw["heartbeat_observations"]
     rpc = raw["rpc_observations"]
-    if (len(heartbeat) != TARGET_SAMPLES + 1 or len(rpc) != TARGET_SAMPLES
+    if (len(heartbeat) < TARGET_SAMPLES + 1 or len(rpc) != TARGET_SAMPLES
             or not before["host_monotonic"] <= heartbeat[0][1] <= heartbeat[-1][1] <= after["host_monotonic"]
             or not before["started"] <= before["finished"] <= rpc[0]["started"]
             or not rpc[-1]["finished"] <= after["started"] <= after["finished"]):
@@ -2508,6 +2514,34 @@ def self_test_route_log(scratch):
                     "$ref": "#/$defs/base", "required": ["y"]}, {"x": 1})
 
 
+def self_test_heartbeat_probe(lua, scratch):
+    driver = """
+local project, now, pending = {}, 0, nil
+reaper = {
+    EnumProjects = function() return project end,
+    time_precise = function() return now end,
+    defer = function(callback) pending = callback end,
+}
+assert(loadfile(arg[1]))(project)
+for turn=1,200 do now = turn * 0.04; pending() end
+now = now + 0.2
+pending()
+"""
+    result = subprocess.run(
+        [lua, "-", str(ROOT / "tests/fixtures/isolation_probe.lua")], input=driver,
+        env={**os.environ, "MCP_REAPER_PROBE_DIR": str(scratch)},
+        capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    records = read_heartbeat(scratch / "heartbeat.jsonl")
+    assert [row[0] for row in records] == list(range(1, 203)), records
+    gaps = [later[1] - earlier[1] for earlier, later in zip(records, records[1:])]
+    assert summarize_series(gaps[:-1], INTERVAL_MS, TARGET_SAMPLES)["_passes"]
+    assert count_missed(gaps, INTERVAL_MS) == 1
+    assert not summarize_series(gaps, INTERVAL_MS, TARGET_SAMPLES)["_passes"]
+    assert heartbeat_window_records(
+        scratch / "heartbeat.jsonl", 0, TARGET_SAMPLES, 1, end_sequence=202) == records
+
+
 def self_test(native_binary):
     """Deterministic offline coverage for the watchdog, percentiles and record validators."""
     results = []
@@ -2521,6 +2555,12 @@ time.sleep(120)
 """
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-isolation-offline-") as temporary:
         scratch = Path(temporary)
+        lua = (os.environ.get("MCP_REAPER_LUA") or shutil.which("lua5.4")
+               or shutil.which("lua"))
+        heartbeat_probe_skipped = not lua
+        if lua:
+            self_test_heartbeat_probe(lua, scratch)
+            results.append("heartbeat callback cadence and genuine stall detection")
         pid_file = scratch / "child.pid"
         with common.run_process([_python_executable(), "-c", fixture, str(pid_file)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2663,6 +2703,16 @@ time.sleep(0.05)
                     "heartbeat": consistent["heartbeat"], "rpc": consistent["rpc"],
                     "evidence_id": common.sha256_bytes(raw_bytes)}
         validate_raw_load_item(raw_item, raw_bytes)
+        # A faster host produces more heartbeats across the same RPC window.
+        extended_raw = copy.deepcopy(raw_window)
+        extended_raw["heartbeat_samples_seconds"] = [0.04] * 300
+        extended_bytes = json.dumps(extended_raw, sort_keys=True).encode("utf-8")
+        extended_item = {
+            **raw_item,
+            "heartbeat": public_series(summarize_series([0.04] * 300, 50, 200)),
+            "evidence_id": common.sha256_bytes(extended_bytes),
+        }
+        validate_load_item(extended_item, extended_bytes)
         stale = dict(raw_item, evidence_id=common.sha256_bytes(b"different"))
         try:
             validate_raw_load_item(stale, raw_bytes)
@@ -3000,6 +3050,8 @@ print(status.available and "AVAILABLE" or "UNAVAILABLE", status.code or "", stat
     if provisioning_blocked is not None:
         print(f"blocked - private production provisioning: {provisioning_blocked}")
         return 2
+    if heartbeat_probe_skipped:
+        print("skip - heartbeat probe check requires Lua")
     if worker_status_skipped:
         print("skip - synchronous worker status and manifest tamper check requires POSIX and Lua")
     print("RT-04 offline harness self-test passed.")

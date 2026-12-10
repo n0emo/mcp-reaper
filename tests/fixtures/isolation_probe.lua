@@ -4,25 +4,15 @@ local project = ...
 assert(project and reaper.EnumProjects(-1) == project, "No verified active isolation project")
 local scratch = assert(os.getenv("MCP_REAPER_PROBE_DIR"))
 local path = scratch .. "/heartbeat.jsonl"
-local interval = 0.05
-
 local file = assert(io.open(path, "wb"))
 
 local sequence = 0
-local next_sample = reaper.time_precise()
 
 local function beat()
     local now = reaper.time_precise()
-    if now >= next_sample then
-        sequence = sequence + 1
-        file:write(string.format("%d\t%.9f\n", sequence, now))
-        file:flush()
-        next_sample = next_sample + interval
-        if next_sample < now then
-            -- Keep the schedule honest: report the catch-up cadence instead of bursting.
-            next_sample = now + interval
-        end
-    end
+    sequence = sequence + 1
+    file:write(string.format("%d\t%.9f\n", sequence, now))
+    file:flush()
     reaper.defer(beat)
 end
 
