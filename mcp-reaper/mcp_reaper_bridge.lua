@@ -1,0 +1,709 @@
+-- @description mcp-reaper bridge
+-- @version 0.2.0
+-- @author Albert Shefner
+-- @link https://github.com/n0emo/mcp-reaper
+-- @provides
+--   [main=main] mcp_reaper_bridge.lua
+--   [nomain] mcp_reaper_analysis_worker.lua
+--   [nomain] mcp_reaper_api_adapters.lua
+--   [nomain] mcp_reaper_artifacts.lua
+--   [nomain] mcp_reaper_async.lua
+--   [nomain] mcp_reaper_bridge_fs.lua
+--   [nomain] mcp_reaper_discovery.lua
+--   [nomain] mcp_reaper_discovery_catalog.lua
+--   [nomain] mcp_reaper_discovery_history.lua
+--   [nomain] mcp_reaper_discovery_manifests.lua
+--   [nomain] mcp_reaper_edit_requests.lua
+--   [nomain] mcp_reaper_execution.lua
+--   [nomain] mcp_reaper_items.lua
+--   [nomain] mcp_reaper_json.lua
+--   [nomain] mcp_reaper_midi.lua
+--   [nomain] mcp_reaper_native_scripts.lua
+--   [nomain] mcp_reaper_preference_registry.lua
+--   [nomain] mcp_reaper_preferences.lua
+--   [nomain] mcp_reaper_render.lua
+--   [nomain] mcp_reaper_render_publisher.lua
+--   [nomain] mcp_reaper_render_publisher_windows.lua
+--   [nomain] mcp_reaper_runtime.lua
+--   [nomain] mcp_reaper_runtime_resources.lua
+--   [nomain] mcp_reaper_runtime_store.lua
+--   [nomain] mcp_reaper_runtime_wire.lua
+--   [nomain] mcp_reaper_take_fx.lua
+--   [nomain] mcp_reaper_timeline.lua
+--   [nomain] mcp_reaper_track_common.lua
+--   [nomain] mcp_reaper_track_envelopes.lua
+--   [nomain] mcp_reaper_track_fx.lua
+--   [nomain] mcp_reaper_tracks.lua
+--   [nomain] mcp_reaper_windows.lua
+--   [nomain] mcp_reaper_windows_cleanup.lua
+--   [nomain] mcp_reaper_windows_render_copy.lua
+--   [nomain] mcp_reaper_windows_worker.lua
+--   [nomain] mcp_reaper_workflows.lua
+
+local separator = package.config:sub(1, 1)
+local directory = os.getenv("MCP_REAPER_BRIDGE_DIR")
+if not directory or directory == "" then
+    local home_variable = separator == "\\" and "USERPROFILE" or "HOME"
+    local home = os.getenv(home_variable)
+    if not home or home == "" then
+        reaper.ShowConsoleMsg("mcp-reaper: set MCP_REAPER_BRIDGE_DIR or " .. home_variable .. "\n")
+        return
+    end
+    directory = home .. separator .. ".mcp-reaper" .. separator .. "bridge"
+end
+
+local max_legacy_request_bytes = 256 * 1024
+local max_request_bytes = 1024 * 1024
+local max_notes = 1024
+-- POSIX deferred callbacks often run at roughly 40 ms cadence. A 50 ms poll
+-- gate then skips a turn and doubles request latency; keep the gate below the
+-- native defer cadence while leaving the Windows helper path unchanged.
+-- POSIX request discovery is a directory enumeration, not an external helper.
+-- Poll every deferred turn so a fast/irregular host turn does not skip RPC.
+local poll_interval = separator == "\\" and 0.05 or 0
+local next_poll = 0
+
+local function normalized_path(path)
+    local windows = separator == "\\"
+    local drive = ""
+    if windows then
+        path = path:gsub("\\", "/"):lower()
+        drive = path:match("^(%a:)") or ""
+        path = path:sub(#drive + 1)
+    end
+    local prefix = drive
+    if path:sub(1, 1) == "/" then
+        prefix = prefix .. ((windows and path:sub(1, 2) == "//") and "//" or "/")
+    end
+    local parts = {}
+    for part in path:gmatch("[^/]+") do
+        if part ~= "." then parts[#parts + 1] = part end
+    end
+    return prefix .. table.concat(parts, "/")
+end
+
+-- A newer copy of this bridge can take over the same spool within this REAPER session.
+local owner_section = "mcp-reaper-bridge"
+local owner_key = "spool:" .. normalized_path(directory)
+local owner = reaper.genGuid()
+if reaper.set_action_options then reaper.set_action_options(3) end
+reaper.SetExtState(owner_section, owner_key, owner, false)
+
+local runtime
+local function owns_spool()
+    if reaper.GetExtState(owner_section, owner_key) ~= owner then return false end
+    -- The spool owner key stops superseded bridge *copies*. The session
+    -- generation key additionally stops every older Lua runtime in this REAPER
+    -- process immediately after a reload, before any native admission or
+    -- filesystem ownership probe.
+    if runtime and runtime.generation_current and not runtime.generation_current() then return false end
+    return true
+end
+
+local function check(condition, message)
+    if not condition then
+        error(message, 0)
+    end
+end
+
+local function json_string(value)
+    local escaped = value:gsub('[%z\1-\31\\"]', function(byte)
+        if byte == '\\' or byte == '"' then
+            return '\\' .. byte
+        end
+        return string.format("\\u%04x", byte:byte())
+    end)
+    return '"' .. escaped .. '"'
+end
+
+local function json_number(value)
+    return (string.format("%.17g", value):gsub(",", "."))
+end
+
+local function finite(value)
+    return value and value == value and math.abs(value) < math.huge
+end
+
+local function read_number(value)
+    if value and value:match("^[%d.e+%-]+$") then
+        local number = tonumber(value)
+        if finite(number) then
+            return number
+        end
+    end
+end
+
+local guid_pattern = "^{" .. ("%x"):rep(8) .. ("%-" .. ("%x"):rep(4)):rep(3)
+    .. "%-" .. ("%x"):rep(12) .. "}$"
+
+local function checked_guid(guid)
+    check(guid and guid:match(guid_pattern), "Expected a REAPER GUID enclosed in braces.")
+    return guid:upper()
+end
+
+local function item_guid(item)
+    local ok, guid = reaper.GetSetMediaItemInfo_String(item, "GUID", "", false)
+    return ok and guid or nil
+end
+
+local function inspect_tracks()
+    local tracks = {}
+    for index = 1, reaper.CountTracks(0) do
+        local track = reaper.GetTrack(0, index - 1)
+        local _, name = reaper.GetTrackName(track)
+        local guid = reaper.GetTrackGUID(track)
+        tracks[#tracks + 1] = string.format(
+            '{"track_guid":%s,"name":%s,"index":%d}',
+            json_string(guid), json_string(name), index
+        )
+    end
+    return '{"tracks":[' .. table.concat(tracks, ",") .. ']}'
+end
+
+local function find_track(guid)
+    local found
+    local master_guid = reaper.GetTrackGUID(reaper.GetMasterTrack(0)):upper()
+    for index = 0, reaper.CountTracks(0) - 1 do
+        local track = reaper.GetTrack(0, index)
+        if reaper.GetTrackGUID(track):upper() == guid then
+            check(not found and master_guid ~= guid, "Track GUID is ambiguous in the active project.")
+            found = track
+        end
+    end
+    check(found, "Track GUID was not found in the active project.")
+    return found
+end
+
+local function find_item(guid)
+    local found, found_guid
+    for index = 0, reaper.CountMediaItems(0) - 1 do
+        local item = reaper.GetMediaItem(0, index)
+        local candidate = item_guid(item)
+        if candidate and candidate:upper() == guid then
+            check(not found, "Item GUID is ambiguous in the active project.")
+            found, found_guid = item, candidate
+        end
+    end
+    check(found, "Item GUID was not found in the active project.")
+    return found, found_guid
+end
+
+local track_common
+
+local function edit(description, operation, rollback)
+    if track_common and track_common.in_edit_group() then
+        return track_common.edit(track_common.active_project(), description, operation, rollback)
+    end
+    reaper.Undo_OnStateChangeEx2(0, "Prior project changes", -1, -1)
+    reaper.Undo_BeginBlock2(0)
+    local ok, result = pcall(operation)
+    local restored = true
+    if not ok then
+        restored = pcall(rollback)
+    end
+    reaper.Undo_EndBlock2(0, description, (ok or not restored) and -1 or 0)
+    if not restored then
+        error(tostring(result) .. " REAPER could not restore the original state. Use Undo.", 0)
+    end
+    if not ok then
+        error(result, 0)
+    end
+    reaper.UpdateArrange()
+    return result
+end
+
+local function create_midi_item(data)
+    local guid_text, start_text, length_text = data:match("^([^\t\n]+)\t([^\t\n]+)\t([^\t\n]+)\n$")
+    local guid = checked_guid(guid_text)
+    local start, length = read_number(start_text), read_number(length_text)
+    check(start and start >= 0 and length and length > 0, "Invalid MIDI item start or length.")
+    local finish = start + length
+    check(finite(finish) and finish > start, "The MIDI item end must be finite and after its start.")
+    local track = find_track(guid)
+    local item
+
+    return edit("MCP: Create MIDI item", function()
+        item = reaper.CreateNewMIDIItemInProj(track, start, finish, false)
+        check(item, "REAPER could not create the MIDI item.")
+        -- Include the new item in a native Undo block that also changes track metadata.
+        reaper.MarkTrackItemsDirty(track, item)
+        local created_guid = item_guid(item)
+        check(created_guid, "REAPER did not return the new item GUID.")
+        return string.format(
+            '{"item_guid":%s,"track_guid":%s,"start_seconds":%s,"length_seconds":%s}',
+            json_string(created_guid), json_string(reaper.GetTrackGUID(track)),
+            json_number(reaper.GetMediaItemInfo_Value(item, "D_POSITION")),
+            json_number(reaper.GetMediaItemInfo_Value(item, "D_LENGTH"))
+        )
+    end, function()
+        if item then
+            check(reaper.DeleteTrackMediaItem(track, item), "Could not remove the incomplete item.")
+        end
+    end)
+end
+
+local function integer_in(value, minimum, maximum)
+    return value and value % 1 == 0 and value >= minimum and value <= maximum
+end
+
+local function parse_notes(data, take, item_start, item_end)
+    local notes = {}
+    local remaining = data
+    local first_tick = math.ceil(reaper.MIDI_GetPPQPosFromProjQN(take, item_start) - 1e-8)
+    local last_tick = math.floor(reaper.MIDI_GetPPQPosFromProjQN(take, item_end) + 1e-8)
+    while remaining ~= "" do
+        check(#notes < max_notes, "Too many MIDI notes in one request.")
+        local ending = remaining:find("\n", 1, true)
+        check(ending, "Invalid MIDI note row.")
+        local row
+        row, remaining = remaining:sub(1, ending - 1), remaining:sub(ending + 1)
+        local pitch_text, velocity_text, channel_text, start_text, duration_text =
+            row:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)$")
+        local pitch, velocity, channel = read_number(pitch_text), read_number(velocity_text), read_number(channel_text)
+        local start, duration = read_number(start_text), read_number(duration_text)
+        local label = "Note " .. (#notes + 1) .. ": "
+        check(integer_in(pitch, 0, 127) and integer_in(velocity, 1, 127) and integer_in(channel, 1, 16),
+            label .. "pitch, velocity or channel is out of range.")
+        check(start and start >= 0 and duration and duration > 0, label .. "invalid start or duration.")
+        local start_beat, end_beat = item_start + start, item_start + start + duration
+        check(finite(end_beat) and end_beat <= item_end + 1e-9, label .. "outside the MIDI item.")
+        local start_ppq = reaper.MIDI_GetPPQPosFromProjQN(take, start_beat)
+        local end_ppq = reaper.MIDI_GetPPQPosFromProjQN(take, end_beat)
+        check(finite(start_ppq) and finite(end_ppq), label .. "invalid MIDI tick position.")
+        local start_tick = math.max(first_tick, math.floor(start_ppq + 0.5))
+        local end_tick = math.min(last_tick, math.floor(end_ppq + 0.5))
+        check(end_tick > start_tick and end_ppq - start_ppq >= 1 - 1e-8,
+            label .. "the duration must be at least one MIDI tick within the item.")
+        notes[#notes + 1] = { start_tick, end_tick, channel - 1, pitch, velocity }
+    end
+    check(#notes > 0, "Expected at least one MIDI note.")
+    return notes
+end
+
+local function create_midi_notes(data)
+    local guid_text, rows = data:match("^([^\n]+)\n(.*)$")
+    local item, guid = find_item(checked_guid(guid_text))
+    local take = reaper.GetActiveTake(item)
+    check(take and reaper.TakeIsMIDI(take), "The item's active take must be MIDI.")
+    local position = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+    local length = reaper.GetMediaItemInfo_Value(item, "D_LENGTH")
+    local item_start = reaper.TimeMap2_timeToQN(0, position)
+    local item_end = reaper.TimeMap2_timeToQN(0, position + length)
+    local notes = parse_notes(rows, take, item_start, item_end)
+    local saved, original = reaper.MIDI_GetAllEvts(take, "")
+    check(saved, "REAPER could not snapshot the original MIDI events.")
+
+    return edit("MCP: Create MIDI notes", function()
+        for index, note in ipairs(notes) do
+            local start_tick, end_tick, channel, pitch, velocity = table.unpack(note)
+            check(reaper.MIDI_InsertNote(take, false, false, start_tick, end_tick, channel, pitch, velocity, true),
+                "REAPER could not insert note " .. index .. ".")
+        end
+        reaper.MIDI_Sort(take)
+        return string.format('{"item_guid":%s,"inserted_count":%d}', json_string(guid), #notes)
+    end, function()
+        check(reaper.MIDI_SetAllEvts(take, original), "Could not restore the original MIDI events.")
+    end)
+end
+
+local bridge_source = debug.getinfo(1, "S").source
+local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+local root_directory = directory
+local midi
+local track_tools, track_json, execution_tools
+local workflow_tools, timeline_tools
+
+local function ensure_track_runtime()
+    if not track_common then
+        track_json = dofile(source_directory .. "mcp_reaper_json.lua")
+        track_common = assert(loadfile(source_directory .. "mcp_reaper_track_common.lua"))(
+            track_json, check, guid_pattern)
+    end
+    if not runtime then
+        runtime = assert(loadfile(source_directory .. "mcp_reaper_runtime.lua"))(
+            track_json, check, track_common, root_directory, source_directory)
+        directory = runtime.directory
+    end
+end
+
+local function handle_midi(data)
+    ensure_track_runtime()
+    if not midi then
+        local load_midi = assert(loadfile(source_directory .. "mcp_reaper_midi.lua"))
+        midi = load_midi(track_json, check, guid_pattern, item_guid, track_common)
+    end
+    local request = track_json.decode(data)
+    local target = request.target
+    request.target = nil
+    return runtime.with_target(target, function() return midi(track_json.encode(request)) end)
+end
+
+local function read_envelope(data)
+    local request = track_json.decode(data)
+    check(track_json.is_object(request) and type(request.tool) == "string"
+        and track_json.is_object(request.arguments), "Invalid bridge envelope.")
+    for key in pairs(request) do
+        check(key == "tool" or key == "arguments" or key == "target", "Invalid bridge envelope field.")
+    end
+    return request
+end
+
+local function track_envelope(data, handlers)
+    local request = read_envelope(data)
+    local handler = handlers[request.tool]
+    check(type(handler) == "function", "Unknown bridge tool.")
+    return runtime.with_target(request.target, function(project)
+        if request.tool == "execute_lua" and runtime.on_main then
+            return track_json.encode(runtime.on_main(function()
+                return handler(project, request.arguments)
+            end))
+        end
+        return track_json.encode(handler(project, request.arguments))
+    end)
+end
+
+local function load_tracks()
+    ensure_track_runtime()
+    if not track_tools then
+        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+        track_tools = {}
+        local fx_tools = assert(loadfile(source_directory .. "mcp_reaper_track_fx.lua"))(
+            track_json, check, track_common)
+        track_common.resolve_fx = fx_tools.resolve_fx
+        for _, module in ipairs({"mcp_reaper_tracks.lua", "mcp_reaper_track_envelopes.lua"}) do
+            local handlers = assert(loadfile(source_directory .. module))(track_json, check, track_common)
+            for name, handler in pairs(handlers) do track_tools[name] = handler end
+        end
+        for name, handler in pairs(fx_tools) do
+            if name ~= "resolve_fx" then track_tools[name] = handler end
+        end
+    end
+    return track_tools
+end
+
+local function load_execution()
+    ensure_track_runtime()
+    if not execution_tools then
+        local source_directory = bridge_source:match("^@(.*[/\\])") or "." .. separator
+        execution_tools = assert(loadfile(source_directory .. "mcp_reaper_execution.lua"))(
+            track_json, check, track_common)
+    end
+    return execution_tools
+end
+
+local handle
+
+local function task_handler(tool)
+    if not timeline_tools then
+        timeline_tools = assert(loadfile(source_directory .. "mcp_reaper_timeline.lua"))(
+            track_json, check, track_common, runtime)
+    end
+    if not timeline_tools[tool] and not workflow_tools then
+        workflow_tools = assert(loadfile(source_directory .. "mcp_reaper_workflows.lua"))(
+            track_json, check, track_common, runtime)
+    end
+    return timeline_tools[tool] or (workflow_tools and workflow_tools[tool])
+end
+
+local function edit_step(step, args, project, target)
+    local tool, namespace = step.tool, step.namespace
+    if args.expected_revision == nil and namespace ~= "midi_json" and namespace ~= "legacy" and tool ~= "call_api" then
+        if namespace == "track_json" or namespace == "execution_json" or not runtime.handlers[tool]
+            or tool == "execute_lua_typed" or tool == "start_lua_job" then
+            -- Typed runtime handlers reject unknown arguments; these handlers accept the project token.
+            args.expected_revision = track_common.project_revision(project)
+        end
+    end
+    if namespace == "legacy" then
+        local body = step.legacy_request
+        check(type(body) == "string" and body:sub(1, #tool + 1) == tool .. "\n", "Invalid legacy edit step.")
+        return track_json.decode(handle(body))
+    elseif namespace == "midi_json" then
+        return track_json.decode(handle_midi(track_json.encode({tool = tool, arguments = args, target = target})))
+    elseif namespace == "track_json" then
+        local handler = load_tracks()[tool]
+        return handler(project, args)
+    elseif namespace == "execution_json" then
+        local handler = load_execution()[tool]
+        return handler(project, args)
+    elseif runtime.handlers[tool] then
+        return runtime.dispatch(tool, args, target)
+    end
+    local handler = task_handler(tool)
+    check(type(handler) == "function", "Unknown bridge edit tool.")
+    return handler(project, args)
+end
+
+local action_sections = {main = 0, midi_editor = 32060, midi_event_list = 32061, media_explorer = 32063}
+
+local function context_route(value)
+    local id = action_sections[value] or value
+    if type(id) ~= "number" or id % 1 ~= 0 then return false end
+    return id ~= 0 and id ~= 32060 and id ~= 32061 and id ~= 32063
+end
+
+local function require_action_target(request)
+    local args = request.arguments
+    if (request.tool == "get_action_state" or request.tool == "run_action")
+        and type(args) == "table" and context_route(args.section) then
+        local pinned = type(request.target) == "table" and type(request.target.instance_id) == "string"
+            and type(request.target.project_id) == "string"
+        if request.tool == "run_action" then
+            check(pinned, "Supply an explicit target.instance_id and target.project_id for a section context route.")
+        else
+            -- An unpinned inspection may report why it is unavailable, but it cannot mint a token.
+            args._context_pinned = pinned
+        end
+    end
+end
+
+local function handle_v013(data)
+    ensure_track_runtime()
+    local request = read_envelope(data)
+    require_action_target(request)
+    if request.tool == "legacy_dispatch" then
+        local body = request.arguments.request
+        check(type(body) == "string" and (body:match("^get_project_name\n")
+            or body:match("^inspect_tracks\n") or body:match("^create_midi_item\n")
+            or body:match("^create_midi_notes\n")), "Invalid legacy request.")
+        return runtime.with_target(request.target, function() return handle(body) end)
+    elseif request.tool == "apply_edit_request" then
+        return track_json.encode(runtime.apply_edit_request(request.arguments, request.target, edit_step))
+    elseif runtime.handlers[request.tool] then
+        return track_json.encode(runtime.dispatch(request.tool, request.arguments, request.target))
+    end
+    local handler = task_handler(request.tool)
+    check(type(handler) == "function", "Unknown bridge tool.")
+    if (request.tool == "get_action_state" or request.tool == "run_action")
+        and request.arguments.section ~= "main" and request.arguments.section ~= 0 then
+        return track_json.encode(handler(runtime.project(request.target), request.arguments))
+    end
+    return runtime.with_target(request.target, function(project)
+        return track_json.encode(handler(project, request.arguments))
+    end)
+end
+
+handle = function(body)
+    check(body and #body <= max_request_bytes and body:sub(-1) == "\n", "Invalid bridge request.")
+    local command, data = body:match("^([a-z0-9_]+)\n(.*)$")
+    if command == "midi_json" then
+        return handle_midi(data)
+    elseif command == "track_json" then
+        return track_envelope(data, load_tracks())
+    elseif command == "execution_json" then
+        return track_envelope(data, load_execution())
+    elseif command == "v013_json" then
+        return handle_v013(data)
+    end
+    check(#body <= max_legacy_request_bytes, "Invalid bridge request.")
+    if command == "get_project_name" and data == "" then
+        local name = reaper.GetProjectName(0)
+        check(type(name) == "string", "REAPER could not read the current project name.")
+        return name
+    elseif command == "inspect_tracks" and data == "" then
+        return inspect_tracks()
+    elseif command == "create_midi_item" then
+        return create_midi_item(data)
+    elseif command == "create_midi_notes" then
+        return create_midi_notes(data)
+    end
+    error("Invalid bridge request.", 0)
+end
+
+local max_pending_requests, max_resume_per_turn = 4, 4
+local request_scheduler
+local shutdown_started, shutdown_deadline
+
+local function publish_response(entry, ok, result)
+    -- async.requests passes {key = {base, claimed}, ...}; respond_direct passes
+    -- {base, claimed} directly.
+    local target = type(entry) == "table" and type(entry.key) == "table" and entry.key or entry
+    -- Observe deletion boundaries even after a partially applied/rejected request.
+    pcall(runtime.observe_project_changes)
+    -- A disconnect (claim removal) never proves the mutation failed. The
+    -- handler/journal was already allowed to finish, but a late public reply
+    -- must not be published after the caller stopped waiting.
+    local claim = io.open(target.claimed, "rb")
+    if not claim then return end
+    claim:close()
+    local response = (ok and "ok\n" or "error\n") .. tostring(result)
+    local temporary = target.base .. ".reply"
+    local output = target.base .. ".res"
+    local file = io.open(temporary, "wb")
+    local published
+    if file then
+        local written = file:write(response)
+        local closed = file:close()
+        published = written and closed and os.rename(temporary, output)
+        if not published then
+            os.remove(temporary)
+        end
+    end
+    if not os.remove(target.claimed) and published then
+        os.remove(output)
+    end
+end
+
+local function scheduler()
+    if not request_scheduler then
+        request_scheduler = runtime.async.requests({
+            handle = handle, complete = publish_response,
+            max_pending = max_pending_requests,
+            on_error = function(problem)
+                reaper.ShowConsoleMsg("MCP REAPER reply publication: " .. tostring(problem) .. "\n")
+            end,
+        })
+    end
+    return request_scheduler
+end
+
+local function respond_direct(filename)
+    if not owns_spool() then return end
+    local base = directory .. separator .. filename:sub(1, -5)
+    local claimed = base .. ".run"
+    if not os.rename(base .. ".req", claimed) then
+        return
+    end
+
+    local request = io.open(claimed, "rb")
+    if not request then
+        os.remove(claimed)
+        return
+    end
+    local body = request:read(max_request_bytes + 1)
+    request:close()
+
+    if track_common and track_common.take_revision_mutation then
+        track_common.take_revision_mutation()
+    end
+    local ok, result = pcall(handle, body)
+    local entry = {base = base, claimed = claimed}
+    local mutated = track_common and track_common.take_revision_mutation
+        and track_common.take_revision_mutation()
+    if mutated then
+        -- An edit reply carries a revision. Give REAPER one deferred turn to
+        -- publish its native state-change counter before the caller can read
+        -- that revision again. This does not delay read-only RPC probes.
+        reaper.defer(function() publish_response(entry, ok, result) end)
+    else
+        publish_response(entry, ok, result)
+    end
+end
+
+local function claim_request(filename)
+    if not owns_spool() then return false end
+    local base = directory .. separator .. filename:sub(1, -5)
+    local claimed = base .. ".run"
+    if not os.rename(base .. ".req", claimed) then
+        return false
+    end
+    local request = io.open(claimed, "rb")
+    if not request then
+        os.remove(claimed)
+        return false
+    end
+    local body = request:read(max_request_bytes + 1)
+    request:close()
+    local added, problem = pcall(scheduler().add, scheduler(), {base = base, claimed = claimed}, body)
+    if not added then
+        reaper.ShowConsoleMsg("MCP REAPER request claim: " .. tostring(problem) .. "\n")
+        os.remove(claimed)
+        return false
+    end
+    return true
+end
+
+local function poll_once()
+    runtime.step_client()
+    runtime.tick()
+    local queue = scheduler()
+    queue:drive(max_resume_per_turn)
+    local now = reaper.time_precise()
+    if now >= next_poll and not queue:full() then
+        next_poll = now + poll_interval
+        reaper.EnumerateFiles(directory, -1)
+
+        local index = 0
+        while true do
+            local filename = reaper.EnumerateFiles(directory, index)
+            if not filename then
+                break
+            end
+            if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
+                -- Admit at most one new request per deferred turn. The claim
+                -- (.req -> .run) remains in place until handler and durability
+                -- acknowledgements complete.
+                if claim_request(filename) then break end
+                if queue:full() then break end
+            end
+            index = index + 1
+        end
+    end
+end
+
+local sync_bootstrapped = false
+local function poll_sync()
+    if not sync_bootstrapped then
+        runtime.tick()
+        sync_bootstrapped = true
+        return
+    end
+    local now = reaper.time_precise()
+    if now >= next_poll then
+        next_poll = now + poll_interval
+        reaper.EnumerateFiles(directory, -1)
+
+        local index = 0
+        while true do
+            local filename = reaper.EnumerateFiles(directory, index)
+            if not filename then
+                break
+            end
+            if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
+                respond_direct(filename)
+            end
+            index = index + 1
+        end
+    end
+    runtime.tick()
+end
+
+local function poll()
+    if not owns_spool() then
+        if request_scheduler then
+            request_scheduler:abandon()
+            request_scheduler = nil
+        end
+        -- REAPER is still alive: keep the retirement proof resumable across
+        -- deferred turns instead of spinning tick/drain in one callback.
+        if not shutdown_started then
+            shutdown_started = true
+            shutdown_deadline = reaper.time_precise() + 3
+            runtime.begin_shutdown("bridge_replaced")
+        end
+        local status = runtime.step_shutdown()
+        if status == "waiting" and reaper.time_precise() < shutdown_deadline then
+            reaper.defer(poll)
+            return
+        end
+        runtime.finish_shutdown()
+        return
+    end
+    if runtime.async_available() then
+        poll_once()
+    else
+        if request_scheduler and request_scheduler:pending_count() > 0 then
+            request_scheduler:fail_all("The verified bridge-fs fast mode became unavailable; "
+                .. "the request outcome is uncertain.")
+            request_scheduler:drive(max_resume_per_turn)
+        end
+        poll_sync()
+    end
+    reaper.defer(poll)
+end
+
+ensure_track_runtime()
+reaper.atexit(function()
+    runtime.shutdown("shutdown")
+end)
+poll()
