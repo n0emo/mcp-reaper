@@ -1345,9 +1345,6 @@ end)
 local async_was_available = false
 function runtime.tick()
     if stopped or not generation_current() then return end
-    -- Spread collector work across turns instead of concentrating it in an
-    -- allocation-heavy request or audio-capture callback. Keep normal GC on.
-    if collectgarbage("isrunning") then collectgarbage("step", 64) end
     local available = runtime.async_available()
     if available then
         async_was_available = true

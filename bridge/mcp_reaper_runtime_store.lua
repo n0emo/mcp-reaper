@@ -61,7 +61,12 @@ $file=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::W
 $file.Dispose()
 ]=])
     end
-    local ok = os.execute("umask 077; : 2>/dev/null > " .. quote(path))
+    local mark = reaper.time_precise()
+    local command = "umask 077; : 2>/dev/null > " .. quote(path)
+    if _G.mcp_latency then _G.mcp_latency("prepare_command", mark) end
+    mark = reaper.time_precise()
+    local ok = os.execute(command)
+    if _G.mcp_latency then _G.mcp_latency("private_create_execute", mark) end
     return ok == true or ok == 0
 end
 
@@ -971,8 +976,12 @@ local function fast_direct_write(filename, source, limit)
     os.remove(temporary)
     local file, failure = io.open(temporary, "wb")
     if not file then return false, failure end
+    local write_at = reaper.time_precise()
     local written = file:write(source)
+    if _G.mcp_latency then _G.mcp_latency("write_temporary", write_at) end
+    local close_at = reaper.time_precise()
     local closed = file:close()
+    if _G.mcp_latency then _G.mcp_latency("close_temporary", close_at) end
     if not (written and closed) then os.remove(temporary); return false end
     if not os.rename(temporary, filename) then
         -- Private render/control files may already exist on a retry. Replacing
@@ -1414,22 +1423,33 @@ local function publish_bytes(path, source, limit, private, owner, mode)
     if fast_client and fast_client() and not fast_suspend then
         return fast_write_bytes(path, source, limit, mode or "replace", owner)
     end
+    local traced_at = reaper.time_precise()
     local temporary = path .. "." .. session_id .. ".tmp"
     if windows and private and not private_sync then
         os.remove(temporary)
         return win.private_publish(temporary, path, source)
     end
     if private then
+        local mark = reaper.time_precise()
         os.remove(temporary)
+        if _G.mcp_latency then _G.mcp_latency("remove_temporary", mark) end
+        mark = reaper.time_precise()
         if not private_create(temporary) then return false end
+        if _G.mcp_latency then _G.mcp_latency("private_create", mark) end
     end
+    local open_at = reaper.time_precise()
     local file = io.open(temporary, windows and private and "r+b" or "wb")
+    if _G.mcp_latency then _G.mcp_latency("open_temporary", open_at) end
     if not file then
         os.remove(temporary)
         return false
     end
+    local write_at = reaper.time_precise()
     local written = file:write(source)
+    if _G.mcp_latency then _G.mcp_latency("write_temporary", write_at) end
+    local close_at = reaper.time_precise()
     local closed = file:close()
+    if _G.mcp_latency then _G.mcp_latency("close_temporary", close_at) end
     if written and closed then
         if private and private_sync then
             local synced, problem = pcall(private_sync, temporary)
@@ -1438,7 +1458,11 @@ local function publish_bytes(path, source, limit, private, owner, mode)
                 return false
             end
         end
-        if store.replace_file(temporary, path) then return true end
+        local replace_at = reaper.time_precise()
+        local replaced = store.replace_file(temporary, path)
+        if _G.mcp_latency then _G.mcp_latency("replace_file", replace_at) end
+        if _G.mcp_latency then _G.mcp_latency("publish_bytes", traced_at) end
+        if replaced then return true end
     end
     os.remove(temporary)
     return false
@@ -1455,7 +1479,10 @@ end
 store.replace_file = replace_file
 
 local function publish(path, value, limit, private, owner, mode)
-    return publish_bytes(path, json.encode(value), limit, private, owner, mode)
+    local encoded_at = reaper.time_precise()
+    local encoded = json.encode(value)
+    if _G.mcp_latency then _G.mcp_latency("encode_record", encoded_at) end
+    return publish_bytes(path, encoded, limit, private, owner, mode)
 end
 
 read_current = function(path, limit)
