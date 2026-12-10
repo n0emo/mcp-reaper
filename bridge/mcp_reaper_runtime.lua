@@ -733,9 +733,7 @@ write_job = function(job)
     if job.render_publication then return false end
     local record = job.record
     record.updated_unix_ms = os.time() * 1000
-    local traced_at = reaper.time_precise()
     local ok, written = pcall(store.write_job, record)
-    if _G.mcp_latency then _G.mcp_latency("write_job", traced_at) end
     if not ok or not written then
         if not job.persistence_error then report_cleanup("Could not save Lua job " .. record.job_id .. ".") end
         job.persistence_error = true
@@ -1077,7 +1075,6 @@ local function retry_terminal_writes()
 end
 
 local function main_step(job, call)
-    local traced_at = reaper.time_precise()
     local thread = coroutine.running()
     local hook, mask, count = debug.gethook(thread)
     local exhausted = {}
@@ -1087,7 +1084,6 @@ local function main_step(job, call)
         return call.callback(table.unpack(call.args, 1, call.args.n))
     end))
     if hook == nil or type(hook) == "function" then restore_hook(thread, hook, mask, count) end
-    if _G.mcp_latency then _G.mcp_latency("main_step", traced_at) end
     if exhausted[1] then return table.pack(false, "Lua instruction limit exceeded.") end
     return result
 end
@@ -1317,9 +1313,7 @@ local maintenance = async.maintenance(function()
     local heartbeat_interval = degraded_windows and 3 or 1
     local heartbeat_ran = false
     if now >= next_heartbeat then
-        local traced_heartbeat = reaper.time_precise()
         check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
-        if _G.mcp_latency then _G.mcp_latency("heartbeat", traced_heartbeat) end
         next_heartbeat = reaper.time_precise() + heartbeat_interval
         heartbeat_ran = true
     end
@@ -1330,23 +1324,17 @@ local maintenance = async.maintenance(function()
     -- In degraded Windows mode, stagger native-script inventory scans away from
     -- heartbeat turns so one deferred callback never stacks two PowerShell
     -- calls past the bridge request timeout.
-    local traced_scripts = reaper.time_precise()
     native_scripts.tick(degraded_windows and heartbeat_ran)
-    if _G.mcp_latency then _G.mcp_latency("native_scripts.tick", traced_scripts) end
     retry_terminal_writes()
     local job = table.remove(queue, 1)
     if job then
-        local traced_advance = reaper.time_precise()
         advance(job, now)
-        if _G.mcp_latency then _G.mcp_latency("advance", traced_advance) end
         if live_jobs[job.record.job_id] and not job.finishing then queue[#queue + 1] = job end
     end
     -- Degraded-mode startup/recovery scans can take several seconds on Windows;
     -- refresh the heartbeat before returning if the interval already elapsed.
     if degraded_windows and reaper.time_precise() >= next_heartbeat then
-        local traced_heartbeat = reaper.time_precise()
         check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
-        if _G.mcp_latency then _G.mcp_latency("heartbeat", traced_heartbeat) end
         next_heartbeat = reaper.time_precise() + heartbeat_interval
     end
 end)
@@ -1357,9 +1345,9 @@ end)
 local async_was_available = false
 function runtime.tick()
     if stopped or not generation_current() then return end
-    local traced_gc = reaper.time_precise()
+    -- Spread collector work across turns instead of concentrating it in an
+    -- allocation-heavy request or audio-capture callback. Keep normal GC on.
     if collectgarbage("isrunning") then collectgarbage("step", 64) end
-    if _G.mcp_latency then _G.mcp_latency("gc_step", traced_gc) end
     local available = runtime.async_available()
     if available then
         async_was_available = true
@@ -1372,9 +1360,7 @@ function runtime.tick()
             "The bridge-fs fast-mode candidate became unavailable during maintenance."
         return "error", runtime.last_maintenance_error
     end
-    local traced_at = reaper.time_precise()
     local status, problem = maintenance:step()
-    if _G.mcp_latency then _G.mcp_latency("maintenance", traced_at) end
     if status == "error" then
         runtime.last_maintenance_error = diagnostic(problem)
     end

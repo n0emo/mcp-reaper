@@ -27,10 +27,11 @@ jobs:
           echo '5b33b51db5dac1f74172b449eb765b9778df4dbdcb164d930a947d8cb3476656  reaper.tar.xz' | sha256sum --check
           tar -xf reaper.tar.xz
           echo "$RUNNER_TEMP/reaper_linux_aarch64/REAPER" >> "$GITHUB_PATH"
-      - name: Measure isolated bulk capture with latency tracing
-        env:
-          MCP_REAPER_LATENCY_LOG: ${{ runner.temp }}/latency.tsv
-        run: xvfb-run -a python3 -u scripts/test-runtime-isolation.py --binary target/release/mcp-reaper --evidence-dir "$RUNNER_TEMP/evidence"
+      - name: Verify the paced runtime twice without tracing
+        run: |
+          for sample in 1 2; do
+            xvfb-run -a python3 -u scripts/test-runtime-isolation.py --binary target/release/mcp-reaper --evidence-dir "$RUNNER_TEMP/evidence/$sample"
+          done
       - name: Show slow callback diagnostics
         if: always()
         run: |
