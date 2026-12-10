@@ -68,6 +68,10 @@ jobs:
           reapack-index --version
           reapack-index --version | grep -Eq '(^|[^0-9])1\.2\.6([^0-9]|$)'
 
+      - name: Install Lua for Rust integration fixtures
+        if: ${{ !matrix.cross }}
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+
       - name: Check formatting and run tests
         if: ${{ !matrix.cross }}
         env:

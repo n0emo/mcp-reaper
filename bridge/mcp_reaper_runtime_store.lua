@@ -160,7 +160,7 @@ store.artifacts_directory = path_join(directory, "artifacts-v1")
 private_directory(store.artifacts_directory)
 store.artifact_workers_directory = path_join(directory, "artifact-workers-v1")
 store.retired_generations_directory = path_join(directory, "retired-generations-v1")
-store.bridge_version = "0.1.5"
+store.bridge_version = "0.2.0"
 store.artifact_worker_protocol = 1
 -- Atomic visibility only by default. A trusted parent may install a private-file
 -- sync callback; this is never reachable from MCP input.
