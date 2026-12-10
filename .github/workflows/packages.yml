@@ -12,10 +12,6 @@ jobs:
   isolation:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        gc: [normal, stopped]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,21 +27,25 @@ jobs:
           echo '5b33b51db5dac1f74172b449eb765b9778df4dbdcb164d930a947d8cb3476656  reaper.tar.xz' | sha256sum --check
           tar -xf reaper.tar.xz
           echo "$RUNNER_TEMP/reaper_linux_aarch64/REAPER" >> "$GITHUB_PATH"
-      - name: Compare publication phases with normal or stopped collector
+      - name: Prepare executable tmpfs for timing isolation
+        run: |
+          mkdir -p "$RUNNER_TEMP/isolation-ram"
+          sudo mount -t tmpfs -o "size=1G,mode=0700,uid=$(id -u),gid=$(id -g),nodev,nosuid,exec" tmpfs "$RUNNER_TEMP/isolation-ram"
+          findmnt --target "$RUNNER_TEMP/isolation-ram" --output TARGET,FSTYPE,OPTIONS
+      - name: Verify unchanged runtime twice on tmpfs with normal collection
         env:
-          MCP_REAPER_LATENCY_LOG: ${{ runner.temp }}/latency.tsv
-          MCP_REAPER_DIAGNOSTIC_GC: ${{ matrix.gc }}
-        run: xvfb-run -a python3 -u scripts/test-runtime-isolation.py --binary target/release/mcp-reaper --evidence-dir "$RUNNER_TEMP/evidence"
-      - name: Show slow callback diagnostics
+          TMPDIR: ${{ runner.temp }}/isolation-ram
+        run: |
+          for sample in 1 2; do
+            xvfb-run -a python3 -u scripts/test-runtime-isolation.py --binary target/release/mcp-reaper --evidence-dir "$RUNNER_TEMP/evidence/$sample"
+          done
+      - name: Unmount isolated timing volume
         if: always()
         run: |
-          if [[ -f "$RUNNER_TEMP/latency.tsv" ]]; then
-            sort -k2,2nr "$RUNNER_TEMP/latency.tsv" | sed -n '1,80p'
-          fi
+          if mountpoint -q "$RUNNER_TEMP/isolation-ram"; then sudo umount "$RUNNER_TEMP/isolation-ram"; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: isolation-latency-${{ matrix.gc }}
+          name: isolation-tmpfs
           path: |
-            ${{ runner.temp }}/latency.tsv
             ${{ runner.temp }}/evidence/
