@@ -129,7 +129,7 @@ elseif mode:match("^render") then
     host.get_ini_file = function() return workspace .. "/reaper.ini" end
     host.genGuid = function() return "{ABCDEF12-ABCD-EF12-ABCD-EF1234567890}" end
     host.Main_SaveProjectEx = function(_, snapshot) write(snapshot, '\n  RENDER_FILE "output.wav"\n') end
-    local token = "mcp-render-ABCDEF12ABCDEF12ABCDEF1234567890"
+    local token = "mcp-render-abcdef12abcdef12abcdef1234567890"
     local transaction = store.directory .. "/" .. token .. ".transaction"
     if mode == "render-prepared" then
         store.exclusive_directory = function() error("simulated stop before launch", 0) end

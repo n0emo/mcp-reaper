@@ -1523,7 +1523,7 @@ exit 20
     emit_lua_journals(&lua, &root, &workspace, "render", now);
     age_death_tombstone(&root, now);
     let instance = root.instance(DEAD_INSTANCE);
-    let token = "mcp-render-ABCDEF12ABCDEF12ABCDEF1234567890";
+    let token = "mcp-render-abcdef12abcdef12abcdef1234567890";
     let owner = instance.join(format!("render-workers-v1/{token}.json"));
     let launcher = instance.join(format!("{token}.sh"));
     let status = instance.join(format!("{token}.done"));
