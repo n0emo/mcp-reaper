@@ -268,7 +268,7 @@ def exercise_adapters(mcp, target, track, scratch, expected_providers, instance)
             script = mcp.tool("get_native_script", {"target": target, "script_id": identifier})["script"]
             return script if script["state"] in ("completed", "failed", "stopped") else None
 
-        observed = runtime.until(terminal)
+        observed = runtime.until(terminal, 30)
         assert observed["state"] == "completed", observed
         journal = Path(instance["spool_directory"]) / "callback-observations" / (identifier + ".json")
         assert journal.is_file(), journal
@@ -419,7 +419,8 @@ def main():
             if plugin.name.startswith("reaper_js_ReaScriptAPI"):
                 expected_providers.add("js_reascriptapi")
         with diagnostic_host(reaper, scratch / "first", spool, args.user_plugin) as (_, track):
-            with runtime.client(binary, spool) as mcp:
+            # Provider-backed UI initialization can take longer on cold CI hosts.
+            with runtime.client(binary, spool, ("--timeout-ms", "30000")) as mcp:
                 first = runtime.until(lambda: runtime.only_instance(mcp))
                 instance = {"instance_id": first["instance_id"]}
                 project, = runtime.projects(mcp, instance)

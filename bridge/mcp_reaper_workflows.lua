@@ -252,8 +252,13 @@ local function media_explorer(project)
     if not window or not reaper.JS_Window_IsWindow(window) or not reaper.JS_Window_IsVisible(window)
         or not reaper.JS_Window_FindChildByID(window, 1001) then return nil, "context_closed" end
     if reaper.JS_Window_GetParent then
-        local parent = reaper.JS_Window_GetParent(window)
-        if parent and parent ~= main then return nil, "ambiguous_owner" end
+        local parent = window
+        for _ = 1, 32 do
+            parent = reaper.JS_Window_GetParent(parent)
+            if parent == main then return window end
+            if not parent then break end
+        end
+        return nil, "ambiguous_owner"
     end
     return window
 end
