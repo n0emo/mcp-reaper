@@ -445,6 +445,7 @@ function store.scoped_inventory(path, limit)
 end
 
 local function read_private_bytes(path, limit, expected, operation)
+    local traced_at = reaper.time_precise()
     if fast_client and fast_client() then
         -- Lock probing is the only operation that needs the POSIX helper's
         -- kernel-lock branch; on Windows fast mode worker locks are probed by
@@ -457,6 +458,7 @@ local function read_private_bytes(path, limit, expected, operation)
     local state = pipe:read("*l")
     local contents = state == "readable" and pipe:read((windows and 2 * limit or limit) + 2) or nil
     if not pipe_ok(pipe) then return nil, "unreadable" end
+    if _G.mcp_latency then _G.mcp_latency("metadata:" .. (path:match("([^/]+)$") or path), traced_at) end
     if state == "absent" then return nil, state end
     if state ~= "readable" then return nil, "unreadable" end
     contents = contents or ""

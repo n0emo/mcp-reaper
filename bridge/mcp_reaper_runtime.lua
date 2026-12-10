@@ -1317,7 +1317,9 @@ local maintenance = async.maintenance(function()
     local heartbeat_interval = degraded_windows and 3 or 1
     local heartbeat_ran = false
     if now >= next_heartbeat then
+        local traced_heartbeat = reaper.time_precise()
         check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
+        if _G.mcp_latency then _G.mcp_latency("heartbeat", traced_heartbeat) end
         next_heartbeat = reaper.time_precise() + heartbeat_interval
         heartbeat_ran = true
     end
@@ -1328,17 +1330,23 @@ local maintenance = async.maintenance(function()
     -- In degraded Windows mode, stagger native-script inventory scans away from
     -- heartbeat turns so one deferred callback never stacks two PowerShell
     -- calls past the bridge request timeout.
+    local traced_scripts = reaper.time_precise()
     native_scripts.tick(degraded_windows and heartbeat_ran)
+    if _G.mcp_latency then _G.mcp_latency("native_scripts.tick", traced_scripts) end
     retry_terminal_writes()
     local job = table.remove(queue, 1)
     if job then
+        local traced_advance = reaper.time_precise()
         advance(job, now)
+        if _G.mcp_latency then _G.mcp_latency("advance", traced_advance) end
         if live_jobs[job.record.job_id] and not job.finishing then queue[#queue + 1] = job end
     end
     -- Degraded-mode startup/recovery scans can take several seconds on Windows;
     -- refresh the heartbeat before returning if the interval already elapsed.
     if degraded_windows and reaper.time_precise() >= next_heartbeat then
+        local traced_heartbeat = reaper.time_precise()
         check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
+        if _G.mcp_latency then _G.mcp_latency("heartbeat", traced_heartbeat) end
         next_heartbeat = reaper.time_precise() + heartbeat_interval
     end
 end)

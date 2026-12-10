@@ -37,15 +37,6 @@ local file = assert(io.open(path, "wb"))
 local sequence = 0
 
 local function beat()
-    if os.remove(scratch .. "/collect-setup-garbage.request") then
-        local before = collectgarbage("count")
-        local started = reaper.time_precise()
-        collectgarbage("collect")
-        local after = collectgarbage("count")
-        local done = assert(io.open(scratch .. "/collect-setup-garbage.done", "wb"))
-        done:write(string.format("%.3f %.3f %.3f", before, after, (reaper.time_precise() - started) * 1000))
-        done:close()
-    end
     local now = reaper.time_precise()
     sequence = sequence + 1
     file:write(string.format("%d\t%.9f\n", sequence, now))
