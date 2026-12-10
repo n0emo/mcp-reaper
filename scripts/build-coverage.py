@@ -802,6 +802,7 @@ def assemble_bundle(
     summary_profiles: list[dict[str, Any]] = []
 
     seen_profiles: dict[str, dict[str, Any]] = {}
+    capability_validator = q.SchemaValidator(q.PLANNED / "evidence" / "capability.schema.json")
     captured_profiles = {root: {} for root, _ in components}
     native_descriptors = [(root, component, None) for root, component in components]
     for source_root, component, variant in (
@@ -864,7 +865,8 @@ def assemble_bundle(
             # carried rows reference the previous immutable bundle.  The copy
             # below resolves each reference from its owning root and the final
             # output validation rechecks every published byte/digest.
-            q.validate_capability_row(row, profile, expected_map, None)
+            q.validate_capability_row(row, profile, expected_map, None,
+                                      schema_validator=capability_validator)
         if seen_rows != set(expected_map):
             fail("capability rows do not exactly match the expected denominator")
 
@@ -897,7 +899,8 @@ def assemble_bundle(
         ]
         q.validate_profile(profile_copy, output)
         for row in rows:
-            q.validate_capability_row(row, profile_copy, expected_map, output)
+            q.validate_capability_row(row, profile_copy, expected_map, output,
+                                      schema_validator=capability_validator)
 
         profile_dir = output / "profiles" / profile_copy["profile_id"]
         _write_atomic(profile_dir / "profile.json", q.pretty_json_bytes(profile_copy))
@@ -1176,6 +1179,7 @@ def verify_bundle(
 
     total_profiles = 0
     total_rows = 0
+    capability_validator = q.SchemaValidator(q.PLANNED / "evidence" / "capability.schema.json")
     seen_profiles = set()
     native_runs = {target: [] for target in TARGETS}
     workflow_observations = {}
@@ -1243,7 +1247,8 @@ def verify_bundle(
                     if identity in seen:
                         fail(f"profile {profile['profile_id']}: duplicate row {identity!r}")
                     seen.add(identity)
-                    q.validate_capability_row(row, profile, expected_map, root)
+                    q.validate_capability_row(row, profile, expected_map, root,
+                                              schema_validator=capability_validator)
                     rows.append(row)
             if seen != set(expected_map):
                 missing = sorted(set(expected_map) - seen)

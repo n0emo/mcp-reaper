@@ -329,6 +329,26 @@ class Fixture:
 
 
 class SchemaContractTests(unittest.TestCase):
+    def test_reused_validator_checks_every_instance_and_resolves_each_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, kind in (("a", "string"), ("b", "integer")):
+                (root / f"{name}.json").write_text(json.dumps({
+                    "$ref": "#/$defs/value", "$defs": {"value": {"type": kind}},
+                }))
+            schema = root / "root.json"
+            schema.write_text(json.dumps({
+                "type": "object",
+                "properties": {"a": {"$ref": "a.json"}, "b": {"$ref": "b.json"}},
+                "required": ["a", "b"],
+            }))
+            validator = q.SchemaValidator(schema)
+            validator.validate({"a": "valid", "b": 1})
+            for value in ({"a": 1, "b": 1}, {"a": "valid", "b": "invalid"}, {"a": "valid"}):
+                with self.assertRaises(q.SchemaValidationError):
+                    validator.validate(value)
+            validator.validate({"a": "still valid", "b": 2})
+
     def test_validator_agrees_with_planned_evidence_examples(self):
         cases_path = ROOT / "tests" / "fixtures" / "planned" / "evidence" / "cases.json"
         cases = json.loads(cases_path.read_text(encoding="utf-8"))

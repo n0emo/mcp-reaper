@@ -296,9 +296,12 @@ class SchemaValidationError(QualificationError):
 
 
 class SchemaValidator:
+    """Reuse immutable schema documents and references, never validation results."""
+
     def __init__(self, root_schema: Path):
         self.root_schema = Path(root_schema).resolve(strict=True)
         self._cache: dict[Path, Any] = {}
+        self._references: dict[tuple[str, Path], tuple[Any, Path]] = {}
 
     def _document(self, path: Path) -> Any:
         path = path.resolve(strict=True)
@@ -324,6 +327,9 @@ class SchemaValidator:
         return current
 
     def _resolve(self, reference: str, current_path: Path, label: str) -> tuple[Any, Path]:
+        key = (reference, current_path)
+        if key in self._references:
+            return self._references[key]
         filename, pointer = urldefrag(reference)
         if not filename:
             document, path = self._document(current_path), current_path
@@ -333,7 +339,9 @@ class SchemaValidator:
         else:
             path = (current_path.parent / filename).resolve(strict=True)
             document = self._document(path)
-        return self._pointer(document, pointer, label), path
+        resolved = self._pointer(document, pointer, label), path
+        self._references[key] = resolved
+        return resolved
 
     def validate(self, instance: Any, *, root_schema: Path | None = None) -> None:
         schema_path = Path(root_schema).resolve(strict=True) if root_schema else self.root_schema
@@ -1338,8 +1346,13 @@ def validate_capability_row(
     profile: Mapping[str, Any],
     expected: Mapping[str, Mapping[str, Any]] | None = None,
     bundle_root: Path | None = None,
+    *,
+    schema_validator: SchemaValidator | None = None,
 ) -> None:
-    validate_planned(row, PLANNED / "evidence" / "capability.schema.json")
+    if schema_validator is None:
+        validate_planned(row, PLANNED / "evidence" / "capability.schema.json")
+    else:
+        schema_validator.validate(row)
     if row["profile_id"] != profile["profile_id"]:
         fail(
             f"row inherits observation from another profile: {row['profile_id']!r} "
