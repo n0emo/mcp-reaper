@@ -69,6 +69,8 @@ exit 18
     lock, done = path(".lock"), path(".done")
     owner = root / "spool/render-workers-v1" / (TOKEN + ".json")
     generator = [lua, ROOT / "tests/fixtures/render-launcher.lua", ROOT, root, platform]
+    if platform == "windows":
+        generator.append("launcher-only")
     child_pid = None
     controller = None
     command = [*launcher, path(".ps1" if platform == "windows" else ".sh")]

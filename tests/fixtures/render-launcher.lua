@@ -1,4 +1,4 @@
-local root, workspace, platform = ...
+local root, workspace, platform, mode = ...
 local sep = platform == "windows" and "\\" or "/"
 -- Generate the Windows launcher even on Unix.
 package.config = sep
@@ -76,6 +76,8 @@ if platform == "windows" then
     write(base .. ".ps1", common.render_worker_script(workspace .. "/reaper", workspace .. "/reaper.ini",
         workspace .. "/resources", base .. ".profile", workspace .. "/project/." .. token .. ".rpp",
         stage, target, base .. ".done", base .. ".cancel", base .. ".log", base .. ".lock", os.time() + 20, owner))
+    -- Dummy-child launcher checks use their own staging layout; admission is checked separately.
+    if mode == "launcher-only" then return end
     -- Verify Windows start_render admits the job and emits the reparse-safe publisher.
     local original_exists = reaper.file_exists
     reaper.file_exists = function(name)
