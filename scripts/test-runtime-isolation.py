@@ -2125,6 +2125,9 @@ def native_attempts(evidence, reaper, binary, scratch, run_id, target, phases, r
                 phases.record("mcp_ready", f"instance {first['instance_id']} session {first['session_id']} v{first['reaper_version']}")
                 profile = capture_isolation_profile(
                     mcp, binary, build_identity, host, project, evidence, watchdog_events)
+                (host.scratch / "collect-setup-garbage.request").write_text("collect setup garbage")
+                watch_until(lambda: (host.scratch / "collect-setup-garbage.done").is_file())
+                print("Setup garbage collection (before KB, after KB, ms):", (host.scratch / "collect-setup-garbage.done").read_text(), flush=True)
                 phases.record("load", "isolated load and interruption scenarios")
 
                 # Idle cell.
