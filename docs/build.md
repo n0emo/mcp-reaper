@@ -18,11 +18,12 @@ download support. Put it on `PATH` or set `C3C` to its executable path. Add the
 Rust standard library for the target you want to build.
 
 ```sh
-rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc aarch64-apple-darwin
+rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc aarch64-apple-darwin x86_64-apple-darwin
 
 just cross x86_64-pc-windows-msvc
 just cross aarch64-pc-windows-msvc
 just cross aarch64-apple-darwin
+just cross x86_64-apple-darwin
 ```
 
 The build reads the SDKs installed by `c3c` in `${XDG_CACHE_HOME:-$HOME/.cache}/c3`.
@@ -31,10 +32,11 @@ terminal, `c3c` prompts for the applicable SDK license when it downloads a
 new SDK. For unattended builds, `C3_SDK_ACCEPT_LICENSE=1` passes
 `--accept-license` to `c3c`. The workflow sets this for its build jobs.
 
-Cargo compiles the Rust program and links it with Rust's bundled LLVM linker
-against the SDK. Executables are written under `target/<target>/release/`, or
-under `CARGO_TARGET_DIR` when configured. The Windows builds link the C runtime
-statically and use the MSVC ABI. The macOS build targets Apple Silicon.
+Cargo compiles the Rust program and the small `bootstrap` extension (`reaper_mcp_reaper`)
+and links them with Rust's bundled LLVM linker against the SDK. Executables are
+written under `target/<target>/release/`, or under `CARGO_TARGET_DIR` when
+configured. The Windows builds link the C runtime statically and use the MSVC
+ABI. macOS builds target both Apple Silicon and Intel Macs.
 
 ## Archives
 
@@ -59,12 +61,30 @@ signature or make last run's files look current.
 | Windows x86_64 | Linux x86_64 with c3c SDK | `.zip` |
 | Windows ARM64 | Linux x86_64 with c3c SDK | `.zip` |
 | macOS ARM64 | Linux x86_64 with c3c SDK | `.tar.gz` |
+| macOS x86_64 | Linux x86_64 with c3c SDK | `.tar.gz` |
 
 Existing archive names, SHA-256 sidecars and manual extraction remain unchanged.
-`scripts/package.sh` additionally produces the ReaPack metadata below for the
-same target.
+`scripts/package.sh` also copies the target's compiled bootstrap extension
+(`*.bootstrap.{so,dylib,dll}`) for universal `.ReaperPkg` assembly.
 
-## Build ReaPack and companion metadata
+## Universal ReaperPkg
+
+`scripts/package-bridge.py --universal-reaperpkg` assembles one self-contained
+`mcp-reaper-v<version>.ReaperPkg` from all six target archives and their
+bootstrap extensions:
+
+```sh
+python3 scripts/package-bridge.py --universal-reaperpkg \
+  --packages-dir dist --output dist
+```
+
+The package places shared Lua bridge scripts in `Scripts/mcp-reaper/` (with
+`SCRIPT_NO_REG` on support modules and `mcp_reaper_show_executable_path.lua`)
+and per-platform binaries, `reaper-package` worker manifests and `UserPlugins/`
+bootstrap extensions under `os_linux_x86_64/`, `os_linux_aarch64/`, `os_win_x64/`,
+`os_win_arm64ec/`, `os_mac_arm64/`, and `os_mac_x86_64/`.
+
+## Build ReaPack and companion metadata (optional)
 
 `scripts/package-bridge.py` discovers every `bridge/*.lua` module at run time,
 validates its name and dependencies, and generates a categorized ReaPack package.
@@ -559,14 +579,14 @@ git tag -a v0.2.0 -F docs/releases/v0.2.0.md
 git push origin v0.2.0
 ```
 
-Tags matching `v*` run the five package builds and native Linux x86_64/aarch64 REAPER suites. When every check succeeds, the
-release job checks all five SHA-256 files and creates a GitHub Release containing
-the five platform archives, one `mcp-reaper-reapack.tar.gz`, and `SHA256SUMS`.
-Actual detached signatures are included when configured. Standalone JSON reports,
-duplicate per-target ReaPack archives, and native/coverage evidence stay in Actions
-artifacts. Release notes come from the short `docs/releases/<tag>.md` file.
-Only this job has permission to write release assets; branch and pull-request
-builds publish Actions artifacts.
+Tags matching `v*` run the six package builds, assemble and verify the universal
+`.ReaperPkg`, and run the Linux `x86_64` REAPER smoke suite (including native
+`.ReaperPkg` installation behavior). When every check succeeds, the release job
+verifies the final packages and creates a GitHub Release containing the six
+platform archives, `mcp-reaper-v<version>.ReaperPkg`, and `SHA256SUMS` (plus
+detached signatures when present). Release notes come from the short
+`docs/releases/<tag>.md` file. Only this job has permission to write release
+assets; branch and pull-request builds publish Actions artifacts.
 
 ## Native integration tests
 

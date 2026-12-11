@@ -526,12 +526,12 @@ def check_real_workflow():
         r"\s+path: [^\n]*/mcp-reaper-\$\{\{ matrix\.target \}\}\.\*\n"
         r"\s+if-no-files-found: error$", text)
     if not upload:
-        fail("CI does not require the filtered per-target bridge archive for upload")
-    if not re.search(r"cp -- \S+\.bridge-reapack\.tar\.gz \S*mcp-reaper-reapack\.tar\.gz", text):
-        fail("CI release does not copy the producer's filtered bridge-reapack archive")
-    if text.count("scripts/release-verification.py reapack") != 2:
-        fail("CI package and release must both invoke the ReaPack validator")
-    print("PASS CI package and release validate the producer's filtered archive before publication")
+        fail("CI does not require the per-target archive upload")
+    if "scripts/release-verification.py reaperpkg" not in text:
+        fail("CI must assemble and verify the universal ReaperPkg")
+    if "scripts/release-verification.py release-assets" not in text:
+        fail("CI release must select public downloads via release-verification.py")
+    print("PASS CI build, universal ReaperPkg, and release asset selection are wired")
 
 
 def main():

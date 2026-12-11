@@ -817,9 +817,10 @@ def run_offline() -> int:
         with tempfile.TemporaryDirectory(prefix="mcp-reaper-release-portable-") as temporary:
             root = Path(temporary)
             for name, test in (
+                    ("package", release_tests.test_package_all_targets),
+                    ("reaperpkg", release_tests.test_reaperpkg_workflow),
                     ("signing", lambda scratch: release_tests.test_workflow_signing(
                         scratch, generate_openssl_key)),
-                    ("reapack", release_tests.test_reapack_workflow),
                     ("downloads", release_tests.test_release_downloads)):
                 scratch = root / name
                 scratch.mkdir()

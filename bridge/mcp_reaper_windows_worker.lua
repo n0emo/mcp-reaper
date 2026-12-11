@@ -158,10 +158,17 @@ function Verify-Installation {
         throw 'The artifact worker executable path is unsafe.'
     }
     if ($installed) {
-        if (!(Keys $manifest.owner @('kind','install_id','resource_identity')) -or
-            $manifest.owner.kind -cne 'mcp-reaper-install' -or $manifest.owner.resource_identity -cne $identity -or
-            $manifest.owner.install_id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}\z' -or
-            $relative -cne 'bin/mcp-reaper.exe') { throw 'The installed worker manifest owner or path is invalid.' }
+        if ($manifest.owner.kind -ceq 'mcp-reaper-install') {
+            if (!(Keys $manifest.owner @('kind','install_id','resource_identity')) -or
+                $manifest.owner.resource_identity -cne $identity -or
+                $manifest.owner.install_id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}\z' -or
+                $relative -cne 'bin/mcp-reaper.exe') { throw 'The installed worker manifest owner or path is invalid.' }
+        } elseif ($manifest.owner.kind -ceq 'reaper-package') {
+            if (!(Keys $manifest.owner @('kind','name')) -or $manifest.owner.name -cne 'mcp-reaper' -or
+                $relative -cne 'bin/mcp-reaper.exe') { throw 'The installed package worker manifest owner or path is invalid.' }
+        } else {
+            throw 'The installed worker manifest owner or path is invalid.'
+        }
     } elseif (!(Keys $manifest.owner @('kind','name')) -or $manifest.owner.kind -cne 'package-archive' -or
         $manifest.owner.name -cne 'mcp-reaper') { throw 'The archive worker manifest owner is invalid.' }
     $executable = Join-Path $base $relative.Replace('/', '\')
@@ -190,7 +197,7 @@ function Verify-Installation {
     $embedded = [McpWindowsFiles]::DigestMarker($binary, 'MCP_REAPER_BRIDGE_MANIFEST_V1')
     if ($null -ne $embedded -and !(Digest $embedded)) { throw 'The embedded bridge manifest digest is invalid.' }
     $rows = @{}
-    if ($installed) {
+    if ($installed -and $manifest.owner.kind -ceq 'mcp-reaper-install') {
         $mainBytes = Read-Input (Join-Path $resource '.mcp-reaper\install-receipt.json') $resource 16384
         $workerBytes = Read-Input (Join-Path $resource '.mcp-reaper\artifact-worker-receipt.json') $resource 16384
         $main = ConvertFrom-Json -InputObject $encoding.GetString($mainBytes)
@@ -250,7 +257,14 @@ function Verify-Installation {
         if (!$embedded -or (Manifest-Hash $rows) -cne $embedded) {
             throw 'The archived bridge modules do not match the executable build manifest.'
         }
-        $generation = Hash ($encoding.GetBytes(($manifestHash, $digest) -join [char]0))
+        if ($installed -and ('bridge_manifest_sha256' -cin $fields) -and $manifest.bridge_manifest_sha256 -cne $embedded) {
+            throw 'The installed package manifest does not match the executable build manifest.'
+        }
+        $generation = if ($installed) {
+            Hash ($encoding.GetBytes(($manifestHash, $digest, $embedded) -join [char]0))
+        } else {
+            Hash ($encoding.GetBytes(($manifestHash, $digest) -join [char]0))
+        }
     }
     return @{binary = $binary; digest = $digest; path = $executable; manifest = $manifestPath; generation = $generation}
 }

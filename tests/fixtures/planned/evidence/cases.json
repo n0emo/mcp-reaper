@@ -262,6 +262,11 @@
           "native_status": "untested",
           "reason": "Synthetic example.",
           "profiles": []
+        },
+        "x86_64-apple-darwin": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
         }
       }
     }
@@ -347,6 +352,11 @@
           "profiles": []
         },
         "aarch64-apple-darwin": {
+          "native_status": "untested",
+          "reason": "Synthetic example.",
+          "profiles": []
+        },
+        "x86_64-apple-darwin": {
           "native_status": "untested",
           "reason": "Synthetic example.",
           "profiles": []

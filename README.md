@@ -3,18 +3,17 @@
 Control REAPER from an MCP client: edit tracks, FX, MIDI and media; render and
 analyze audio; discover installed APIs; run Lua and background jobs.
 
-A local Rust server connects to REAPER through a Lua bridge. No extra REAPER
-plug-ins, Python installation or network service is required for basic use.
+A local Rust server connects to REAPER through a Lua bridge. No ReaPack, Python
+or extra plug-ins are required.
 
 ## Install
 
 Requires **REAPER 7.86+**.
 
-1. Download your OS/CPU package from [Releases](https://github.com/n0emo/mcp-reaper/releases/latest).
-2. Extract it, keeping the executable and complete `bridge/` folder together.
-3. In REAPER, open **Actions → Show action list → New action → Load ReaScript**,
-   select `bridge/mcp_reaper_bridge.lua`, and run it.
-4. Add the executable to your MCP client's configuration:
+1. Download `mcp-reaper-v0.2.1.ReaperPkg` from [Releases](https://github.com/n0emo/mcp-reaper/releases/latest).
+2. Drag `mcp-reaper-v0.2.1.ReaperPkg` onto REAPER (or open it with REAPER), confirm the import, and restart REAPER.
+3. On restart, REAPER automatically prepares the executable and starts the bridge.
+4. Open **Actions → Show action list**, run **MCP REAPER: Show executable path**, and paste the copied configuration into your MCP client:
 
 ```json
 {
@@ -26,13 +25,14 @@ Requires **REAPER 7.86+**.
 }
 ```
 
-On Windows, use `mcp-reaper.exe` and escaped backslashes in JSON paths.
-Keep REAPER running with the bridge active. Run the bridge again after a REAPER
-restart. When upgrading, replace both the executable and the complete bridge.
+Use **MCP REAPER: Toggle bridge autostart** in the Action List to disable or
+re-enable automatic bridge startup, or **MCP REAPER: Start bridge** to start it
+manually.
 
-The **ReaPack archive** installs the Lua bridge; the server executable is still
-required. See [installation and startup options](docs/build.md#managed-bridge-installation-and-startup)
-for managed installation and the optional analysis worker.
+If you prefer manual installation instead of `.ReaperPkg`, download your
+OS/CPU `.tar.gz` or `.zip` archive from Releases, extract it keeping the
+executable and `bridge/` folder together, load `bridge/mcp_reaper_bridge.lua`
+from REAPER's Action List, and point your MCP client at the extracted executable.
 
 Lua tools can execute local code. Connect only trusted clients.
 

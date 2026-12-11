@@ -57,7 +57,10 @@
       "if": {
         "properties": {
           "target": {
-            "const": "aarch64-apple-darwin"
+            "enum": [
+              "aarch64-apple-darwin",
+              "x86_64-apple-darwin"
+            ]
           }
         }
       },

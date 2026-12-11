@@ -66,24 +66,30 @@ def checked_archive(packages, target):
 
 
 def prepare_release_assets(packages, output):
-    """Select public downloads; verification records stay in Actions artifacts."""
+    """Select public downloads: 6 platform archives, universal ReaperPkg, and SHA256SUMS."""
+    version = package_bridge.package_version(ROOT)
     archives = [checked_archive(packages, target) for target in TARGETS]
-    reapack = packages / "mcp-reaper-aarch64-apple-darwin.bridge-reapack.tar.gz"
-    if not reapack.is_file():
-        raise VerificationError("Missing verified ReaPack archive")
+    reaperpkg = packages / f"mcp-reaper-v{version}.ReaperPkg"
+    if not reaperpkg.is_file():
+        raise VerificationError(f"Missing universal ReaperPkg: {reaperpkg.name}")
+    reaperpkg_checksum = reaperpkg.with_name(reaperpkg.name + ".sha256")
+    if not reaperpkg_checksum.is_file():
+        raise VerificationError(f"Missing ReaperPkg checksum sidecar: {reaperpkg_checksum.name}")
+    expected_pkg_sha = f"{signing.sha256_file(reaperpkg)}  {reaperpkg.name}\n"
+    if reaperpkg_checksum.read_text(encoding="ascii") != expected_pkg_sha:
+        raise VerificationError(f"{reaperpkg.name}: incorrect ReaperPkg checksum")
+    package_bridge.verify_universal_reaperpkg(
+        reaperpkg, version=version, expected_targets=TARGETS, bridge_dir=ROOT / "bridge")
     output.mkdir(parents=True, exist_ok=False)
     downloads = []
-    for archive in archives:
-        destination = output / archive.name
-        shutil.copyfile(archive, destination)
+    for artifact in [*archives, reaperpkg]:
+        destination = output / artifact.name
+        shutil.copyfile(artifact, destination)
         downloads.append(destination)
         for suffix in (".sig", ".minisig"):
-            signature = archive.with_name(archive.name + suffix)
+            signature = artifact.with_name(artifact.name + suffix)
             if signature.is_file():
                 shutil.copyfile(signature, output / signature.name)
-    destination = output / "mcp-reaper-reapack.tar.gz"
-    shutil.copyfile(reapack, destination)
-    downloads.append(destination)
     (output / "SHA256SUMS").write_text("".join(
         f"{signing.sha256_file(path)}  {path.name}\n" for path in sorted(downloads)
     ), encoding="ascii")
@@ -471,12 +477,15 @@ def main(argv=None):
     public = commands.add_parser("release-assets")
     public.add_argument("--packages", required=True, type=Path)
     public.add_argument("--output", required=True, type=Path)
-    for name in ("package", "package-check", "native-extract", "native-bind", "native-inputs", "coverage-check", "reapack"):
+    for name in ("package", "package-check", "reaperpkg", "native-extract", "native-bind", "native-inputs", "coverage-check", "reapack"):
         command = commands.add_parser(name)
         command.add_argument("--packages", required=True, type=Path)
         command.add_argument("--commit", default=os.environ.get("GITHUB_SHA"), required="GITHUB_SHA" not in os.environ)
         if name != "reapack":
             command.add_argument("--clean", action="store_true")
+        if name == "reaperpkg":
+            command.add_argument("--output", required=True, type=Path)
+            command.add_argument("--targets", nargs="+", choices=TARGETS, default=list(TARGETS))
         if name in ("package", "native-extract", "native-bind"):
             command.add_argument("--target", required=True, choices=TARGETS if name == "package" else LINUX_TARGETS)
         if name in ("native-extract", "native-bind"):
@@ -518,6 +527,17 @@ def main(argv=None):
             for target in TARGETS:
                 verified_package(args.packages, target, version=args.version, commit=args.commit,
                                  source_sha=source_sha, clean=args.clean)
+        elif args.command == "reaperpkg":
+            report = package_bridge.build_universal_reaperpkg(
+                packages_dir=args.packages,
+                output_dir=args.output,
+                bridge_dir=ROOT / "bridge",
+                version=args.version,
+                targets=tuple(args.targets),
+                source_commit_value=args.commit if args.clean else None,
+                clean=args.clean,
+            )
+            write_json(args.output / f"mcp-reaper-v{args.version}.reaperpkg.json", report)
         elif args.command == "native-extract":
             extract_native_binary(args)
         elif args.command == "native-command":

@@ -997,6 +997,66 @@ check(not analysis._worker_status().available, "symlinked manifest was accepted"
 os.remove(manifest_path)
 os.remove(symlink)
 
+-- A ReaperPkg installation verifies directly against the binary's embedded
+-- bridge manifest without needing .mcp-reaper receipts.
+check(shell("rm -rf -- " .. quote(resource .. ".mcp-reaper")), "remove .mcp-reaper failed")
+local pkg_entry = source .. "mcp_reaper_bridge.lua"
+write(pkg_entry, "return true\n")
+local pkg_digest = string_digest(string.format(
+    '{"files":[{"destination":"Scripts/mcp-reaper/fixture-owned.lua","kind":"bridge_module","sha256":%s},'
+        .. '{"destination":"Scripts/mcp-reaper/mcp_reaper_bridge.lua","kind":"bridge_entry","sha256":%s}],'
+        .. '"name":"mcp-reaper","schema_version":1,"version":%s}',
+    json.quote(digest(source .. "fixture-owned.lua")), json.quote(digest(pkg_entry)), json.quote(store.bridge_version)))
+write_binary(bin_worker, nil, pkg_digest)
+local function write_pkg_manifest(owner_override)
+    write(manifest_path, json.encode({
+        schema_version = 1, kind = "mcp-reaper-artifact-worker", worker_protocol = 1,
+        bridge_version = store.bridge_version, target = target, path = "bin/mcp-reaper",
+        bytes = #read(bin_worker), sha256 = digest(bin_worker),
+        bridge_manifest_sha256 = pkg_digest,
+        build = {version = store.bridge_version, source_commit = build_source.base_commit,
+            target = target, source = build_source},
+        owner = owner_override or {kind = "reaper-package", name = "mcp-reaper"},
+    }))
+end
+write_pkg_manifest()
+local pkg_status = analysis._worker_status()
+check(pkg_status.available and pkg_status.path == bin_worker,
+    "verified reaper-package worker was not enabled: " .. json.encode(pkg_status))
+
+-- Negatives for reaper-package: tampered module, missing +x, wrong/extra owner, non-installed layout.
+write(source .. "fixture-owned.lua", "return false\n")
+check(not analysis._worker_status().available, "tampered reaper-package module was accepted")
+write(source .. "fixture-owned.lua", "return true\n")
+
+check(shell("chmod 0644 " .. quote(bin_worker)), "chmod 0644 failed")
+check(not analysis._worker_status().available, "non-executable reaper-package binary was accepted")
+check(shell("chmod 0755 " .. quote(bin_worker)), "chmod 0755 failed")
+
+write_pkg_manifest({kind = "reaper-package", name = "other"})
+check(not analysis._worker_status().available, "wrong reaper-package owner name was accepted")
+write_pkg_manifest({kind = "reaper-package", name = "mcp-reaper", extra = "unexpected"})
+check(not analysis._worker_status().available, "reaper-package owner with extra field was accepted")
+
+os.remove(manifest_path)
+os.remove(pkg_entry)
+source, manifest_path = archive_source, archive_source .. "artifact-worker.json"
+context.source_directory = source
+write(archive_entry, "return true\n")
+write_binary(archive_worker, nil, archive_digest)
+write(archive_manifest, json.encode({
+    schema_version = 1, kind = "mcp-reaper-artifact-worker", worker_protocol = 1,
+    bridge_version = store.bridge_version, target = target, path = "mcp-reaper",
+    bytes = #read(archive_worker), sha256 = digest(archive_worker),
+    build = {version = store.bridge_version, source_commit = build_source.base_commit,
+        target = target, source = build_source},
+    owner = {kind = "reaper-package", name = "mcp-reaper"},
+}))
+check(not analysis._worker_status().available, "reaper-package owner in non-installed directory was accepted")
+os.remove(archive_manifest)
+source, manifest_path = saved_source, saved_manifest
+context.source_directory = source
+
 -- No verified worker must preserve the legacy large analysis path.
 fallback_handler = function(project, args)
     response_count = response_count + 1

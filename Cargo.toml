@@ -1,6 +1,6 @@
 [package]
 name = "mcp-reaper"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 description = "Control REAPER projects, media, FX, MIDI, audio and background jobs over MCP"
@@ -14,3 +14,6 @@ libc = "0.2"
 
 [build-dependencies]
 sha2 = "0.10"
+
+[workspace]
+members = [".", "bootstrap"]

@@ -70,6 +70,7 @@ TARGETS = (
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
     "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
 )
 FILE_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*\.lua$")
 PATH_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$")
@@ -862,7 +863,8 @@ def _host_target():
     arm = machine in {"arm64", "aarch64"}
     x86 = machine in {"x86_64", "amd64"}
     if sys.platform == "darwin":
-        return "aarch64-apple-darwin" if arm else None
+        return "aarch64-apple-darwin" if arm else \
+               "x86_64-apple-darwin" if x86 else None
     if sys.platform.startswith("linux"):
         if arm:
             return "aarch64-unknown-linux-gnu"
@@ -882,6 +884,7 @@ def _target_platform(target):
         "x86_64-pc-windows-msvc": ("windows", "x86_64"),
         "aarch64-pc-windows-msvc": ("windows", "arm64"),
         "aarch64-apple-darwin": ("macos", "arm64"),
+        "x86_64-apple-darwin": ("macos", "x86_64"),
     }.get(target)
 
 

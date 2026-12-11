@@ -33,7 +33,10 @@ clean_target_sidecars() {
         "$output/$archive.notary" \
         "$output/$archive.gatekeeper" \
         "$output/$name.signing.json" \
-        "$output/$name.macos-signing.json"
+        "$output/$name.macos-signing.json" \
+        "$output/$name.bootstrap.so" \
+        "$output/$name.bootstrap.dylib" \
+        "$output/$name.bootstrap.dll"
 }
 clean_target_sidecars
 if [[ ${MCP_REAPER_CLEAN_SIDECARS_ONLY:-0} == 1 ]]; then
@@ -45,10 +48,10 @@ bash scripts/build-release.sh "$target"
 
 # An explicit local macOS executable-signing run must precede the archive.
 # Detached archive signing takes place separately, after packaging.
-if [[ ${MCP_REAPER_SIGN_MACOS:-0} == 1 && $target != aarch64-apple-darwin ]]; then
-    printf 'MCP_REAPER_SIGN_MACOS=1 applies only to aarch64-apple-darwin; skipping for %s.\n' "$target" >&2
+if [[ ${MCP_REAPER_SIGN_MACOS:-0} == 1 && $target != *-apple-darwin ]]; then
+    printf 'MCP_REAPER_SIGN_MACOS=1 applies only to *-apple-darwin; skipping for %s.\n' "$target" >&2
 fi
-if [[ ${MCP_REAPER_SIGN_MACOS:-0} == 1 && $target == aarch64-apple-darwin ]]; then
+if [[ ${MCP_REAPER_SIGN_MACOS:-0} == 1 && $target == *-apple-darwin ]]; then
     macos_state="$output/$name.macos-signing.json"
     macos_args=(
         macos
@@ -102,12 +105,24 @@ fi
 
 archive="$name.$extension"
 if [[ $extension == zip ]]; then
-    (cd -- "$staging" && zip -q -r "$archive" "$name")
+    if command -v zip >/dev/null; then
+        (cd -- "$staging" && zip -q -r "$archive" "$name")
+    else
+        python3 - "$staging" "$archive" "$name" <<'PY'
+import os, sys, zipfile
+staging, archive, root = sys.argv[1:4]
+with zipfile.ZipFile(os.path.join(staging, archive), "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    for dirpath, _, filenames in os.walk(os.path.join(staging, root)):
+        for filename in sorted(filenames):
+            full = os.path.join(dirpath, filename)
+            zf.write(full, os.path.relpath(full, staging))
+PY
+    fi
 else
     tar -C "$staging" -czf "$staging/$archive" "$name"
 fi
 
-# Finalize the immutable archive and its compatibility checksum.
+# Finalize the immutable archive, its compatibility checksum, and bootstrap extension.
 mv -f -- "$staging/$archive" "$output/"
 (
     cd -- "$output"
@@ -117,29 +132,19 @@ mv -f -- "$staging/$archive" "$output/"
         shasum -a 256 "$archive" > "$archive.sha256"
     fi
 )
+case "$target" in
+    *-unknown-linux-*)
+        cp -- "$target_dir/$target/release/libreaper_mcp_reaper.so" "$output/$name.bootstrap.so"
+        ;;
+    *-apple-darwin)
+        cp -- "$target_dir/$target/release/libreaper_mcp_reaper.dylib" "$output/$name.bootstrap.dylib"
+        ;;
+    x86_64-pc-windows-msvc)
+        cp -- "$target_dir/$target/release/reaper_mcp_reaper.dll" "$output/$name.bootstrap.dll"
+        ;;
+esac
 
-# Produce validated ReaPack package metadata and the companion/worker identity.
-# A blocked pinned indexer or an unverified worker is reported in the package
-# JSON instead of being treated as success.  Set MCP_REAPER_SKIP_BRIDGE_PACKAGE=1
-# to omit this step in a constrained packaging environment.
-release_build=0
-if [[ ${MCP_REAPER_REQUIRE_PUBLIC:-0} == 1 ]]; then release_build=1; fi
-if [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REF_TYPE:-} == tag ]]; then release_build=1; fi
-if [[ $release_build == 1 ]]; then
-    if [[ ${MCP_REAPER_SKIP_BRIDGE_PACKAGE:-0} == 1 ]]; then
-        printf 'Release packaging cannot skip ReaPack package metadata.\n' >&2
-        exit 1
-    fi
-    if [[ ${MCP_REAPER_REAPACK_PUBLIC:-0} != 1 ]]; then
-        printf 'Release packaging requires MCP_REAPER_REAPACK_PUBLIC=1; refusing a local/file ReaPack index.\n' >&2
-        exit 1
-    fi
-    if [[ -z ${MCP_REAPER_REAPACK_URL_TEMPLATE:-} ]]; then
-        printf 'Release packaging requires an immutable MCP_REAPER_REAPACK_URL_TEMPLATE.\n' >&2
-        exit 1
-    fi
-fi
-if [[ ${MCP_REAPER_SKIP_BRIDGE_PACKAGE:-0} != 1 ]]; then
+if [[ ${MCP_REAPER_BUILD_REAPACK:-0} == 1 && ${MCP_REAPER_SKIP_BRIDGE_PACKAGE:-0} != 1 ]]; then
     prerequisite=""
     if ! command -v python3 >/dev/null; then
         prerequisite="python3 is not installed"

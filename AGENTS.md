@@ -11,9 +11,9 @@
   `scripts/test-release-verification.py`.
 - Native checks must use disposable profiles and projects. Never modify the
   user's normal REAPER profile or projects during testing.
-- Public downloads are the five platform archives, one ReaPack archive and
-  `SHA256SUMS`, plus real detached signatures when configured. Keep JSON
-  verification reports and native/coverage evidence in Actions artifacts.
+- Public downloads are the six platform archives, one universal `.ReaperPkg`
+  and `SHA256SUMS`, plus real detached signatures when configured. Keep JSON
+  verification reports in Actions artifacts.
 
 ## Using the MCP tools
 

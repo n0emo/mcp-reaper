@@ -1019,7 +1019,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "packages.yml").read_text(encoding="utf-8")
         self.assertNotIn("dist/reapack-*/", workflow)
 
-    def test_signature_verification_uses_explicit_five_server_archives(self):
+    def test_signature_verification_uses_explicit_six_server_archives(self):
         workflow = (ROOT / ".github" / "workflows" / "packages.yml").read_text(encoding="utf-8")
         self.assertNotIn("dist/mcp-reaper-*.tar.gz dist/mcp-reaper-*.zip", workflow)
         helper = ROOT / "scripts" / "release-verification.py"
@@ -1028,12 +1028,12 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertEqual(names, {
             "mcp-reaper-x86_64-unknown-linux-gnu.tar.gz", "mcp-reaper-aarch64-unknown-linux-gnu.tar.gz",
             "mcp-reaper-x86_64-pc-windows-msvc.zip", "mcp-reaper-aarch64-pc-windows-msvc.zip",
-            "mcp-reaper-aarch64-apple-darwin.tar.gz",
+            "mcp-reaper-aarch64-apple-darwin.tar.gz", "mcp-reaper-x86_64-apple-darwin.tar.gz",
         })
-        self.assertIn("scripts/release-verification.py verify-signatures", workflow)
+        self.assertIn("scripts/release-verification.py package-check", workflow)
+        self.assertIn("scripts/release-verification.py reaperpkg", workflow)
+        self.assertIn("scripts/release-verification.py release-assets", workflow)
         self.assertIn("--require-signature", helper.read_text(encoding="utf-8"))
-        self.assertIn("--trusted-contexts schemas/qualification-contexts.json", workflow)
-        self.assertIn("--trusted-release schemas/qualification-contexts.json", workflow)
 
 
 class NativeEvidenceSupportTests(unittest.TestCase):

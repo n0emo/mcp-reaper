@@ -2,10 +2,10 @@
 
 ## Next release · v0.2.1
 
-- [ ] Ship `mcp-reaper-v0.2.1.ReaperPkg`: one universal native package with
+- [x] Ship `mcp-reaper-v0.2.1.ReaperPkg`: one universal native package with
   automatic executable/worker installation and bridge startup, leaving only
   AI-agent MCP configuration to the user; no ReaPack dependency.
-- [ ] Add **MCP REAPER: Show executable path**, with copyable absolute path and
+- [x] Add **MCP REAPER: Show executable path**, with copyable absolute path and
   MCP configuration for the active profile, including portable/custom directories.
 
 The [v0.2.1 implementation plan](docs/plans/v0.2.1-reaperpkg.md) covers native

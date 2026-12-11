@@ -408,16 +408,20 @@ sub verify_installation {
         flock($root, LOCK_SH | LOCK_NB) or refuse('The installation is being changed.');
         $install_lock = $root;
         enter($root);
-        enter(owned_directory('.mcp-reaper', 0));
-        if (lstat('transactions')) {
-            enter(owned_directory('transactions', 1));
-            opendir(my $transactions, '.') or refuse('Could not inspect pending installation transactions.');
-            for my $name (readdir($transactions)) {
-                next if $name eq '.' || $name eq '..';
-                refuse('The resource has an unresolved installation transaction.');
+        if (lstat('.mcp-reaper')) {
+            enter(owned_directory('.mcp-reaper', 0));
+            if (lstat('transactions')) {
+                enter(owned_directory('transactions', 1));
+                opendir(my $transactions, '.') or refuse('Could not inspect pending installation transactions.');
+                for my $name (readdir($transactions)) {
+                    next if $name eq '.' || $name eq '..';
+                    refuse('The resource has an unresolved installation transaction.');
+                }
+            } elsif ($! != ENOENT) {
+                refuse('The installation transaction state could not be verified.');
             }
         } elsif ($! != ENOENT) {
-            refuse('The installation transaction state could not be verified.');
+            refuse('The installation metadata directory could not be verified.');
         }
         ($base, $manifest_relative) = ($root, "$installed/$manifest_name");
     } else {
@@ -438,8 +442,16 @@ sub verify_installation {
     my $kind = $record->{owner}{kind} // '';
     if ($root) {
         $kind ne 'package-archive' or refuse('A package-archive manifest cannot occupy the installed location.');
-        $kind eq 'mcp-reaper-install' && ($record->{path} // '') eq 'bin/mcp-reaper'
-            or refuse('The installed worker manifest path or owner is invalid.');
+        if ($kind eq 'mcp-reaper-install') {
+            ($record->{path} // '') eq 'bin/mcp-reaper'
+                or refuse('The installed worker manifest path or owner is invalid.');
+        } elsif ($kind eq 'reaper-package') {
+            keys(%{$record->{owner}}) == 2 && ($record->{owner}{name} // '') eq 'mcp-reaper'
+                && ($record->{path} // '') eq 'bin/mcp-reaper'
+                or refuse('The installed package worker manifest path or owner is invalid.');
+        } else {
+            refuse('The installed worker manifest path or owner is invalid.');
+        }
     } else {
         $kind eq 'package-archive' or refuse('An installed-worker manifest must use the installed source directory.');
         ($record->{path} // '') =~ m{(?:\A|/)mcp-reaper(?:-worker)?(?:\.exe)?\z}
@@ -453,8 +465,14 @@ sub verify_installation {
     my $modules = verify_build($binary, $record, $target, $cpu);
     my $manifest_hash = sha256_hex($data);
     my $generation;
-    if ($root) {
+    if ($root && $kind eq 'mcp-reaper-install') {
         $generation = installed_binding($root, $identity, $record, $manifest_hash, $digest, $modules, $target);
+    } elsif ($root && $kind eq 'reaper-package') {
+        defined $modules or refuse('The package executable has no authenticated complete bridge manifest.');
+        (!exists $record->{bridge_manifest_sha256} || $record->{bridge_manifest_sha256} eq $modules)
+            or refuse('The package manifest is not bound to the complete bridge manifest.');
+        archive_binding($source, $modules);
+        $generation = sha256_hex(join "\0", $manifest_hash, $digest, $modules);
     } else {
         archive_binding($source, $modules);
         $generation = sha256_hex(join "\0", $manifest_hash, $digest);

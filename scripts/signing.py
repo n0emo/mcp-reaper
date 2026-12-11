@@ -34,8 +34,10 @@ TARGETS = (
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
     "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
 )
 APPLE_TARGET = "aarch64-apple-darwin"
+APPLE_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 EXIT_OK = 0
 EXIT_USAGE = 1
@@ -232,7 +234,7 @@ def base_record(target: str, archive: Path, base: Path) -> Dict[str, Any]:
         "target": target,
         "archive": file_ref(archive, base),
         "archive_signature": check_untested("archive signature was not evaluated"),
-        "macos": "not_applicable" if target != APPLE_TARGET else {
+        "macos": "not_applicable" if target not in APPLE_TARGETS else {
             "binary_signature": check_blocked("macOS qualification was not run"),
             "notarization": check_blocked("macOS qualification was not run"),
             "gatekeeper": check_blocked("macOS qualification was not run"),
@@ -658,7 +660,7 @@ def macos_for_record(
     target: str,
     base: Path,
 ) -> Any:
-    if target != APPLE_TARGET:
+    if target not in APPLE_TARGETS:
         return "not_applicable"
     state = getattr(args, "macos_state", None)
     if state:

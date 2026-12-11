@@ -67,4 +67,7 @@ if [[ $host != "$target" ]]; then
     export CARGO_ENCODED_RUSTFLAGS="${cross_rustflags%$'\x1f'}"
 fi
 
-exec cargo build --locked --release --bin mcp-reaper --target "$target" --target-dir "$target_dir"
+cargo build --locked --release --bin mcp-reaper --target "$target" --target-dir "$target_dir"
+if [[ $target != aarch64-pc-windows-msvc ]]; then
+    cargo build --locked --release -p reaper_mcp_reaper --target "$target" --target-dir "$target_dir"
+fi
