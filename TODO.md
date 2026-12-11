@@ -1,5 +1,18 @@
 # Roadmap to full REAPER Lua coverage
 
+## Next release · v0.2.1
+
+- [ ] Ship `mcp-reaper-v0.2.1.ReaperPkg`: one universal native package with
+  automatic executable/worker installation and bridge startup, leaving only
+  AI-agent MCP configuration to the user; no ReaPack dependency.
+- [ ] Add **MCP REAPER: Show executable path**, with copyable absolute path and
+  MCP configuration for the active profile, including portable/custom directories.
+
+The [v0.2.1 implementation plan](docs/plans/v0.2.1-reaperpkg.md) covers native
+platform selection, automatic bootstrap, package ownership and release acceptance.
+
+## Coverage roadmap
+
 The original tools are `get_project_name`, `inspect_tracks`, `create_midi_item`, and `create_midi_notes`.
 Version 0.1.1 adds take discovery, timing conversion, paginated event inspection, revision-guarded event editing,
 and packed MIDI reads/replacement. See the [MIDI schemas](schemas/midi-tools.json) and

@@ -1,5 +1,11 @@
 # Implementation handoff for the REAPER roadmap
 
+The next release has a focused [v0.2.1 ReaperPkg plan](v0.2.1-reaperpkg.md): one
+universal native installer with automatic executable/worker installation and
+bridge startup, plus an action to copy the active profile's executable path and
+MCP configuration. It replaces the ReaPack approach for v0.2.1 and extends
+DIST-01/DIST-02 below; the manual installer's startup opt-in remains unchanged.
+
 > **Implemented surfaces:** The current offline-validated artifact and preference interfaces are documented in the
 > [artifact tool guide](../artifact-tools.md) and [preference tool guide](../preference-tools.md). The packets below
 > remain review and native-qualification gates; this note does not mark a packet, provider, platform or workflow accepted.

@@ -59,11 +59,27 @@ Record separate decisions using `transport-decision.schema.json`. Evaluate the o
 
 ## DIST-01 · Package the bridge and companion server
 
-Implement ReaPack first. Generate a categorized Lua package with `@version` and `@provides`. Assign the bridge entry `[main=main]` and list each relative support module as `[nomain]`. Generate the index with a pinned `reapack-index` against the source commit, inspect its complete destination list, then install from a scratch repository in a disposable host. Require byte-identical copies of every module beside the entry, one Main action, zero library actions, a successful bridge launch/handshake and clean package removal. Preserve the existing per-target server archive and record its target/digest as the companion binary. Once ART-03 is implemented, use that same companion executable as the private analysis worker. Verify its digest, target and worker protocol before enabling the matching bridge generation. On a disposable install and upgrade, exercise a legacy analysis job on each side of the 65,536-scalar boundary and a waveform artifact export. Preserve the legacy result shape and record a missing or mismatched worker independently of the bridge startup result. A case-folded or normalized path collision, traversal, missing source, wrong version or omitted module fails the package. [ReaPack packaging metadata](https://github.com/cfillion/reapack-index/wiki/Packaging-Documentation)
+For v0.2.1, follow the [universal ReaperPkg plan](v0.2.1-reaperpkg.md). Ship one
+`mcp-reaper-v0.2.1.ReaperPkg` with shared Lua sources, OS/architecture-prefixed
+executables, worker manifests and an automatic native bootstrap. It replaces
+the earlier ReaPack-first approach; ReaPack is not a v0.2.1 dependency.
 
-A native `.ReaperPkg` adapter may be investigated using a ZIP with root `reaper-package-info.txt`, required `NAME` and payload under supported directories. First probe one entry and one Lua library on the target build. REAPER's example describes `SCRIPT_NO_REG` as skipping installation of the referenced script. Capture both resource files and registered actions after import. Advance this adapter only when it installs every dependent file and registers exactly the entry. ReaPack alone satisfies the roadmap's alternative-format condition. [Native package format](https://www.reaper.fm/sdk/reaper-package-info.txt)
+Extend the experimental native adapter only after a disposable-host import
+proves complete support-module installation and the intended action list.
+`SCRIPT_NO_REG` must not be assumed to install a library without registration.
+Require byte-identical modules, matching executable/build/protocol identity,
+automatic launch, worker execution, upgrade and removal evidence per supported
+platform. Preserve legacy analysis results across the 65,536-scalar boundary
+and exercise waveform artifact export. Reject unsafe paths, collisions,
+missing payloads and mismatched versions. The release plan owns the platform
+layout, publication allowlist and exact acceptance gates.
+[Native package format](https://www.reaper.fm/sdk/reaper-package-info.txt)
 
 ## DIST-02 · Install, upgrade and remove optional startup
+
+The v0.2.1 native package uses the automatic bootstrap and ownership rules in
+the [release plan](v0.2.1-reaperpkg.md). The explicit startup opt-in below remains
+the contract for the separate manual installer.
 
 Add a local helper for explicit startup integration against a selected resource directory. Test a fresh installation and adoption of an existing manual 0.1.5 installation. Default to no startup change. Identify the managed installation by canonical resource identity, install ID and the receipt. Before changing anything, enumerate intended writes and compare the current files with that receipt. Refuse to replace unrelated or locally modified files without a resolved conflict. Preserve everything outside the uniquely delimited, versioned managed block in `Scripts/__startup.lua`, including byte order mark, newlines, comments, permission bits and unrelated startup code. Preserve unsupported encodings and report a conflict. For Lua code with an early top-level return, place the block at a parser-valid location before existing code and verify startup order. The block loads the checked installed entry point once per instance. If zero or multiple markers are found where one is expected, leave the file intact and report a conflict.
 
