@@ -457,16 +457,12 @@ jobs:
           python3 scripts/release-verification.py verify-signatures \
             --packages "$RUNNER_TEMP/packages" --scratch "$RUNNER_TEMP"
 
-      - name: Package verified coverage, ReaPack and native qualification evidence
+      - name: Select public release downloads
         run: |
-          cd "$RUNNER_TEMP/packages"
-          tar -czf mcp-reaper-coverage.tar.gz -C "$RUNNER_TEMP/coverage-download" .
-          cp -- mcp-reaper-aarch64-apple-darwin.bridge-reapack.tar.gz mcp-reaper-reapack.tar.gz
-          tar -czf mcp-reaper-native-evidence.tar.gz -C "$RUNNER_TEMP/native-download" .
-          for archive in mcp-reaper-{coverage,reapack,native-evidence}.tar.gz; do
-            sha256sum "$archive" > "$archive.sha256"
-          done
-          sha256sum --check ./*.sha256
+          python3 scripts/release-verification.py release-assets \
+            --packages "$RUNNER_TEMP/packages" --output "$RUNNER_TEMP/release-assets"
+          cd "$RUNNER_TEMP/release-assets"
+          sha256sum --check SHA256SUMS
 
       - name: Publish packages and checksums
         env:
@@ -474,8 +470,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          mapfile -t assets < <(find "$RUNNER_TEMP/packages" -maxdepth 1 -type f -print | sort)
+          mapfile -t assets < <(find "$RUNNER_TEMP/release-assets" -maxdepth 1 -type f -print | sort)
           gh release create "$RELEASE_TAG" "${assets[@]}" \
             --verify-tag \
             --title "mcp-reaper $RELEASE_TAG" \
-            --notes-from-tag
+            --notes-file "docs/releases/$RELEASE_TAG.md"

@@ -65,6 +65,30 @@ def checked_archive(packages, target):
     return archive
 
 
+def prepare_release_assets(packages, output):
+    """Select public downloads; verification records stay in Actions artifacts."""
+    archives = [checked_archive(packages, target) for target in TARGETS]
+    reapack = packages / "mcp-reaper-aarch64-apple-darwin.bridge-reapack.tar.gz"
+    if not reapack.is_file():
+        raise VerificationError("Missing verified ReaPack archive")
+    output.mkdir(parents=True, exist_ok=False)
+    downloads = []
+    for archive in archives:
+        destination = output / archive.name
+        shutil.copyfile(archive, destination)
+        downloads.append(destination)
+        for suffix in (".sig", ".minisig"):
+            signature = archive.with_name(archive.name + suffix)
+            if signature.is_file():
+                shutil.copyfile(signature, output / signature.name)
+    destination = output / "mcp-reaper-reapack.tar.gz"
+    shutil.copyfile(reapack, destination)
+    downloads.append(destination)
+    (output / "SHA256SUMS").write_text("".join(
+        f"{signing.sha256_file(path)}  {path.name}\n" for path in sorted(downloads)
+    ), encoding="ascii")
+
+
 def archived_executable(archive, target):
     folder = f"mcp-reaper-{target}"
     if archive.suffix == ".zip":
@@ -444,6 +468,9 @@ def verify_signatures(packages, scratch):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    public = commands.add_parser("release-assets")
+    public.add_argument("--packages", required=True, type=Path)
+    public.add_argument("--output", required=True, type=Path)
     for name in ("package", "package-check", "native-extract", "native-bind", "native-inputs", "coverage-check", "reapack"):
         command = commands.add_parser(name)
         command.add_argument("--packages", required=True, type=Path)
@@ -481,7 +508,9 @@ def main(argv=None):
         if hasattr(args, "commit"):
             args.version = package_bridge.package_version(ROOT)
             args.commit = package_bridge.source_commit(root=ROOT, supplied=args.commit)
-        if args.command == "package":
+        if args.command == "release-assets":
+            prepare_release_assets(args.packages, args.output)
+        elif args.command == "package":
             verified_package(args.packages, args.target, version=args.version, commit=args.commit,
                              source_sha=source_provenance.canonical_source_digest(ROOT), clean=args.clean, write=True)
         elif args.command == "package-check":

@@ -819,7 +819,8 @@ def run_offline() -> int:
             for name, test in (
                     ("signing", lambda scratch: release_tests.test_workflow_signing(
                         scratch, generate_openssl_key)),
-                    ("reapack", release_tests.test_reapack_workflow)):
+                    ("reapack", release_tests.test_reapack_workflow),
+                    ("downloads", release_tests.test_release_downloads)):
                 scratch = root / name
                 scratch.mkdir()
                 test(scratch)

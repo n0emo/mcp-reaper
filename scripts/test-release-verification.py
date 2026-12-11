@@ -515,6 +515,42 @@ def test_reapack_workflow(scratch):
     print("ok - both ReaPack workflow validators exercise the shared literal/placeholder URL and hosted-byte check")
 
 
+def test_release_downloads(scratch):
+    packages = scratch / "packages"
+    packages.mkdir()
+    for target in ci.TARGETS:
+        package_fixture(packages, target, b"verified package fixture")
+        record(packages / f"mcp-reaper-{target}.signing.json", {"state": "blocked"})
+    (packages / "mcp-reaper-aarch64-apple-darwin.bridge-reapack.tar.gz").write_bytes(b"verified ReaPack fixture")
+    for name in ("mcp-reaper-coverage.tar.gz", "mcp-reaper-native-evidence.tar.gz", "unexpected.zip"):
+        (packages / name).write_bytes(b"CI evidence, not a public download")
+    output = scratch / "public"
+    assert ci.main(["release-assets", "--packages", str(packages), "--output", str(output)]) == 0
+    archives = {ci.archive_path(packages, target).name for target in ci.TARGETS}
+    archives.add("mcp-reaper-reapack.tar.gz")
+    assert {path.name for path in output.iterdir()} == archives | {"SHA256SUMS"}
+    assert (output / "SHA256SUMS").read_text() == "".join(
+        f"{ci.signing.sha256_file(output / name)}  {name}\n" for name in sorted(archives))
+    if shutil.which("bash") and shutil.which("sha256sum"):
+        result = workflow_step("Select public release downloads", checkout=ROOT, env={
+            **os.environ, "RUNNER_TEMP": str(scratch),
+            "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+        })
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert {path.name for path in (scratch / "release-assets").iterdir()} == archives | {"SHA256SUMS"}
+    signature = ci.archive_path(packages, ci.TARGETS[0]).with_name(
+        ci.archive_path(packages, ci.TARGETS[0]).name + ".minisig")
+    signature.write_bytes(b"verified detached signature fixture")
+    signed = scratch / "public-signed"
+    ci.prepare_release_assets(packages, signed)
+    assert (signed / signature.name).read_bytes() == signature.read_bytes()
+    ci.archive_path(packages, ci.TARGETS[0]).unlink()
+    rejected(["release-assets", "--packages", str(packages), "--output", str(scratch / "missing")],
+             "Missing final archive")
+    assert not (scratch / "missing").exists()
+    print("ok - public downloads exclude metadata, duplicate bridges and qualification archives")
+
+
 def run_offline(generate_key):
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-release-tests-") as directory:
         root = Path(directory)
@@ -522,6 +558,7 @@ def run_offline(generate_key):
             ("native", test_native_workflow),
             ("signing", lambda path: test_workflow_signing(path, generate_key)),
             ("reapack", test_reapack_workflow),
+            ("downloads", test_release_downloads),
         ):
             scratch = root / name
             scratch.mkdir()

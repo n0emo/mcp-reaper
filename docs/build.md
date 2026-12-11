@@ -153,7 +153,8 @@ metadata record the hashes of the generated/downloaded bytes, and public
 verification accepts only those exact bytes. Use an immutable tag or
 content-addressed host path, never a moving branch. The release sequence is:
 generate the tree, publish the clean tree/archive, run the public verification
-against the published template, then publish the archive/signing metadata.
+against the published template, then publish the installable archives.
+Keep the verification metadata in CI artifacts.
 Regenerate after any byte or path change.
 
 The companion archive is inspected as well. It must contain exactly one
@@ -541,7 +542,8 @@ CI integration (the Packages workflow is owned elsewhere):
    `MCP_REAPER_REQUIRE_PUBLIC=1` to enforce the same rule outside GitHub.
 5. Set `MCP_REAPER_SIGN_ARCHIVE=1` on jobs with an explicit backend/key/pin and
    `MCP_REAPER_REQUIRE_SIGNING=1` only where a missing signature must fail.
-   Upload `dist/mcp-reaper-<target>.signing.json` and detached signatures.
+   Retain `dist/mcp-reaper-<target>.signing.json` in Actions artifacts. Publish
+   actual detached signatures alongside the corresponding archives.
 6. After artifact download, run `scripts/sign-package.sh verify` against each
    final archive and trust root, re-run public ReaPack verification, and re-check
    the final SHA-256 files before `gh release create`. Do not mark a blocked
@@ -553,13 +555,16 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.1.5 -F docs/releases/v0.1.5.md
-git push origin v0.1.5
+git tag -a v0.2.0 -F docs/releases/v0.2.0.md
+git push origin v0.2.0
 ```
 
 Tags matching `v*` run the five package builds and native Linux x86_64/aarch64 REAPER suites. When every check succeeds, the
 release job checks all five SHA-256 files and creates a GitHub Release containing
-the archives and their checksums. The annotated tag supplies the release notes.
+the five platform archives, one `mcp-reaper-reapack.tar.gz`, and `SHA256SUMS`.
+Actual detached signatures are included when configured. Standalone JSON reports,
+duplicate per-target ReaPack archives, and native/coverage evidence stay in Actions
+artifacts. Release notes come from the short `docs/releases/<tag>.md` file.
 Only this job has permission to write release assets; branch and pull-request
 builds publish Actions artifacts.
 
@@ -578,7 +583,7 @@ The runtime suite covers two simultaneous instances, explicit background-tab cal
 resource deletion, cancellation, client reconnect, bridge replacement and abrupt host exit.
 The workflow suite uses generated audio signals and independently checks samples, statistics and rendered PCM.
 Native logs, discovery snapshots and successful tool-call records are retained as Actions artifacts.
-The release job bundles both Linux profiles into `mcp-reaper-native-evidence.tar.gz` with a SHA-256 checksum.
+Both Linux profiles remain available in the release workflow's Actions artifacts.
 Set `MCP_REAPER_EVIDENCE_DIR` and `MCP_REAPER_ARTIFACT_DIR` to retain the same evidence locally.
 Pinned REAPER 7.85 comparison hosts exercise genuine cross-build inventory differences. Separate pinned SWS and
 ReaImGui profiles test their adapters on both Linux architectures; js_ReaScriptAPI is tested on Linux x86_64,
