@@ -343,7 +343,12 @@ extern "C" fn startup_timer() {
     }
 }
 
-extern "C" fn hook_command(command: c_int, _flag: c_int) -> bool {
+#[repr(C)]
+struct KbdSectionInfo {
+    unique_id: c_int,
+}
+
+fn dispatch_command(command: c_int) -> bool {
     if command <= 0 {
         return false;
     }
@@ -367,6 +372,26 @@ extern "C" fn hook_command(command: c_int, _flag: c_int) -> bool {
     } else {
         false
     }
+}
+
+extern "C" fn hook_command(command: c_int, _flag: c_int) -> bool {
+    dispatch_command(command)
+}
+
+extern "C" fn hook_command2(
+    sec: *mut KbdSectionInfo,
+    command: c_int,
+    _val: c_int,
+    _val2: c_int,
+    _relmode: c_int,
+    _hwnd: *mut c_void,
+) -> bool {
+    // Actions are registered in the Main section (`unique_id == 0`).
+    // SAFETY: when non-null, REAPER passes a valid `KbdSectionInfo` whose first field is `unique_id`.
+    if !sec.is_null() && unsafe { (*sec).unique_id } != 0 {
+        return false;
+    }
+    dispatch_command(command)
 }
 
 extern "C" fn toggle_state(command: c_int) -> c_int {
@@ -431,6 +456,7 @@ pub unsafe extern "C" fn ReaperPluginEntry(
             // SAFETY: unregisters hooks and custom actions registered on load.
             unsafe {
                 register(c"-hookcommand".as_ptr(), hook_command as *mut c_void);
+                register(c"-hookcommand2".as_ptr(), hook_command2 as *mut c_void);
                 register(c"-toggleaction".as_ptr(), toggle_state as *mut c_void);
             }
             if SHOW_PATH_COMMAND.swap(0, Ordering::AcqRel) > 0 {
@@ -471,6 +497,7 @@ pub unsafe extern "C" fn ReaperPluginEntry(
     // SAFETY: documented hook registrations with matching callback signatures.
     unsafe {
         register(c"hookcommand".as_ptr(), hook_command as *mut c_void);
+        register(c"hookcommand2".as_ptr(), hook_command2 as *mut c_void);
         register(c"toggleaction".as_ptr(), toggle_state as *mut c_void);
         TIMER_REGISTERED.store(true, Ordering::Release);
         register(c"timer".as_ptr(), startup_timer as *mut c_void);
@@ -480,7 +507,11 @@ pub unsafe extern "C" fn ReaperPluginEntry(
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_executable, materialize_staged_executable};
+    use super::{
+        KbdSectionInfo, TOGGLE_AUTOSTART_COMMAND, ensure_executable, hook_command2,
+        materialize_staged_executable,
+    };
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn regular_file_gets_execute_permission_and_is_idempotent() {
@@ -577,5 +608,47 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hook_command2_respects_section() {
+        let previous = TOGGLE_AUTOSTART_COMMAND.swap(54321, Ordering::AcqRel);
+        let mut midi_section = KbdSectionInfo { unique_id: 32060 };
+        let mut main_section = KbdSectionInfo { unique_id: 0 };
+
+        assert!(!hook_command2(
+            &mut midi_section,
+            54321,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        ));
+        assert!(hook_command2(
+            &mut main_section,
+            54321,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        ));
+        assert!(hook_command2(
+            std::ptr::null_mut(),
+            54321,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        ));
+        assert!(!hook_command2(
+            &mut main_section,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        ));
+
+        TOGGLE_AUTOSTART_COMMAND.store(previous, Ordering::Release);
     }
 }
