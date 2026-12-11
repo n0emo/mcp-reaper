@@ -502,6 +502,13 @@ transactions and changed/deleted owned files. `--native-startup` performs two
 cold launches only when `REAPER_EXE` names a disposable host; otherwise it reports
 a blocked native prerequisite.
 
+On Windows, run `python scripts/test-windows-processes.py --reaper "C:/Program Files/REAPER (x64)/reaper.exe"`
+before qualifying a package. This uses a disposable profile to check that
+filesystem helpers and detached supervisors have no visible console, retain
+their output and failure status, and never retry a failed native launch through
+`cmd.exe`. Add `--evidence-dir native-evidence/windows-processes` to retain the
+JSON result. REAPER's normal profile and projects are not used for these checks.
+
 ## Archive signing
 
 Archives are preserved byte-for-byte after creation. When

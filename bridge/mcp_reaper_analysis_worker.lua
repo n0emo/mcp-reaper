@@ -1733,7 +1733,9 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
             command = '/bin/sh "' .. runner .. '"'
         end
         started = true
-        local launched = reaper.ExecProcess(command, -1)
+        local launched
+        if windows then launched = store.windows.launch(command)
+        else launched = reaper.ExecProcess(command, -1) end
         check(launched ~= nil, "REAPER could not start the analysis worker supervisor.")
         wait_ready(mcp, directory, owner, hard_deadline_at)
         mcp.analysis_worker_ready = true

@@ -241,6 +241,60 @@ local waveform_ok, waveform_failure = pcall(artifacts.start_export, {
 check(waveform_ok, waveform_failure)
 check(admission_checked and started_jobs == 1, "waveform admission did not reach the job")
 
+-- A native helper acknowledgement can yield admission after the job is queued.
+-- The producer must wait for binding, and a failed bind must release that wait
+-- without opening an accessor or writing payload bytes.
+do
+    local original_start, original_register = runtime.start_native_job, runtime.register_artifact
+    local original_check = common.check_revision
+    for index, fail_binding in ipairs({false, true}) do
+        local thread, record, reached_source
+        common.check_revision = function(...)
+            if coroutine.running() == thread then
+                reached_source = true
+                coroutine.yield("confirmed producer")
+            end
+            return original_check(...)
+        end
+        runtime.start_native_job = function(_, _, callback)
+            local result = admit_fixture_export()
+            record = result.job
+            thread = coroutine.create(function()
+                return callback({artifact_job = {record = record},
+                    yield = function() coroutine.yield("binding pending") end})
+            end)
+            return result
+        end
+        runtime.register_artifact = function(job, id, kind)
+            local resumed, value = coroutine.resume(thread)
+            check(resumed and value == "binding pending" and not reached_source,
+                "export ran while its reservation was still binding")
+            if fail_binding then return {registered = false} end
+            local result = original_register(job, id, kind)
+            record.artifact_producer = store.read_job(job.job_id, true).artifact_producer
+            return result
+        end
+        local admitted_ok = pcall(artifacts.start_export, {
+            expected_session_id = session_id, request_id = (index == 1 and "a1" or "b2"):rep(16),
+            expected_revision = common.project_revision("project"),
+            source = {kind = "waveform", source = {take_guid = take_guid, origin = "take_accessor_seconds"},
+                start_seconds = 0, frame_count = 48000, sample_rate_hz = 48000, channels = 1, bins = 8},
+        }, {project_id = project_id})
+        check(admitted_ok ~= fail_binding, "unexpected export binding outcome")
+        local resumed, value = coroutine.resume(thread)
+        if fail_binding then
+            check(not resumed and not reached_source and tostring(value):find("request reservation", 1, true),
+                "failed binding left a waiting or active producer")
+        else
+            check(resumed and value == "confirmed producer" and reached_source,
+                "bound export did not verify ownership before entering its source")
+        end
+        coroutine.close(thread)
+    end
+    runtime.start_native_job, runtime.register_artifact = original_start, original_register
+    common.check_revision = original_check
+end
+
 -- Typed admission errors: stale revision, wrong session and queue saturation
 -- are domain rejections, while a matching request replays before live revision.
 local stale_ok, stale_error = pcall(artifacts.start_export, {
@@ -501,6 +555,27 @@ check(not register_limit_ok and not register_called,
     "runtime registration bypassed the sixteen-ID boundary")
 
 -- Private mode is established before staging content is written.
+do
+    local writer = artifacts.begin_sink("project", {
+        owner = owner, reserved_bytes = 0, expected_bytes = 0,
+        format = {kind = "binary", media_type = "application/octet-stream"},
+    })
+    local original_fast, original_publish = store.fast_mode, store.publish_bytes
+    local published = 0
+    store.fast_mode = function() return true end
+    store.publish_bytes = function(path, bytes, ...)
+        local record = json.decode(bytes)
+        check(record.durability == "file_synced" or record.durability == "atomic_unsynced",
+            "native artifact publication used a durability marker the store rejects")
+        published = published + 1
+        return original_publish(path, bytes, ...)
+    end
+    writer:finish(nil, false)
+    store.fast_mode, store.publish_bytes = original_fast, original_publish
+    check(published == 2, "native artifact publication did not cover reservation and staging")
+    writer:discard()
+end
+
 local function file_mode(path)
     -- GNU stat rejects BSD's -f format and still writes filesystem status to
     -- stdout, so inspect lines and accept only a numeric octal mode.

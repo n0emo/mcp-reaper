@@ -239,7 +239,7 @@ local function write_private(path, content, exclusive, guard)
         local ok, failure = store.publish_bytes(path, content, max_control_bytes, true, nil,
             exclusive and "create_new" or "replace")
         if not ok then return false, failure or "Could not publish the private artifact record." end
-        return true, "atomic_synced"
+        return true, "file_synced"
     end
     local temporary = path .. "." .. temp_suffix() .. ".tmp"
     local file, failure = create_private_file(temporary)
@@ -290,8 +290,8 @@ end
 
 local function write_private_json(path, value, exclusive, guard)
     if type(value) == "table" and value.durability == nil then
-        value.durability = (store.fast_mode and store.fast_mode()) and "atomic_synced"
-            or (context.sync_private_file and "file_synced" or "atomic_unsynced")
+        value.durability = ((store.fast_mode and store.fast_mode()) or context.sync_private_file)
+            and "file_synced" or "atomic_unsynced"
     end
     local encoded = json.encode(value)
     if #encoded > max_control_bytes then return false, "The private artifact record exceeds 16 KiB." end
@@ -1014,7 +1014,7 @@ local function copy_render(writer, prepared, mcp)
     if mcp.register_shutdown_hook then mcp.register_shutdown_hook(request_cancel) end
     -- The shell waits only for the background process to be launched. All
     -- directory walking, source I/O and hashing occur in that process.
-    if windows then reaper.ExecProcess(command, -1)
+    if windows then store.windows.launch(command)
     else os.execute(command .. " </dev/null >/dev/null 2>&1 &") end
     local stopping
     while true do
@@ -1331,11 +1331,16 @@ function artifacts.start_export(args, target)
         if previous then return {job = public_job(previous), job_id = previous.job_id} end
         raise("io", failure or "Could not exclusively reserve the artifact export request key.")
     end
+    local binding_pending = true
     local started, result = pcall(runtime.start_native_job, project.pointer, {
         deadline_seconds = deadline, read_only = true, cooperative_cancel = true,
         expected_revision = args.expected_revision,
     }, function(mcp)
         local ok, produced = pcall(function()
+            -- Native helper writes can suspend the admission handler after it
+            -- queues this job. Wait for producer registration and request
+            -- binding to settle before checking ownership or touching a source.
+            while binding_pending do mcp.yield() end
             local job = mcp.artifact_job.record
             if request.state ~= "job" or request.job_id ~= job.job_id or not same_request(filename, request) then
                 raise("unavailable", "The export job could not confirm its original request reservation.")
@@ -1372,26 +1377,30 @@ function artifacts.start_export(args, target)
         if message:lower():find("revision", 1, true) then code = "invalid_request" end
         raise(code, message)
     end
-    local job = result.job
-    if not job or not valid_job_id(job.job_id) or job.instance_id ~= request.instance_id
-        or job.session_id ~= request.session_id or job.project_id ~= request.project_id then
-        raise("io", "The runtime did not confirm the owning export job identity.")
-    end
-    -- The running bridge does not dispatch the job coroutine until the request
-    -- handler yields back to its poll loop. Register before that boundary.
-    local registered, marker = pcall(runtime.register_artifact, job, request.artifact_id, "export")
-    if not registered or not marker or marker.registered ~= true or marker.artifact_id ~= request.artifact_id then
-        raise("io", "The runtime did not persist the reserved export producer identity.")
-    end
-    local claimed = request
-    local bound = {}
-    for field, value in pairs(claimed) do bound[field] = value end
-    bound.state, bound.job_id = "job", job.job_id
-    written, failure = write_private_json(filename, bound, false, function() return same_request(filename, claimed) end)
-    if not written then raise("io", failure or "The export request could not be bound to the admitted job.") end
-    request = bound
-    export_requests[job.job_id] = bound
-    result.job_id = job.job_id
+    local bound_ok, bound_failure = pcall(function()
+        local job = result.job
+        if not job or not valid_job_id(job.job_id) or job.instance_id ~= request.instance_id
+            or job.session_id ~= request.session_id or job.project_id ~= request.project_id then
+            raise("io", "The runtime did not confirm the owning export job identity.")
+        end
+        local registered, marker = pcall(runtime.register_artifact, job, request.artifact_id, "export")
+        if not registered or not marker or marker.registered ~= true or marker.artifact_id ~= request.artifact_id then
+            raise("io", "The runtime did not persist the reserved export producer identity.")
+        end
+        local claimed = request
+        local bound = {}
+        for field, value in pairs(claimed) do bound[field] = value end
+        bound.state, bound.job_id = "job", job.job_id
+        written, failure = write_private_json(filename, bound, false, function() return same_request(filename, claimed) end)
+        if not written then raise("io", failure or "The export request could not be bound to the admitted job.") end
+        request = bound
+        export_requests[job.job_id] = bound
+        result.job_id = job.job_id
+    end)
+    -- Release the waiting job on failure too: its existing ownership checks
+    -- reject the unbound reservation without starting a producer.
+    binding_pending = false
+    if not bound_ok then error(bound_failure, 0) end
     return result
 end
 

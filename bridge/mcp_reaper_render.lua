@@ -952,7 +952,7 @@ function tools.start_render(project, args)
                     os.remove(tx_path(name))
                 end
                 if windows then
-                    os.execute('cmd.exe /D /C rmdir "' .. transaction:gsub('"', '""') .. '" >NUL 2>NUL')
+                    runtime.store.windows.run("[IO.Directory]::Delete(" .. runtime.store.windows.literal(transaction) .. ")")
                 else
                     os.remove(transaction)
                 end
@@ -969,13 +969,10 @@ function tools.start_render(project, args)
             deadline = deadline, journal = runtime.store.job_path(job.instance_id, job.job_id),
         }), "Could not prepare the private render transaction.")
         local module_dir = debug.getinfo(1, "S").source:match("^@(.*[/\\])")
-        local powershell = windows and ((os.getenv("SystemRoot") or "C:\\Windows")
-            .. "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe") or nil
         local publisher_command
         if windows then
             write(publisher, "\239\187\191" .. assert(loadfile(module_dir .. "mcp_reaper_render_publisher_windows.lua"))())
-            publisher_command = '"' .. powershell .. '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'
-                .. publisher .. '" "' .. transaction .. '"'
+            publisher_command = runtime.store.windows.command(publisher) .. ' "' .. transaction .. '"'
         else
             write(publisher, assert(loadfile(module_dir .. "mcp_reaper_render_publisher.lua"))())
             write(publisher_launcher, "exec python3 " .. shell_quote(publisher) .. " " .. shell_quote(transaction)
@@ -983,7 +980,9 @@ function tools.start_render(project, args)
             publisher_command = '/bin/sh "' .. publisher_launcher .. '"'
         end
         publisher_attempted = true
-        local worker_started = reaper.ExecProcess(publisher_command, -1)
+        local worker_started
+        if windows then worker_started = runtime.store.windows.launch(publisher_command)
+        else worker_started = reaper.ExecProcess(publisher_command, -1) end
         check(worker_started ~= nil and (windows or worker_started ~= ""),
             "Could not start the render publication worker.")
         local startup_deadline = reaper.time_precise() + (windows and 15 or 5)
@@ -1021,13 +1020,15 @@ function tools.start_render(project, args)
             multi and stage_dir or plan[1].staged, plan[1].target, status, cancel,
             log, lock, deadline, owner, multi and manifest or nil))
         local command = windows
-            and ('"' .. powershell .. '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' .. launcher .. '"')
+            and runtime.store.windows.command(launcher)
             or ('/bin/sh "' .. launcher .. '"')
         mark_owner("launching")
         -- A failed/throwing ExecProcess can be ambiguous once asked to launch.
         write(tx_path("renderer"), "")
         launch_attempted = true
-        local started = reaper.ExecProcess(command, -1)
+        local started
+        if windows then started = runtime.store.windows.launch(command)
+        else started = reaper.ExecProcess(command, -1) end
         check(started ~= nil and (windows or started ~= ""), "REAPER could not start the render worker.")
         mark_owner("running", {launched_unix_ms = os.time() * 1000})
         local code, digests, cancel_time

@@ -29,7 +29,7 @@ end
 -- directory has no spaces; command strings quote it for CreateProcess instead.
 local executable = (os.getenv("SystemRoot") or "C:\\Windows")
     .. "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-local options = " -NoProfile -NonInteractive"
+local options = " -NoProfile -NonInteractive -WindowStyle Hidden"
 
 local constants = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -74,15 +74,18 @@ local function sha256(bytes, yield_step)
 end
 
 function windows.hash_file(script_path)
-    local pipe = io.popen('certutil.exe -hashfile "' .. script_path .. '" SHA256 2>NUL', "r")
+    local pipe = windows.capture("$stream=[IO.File]::OpenRead(" .. windows.literal(script_path) .. ")\n"
+        .. "$hash=[Security.Cryptography.SHA256]::Create()\ntry {\n"
+        .. "[Console]::Write([BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-',''))\n"
+        .. "} finally { $hash.Dispose(); $stream.Dispose() }")
     if not pipe then return nil end
     local digest
     for line in pipe:lines() do
         local value = line:gsub("%s+", ""):lower()
         if #value == 64 and not value:find("[^0-9a-f]") then digest = value; break end
     end
-    pipe:close()
-    return digest
+    local ok = pipe:close()
+    return (ok == true or ok == 0) and digest or nil
 end
 
 function windows.command(script_path, contents, yield_step)
@@ -124,6 +127,44 @@ local function capture_script_path()
     return (raw or "mcp-reaper-tmp") .. ".ps1"
 end
 
+-- ExecProcess captures output without allocating a console when it waits for
+-- the child. Keep the existing pipe interface for metadata readers, including
+-- the exit status: output alone must never turn a failed secure operation into
+-- success. PowerShell's output is text, just as with the old CRT text pipe.
+local function captured_pipe(output, status)
+    local cursor, closed = 1, false
+    output = output:gsub("\r\n", "\n")
+    local pipe = {}
+    function pipe:read(format)
+        assert(not closed, "attempt to use a closed helper pipe")
+        if format == "*a" or format == "a" then
+            local value = output:sub(cursor)
+            cursor = #output + 1
+            return value
+        end
+        if cursor > #output then return nil end
+        if type(format) == "number" then
+            local value = output:sub(cursor, cursor + format - 1)
+            cursor = cursor + #value
+            return value
+        end
+        assert(format == nil or format == "*l" or format == "l", "unsupported helper read format")
+        local boundary = output:find("\n", cursor, true)
+        local value = output:sub(cursor, boundary and boundary - 1 or #output)
+        cursor = boundary and boundary + 1 or #output + 1
+        return value
+    end
+    function pipe:lines()
+        return function() return self:read("*l") end
+    end
+    function pipe:close()
+        closed = true
+        if status == 0 then return true, "exit", 0 end
+        return nil, "exit", status
+    end
+    return pipe
+end
+
 function windows.capture(script)
     -- A script file avoids the Windows command-line length limit. The script
     -- removes itself after the interpreter has read it.
@@ -132,14 +173,26 @@ function windows.capture(script)
     if not file then
         return nil, "temp script open failed (" .. tostring(path) .. "): " .. tostring(open_err)
     end
-    local written, write_err = file:write("$ProgressPreference='SilentlyContinue'\n$self=$PSCommandPath\ntry {\n"
+    local written, write_err = file:write("$ProgressPreference='SilentlyContinue'\n$ErrorActionPreference='Stop'\n$self=$PSCommandPath\ntry {\n"
         .. script .. "\n} finally { Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue }\n")
     local closed, close_err = file:close()
     if not (written and closed) then
         os.remove(path)
         return nil, "temp script write failed: " .. tostring(write_err or close_err)
     end
-    local pipe, popen_err = io.popen(executable .. options .. ' -ExecutionPolicy Bypass -File "' .. path .. '" 2>NUL', "r")
+    local command = windows.command(path)
+    if type(reaper) == "table" and type(reaper.ExecProcess) == "function" then
+        local ok, reply = pcall(reaper.ExecProcess, command, 30000)
+        os.remove(path)
+        if not ok or type(reply) ~= "string" then return nil, "hidden Windows helper failed to start" end
+        local status, output = reply:match("^(-?%d+)\r?\n(.*)$")
+        if not status then return nil, "hidden Windows helper returned no exit status" end
+        return captured_pipe(output, tonumber(status))
+    end
+    -- Standalone Lua fixtures already run in their caller's console. Native
+    -- REAPER always supplies ExecProcess; never retry a failed native launch
+    -- through this visible shell transport.
+    local pipe, popen_err = io.popen(command .. ' 2>NUL', "r")
     if not pipe then
         os.remove(path)
         return nil, "io.popen failed: " .. tostring(popen_err)
@@ -147,16 +200,64 @@ function windows.capture(script)
     return pipe
 end
 
--- Supply the script over stdin, including all path arguments as data. cmd.exe
--- never interprets a path from the spool or the render request.
+-- Paths stay PowerShell data, without a cmd.exe stdin transport in REAPER.
 function windows.run(script)
-    local pipe = io.popen(executable .. options .. " -Command - >NUL 2>NUL", "w")
+    local pipe = windows.capture("try { $ErrorActionPreference='Stop'; & {\n"
+        .. script .. "\n}; exit 0 } catch { exit 1 }")
     if not pipe then return false end
-    local written = pipe:write("try { $ErrorActionPreference='Stop'; & ([scriptblock]::Create("
-        .. "[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" .. base64(script)
-        .. "')))); exit 0 } catch { exit 1 }\n")
     local ok = pipe:close()
-    return written ~= nil and (ok == true or ok == 0)
+    return ok == true or ok == 0
+end
+
+-- ExecProcess(..., -1) allocates a console for a console executable. Launch
+-- long-lived supervisors through a short, hidden synchronous helper instead.
+-- CREATE_NO_WINDOW and non-inherited handles also prevent the detached child
+-- from retaining ExecProcess's output pipe and blocking the REAPER callback.
+function windows.launch(command)
+    if type(command) ~= "string" or command:sub(1, #executable + #options) ~= executable .. options then
+        return nil
+    end
+    local pipe = windows.capture([=[
+$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class McpHiddenProcess {
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    struct Startup {
+        public int cb;
+        public string reserved, desktop, title;
+        public int x, y, width, height, charsX, charsY, fill, flags;
+        public short show, reservedBytes;
+        public IntPtr reservedData, input, output, error;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo { public IntPtr process, thread; public int pid, tid; }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool CreateProcessW(string application, StringBuilder command,
+        IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags,
+        IntPtr environment, string directory, ref Startup startup, out ProcessInfo process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    public static void Start(string application, string command) {
+        var startup = new Startup();
+        startup.cb = Marshal.SizeOf(typeof(Startup));
+        ProcessInfo process;
+        if (!CreateProcessW(application, new StringBuilder(command), IntPtr.Zero,
+            IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref startup, out process))
+            throw new Win32Exception();
+        CloseHandle(process.thread);
+        CloseHandle(process.process);
+    }
+}
+'@
+try {
+]=] .. "[McpHiddenProcess]::Start(" .. windows.literal(executable) .. ","
+        .. windows.literal(command) .. ")\nexit 0\n} catch { exit 1 }")
+    if not pipe then return nil end
+    local ok = pipe:close()
+    return (ok == true or ok == 0) and "0\n" or nil
 end
 
 local replace = [=[

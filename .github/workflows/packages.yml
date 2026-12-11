@@ -72,6 +72,8 @@ jobs:
           cargo test --locked --workspace --target "$TARGET"
           for script in bridge/*.lua tests/*.lua tests/fixtures/*.lua; do luac -p "$script"; done
           lua5.4 tests/show_executable_path_offline.lua
+          lua5.4 tests/artifacts_lua.lua
+          python3 scripts/test-runtime-async.py
           if [[ $TARGET == x86_64-unknown-linux-gnu ]]; then
             python3 scripts/test-signing.py
           fi

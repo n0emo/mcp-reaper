@@ -123,16 +123,16 @@ function store.exclusive_directory(path, owner)
         return fast_ensure_directory(path, "create_new", owner)
     end
     if windows then
-        local native = path:gsub("/", "\\")
-        local status = os.execute('cmd.exe /D /C mkdir "' .. native:gsub('"', '""') .. '" >NUL 2>NUL')
-        return status == true or status == 0
+        local ok = windows_directory(path, true)
+        return ok
     end
     local status = os.execute("umask 077; /bin/mkdir -- " .. quote(path) .. " 2>/dev/null")
     return status == true or status == 0
 end
 
 if not (windows and (root:match("^%a:[/\\]") or root:match("^[/\\][/\\]")) or not windows and root:sub(1, 1) == "/") then
-    local shell = io.popen(windows and "cd" or "pwd -P", "r")
+    local shell = windows and win.capture("[Console]::Write((Get-Location).Path)") or nil
+    if not windows then shell = io.popen("pwd -P", "r") end
     check(shell, "Use an absolute MCP_REAPER_BRIDGE_DIR.")
     local current = shell:read("*l")
     shell:close()
@@ -1221,9 +1221,8 @@ function fast_ensure_directory(filename, mode, owner)
     local ref_, resolved_owner = fast_directory_ref(filename, owner, mode)
     if not ref_ then return false end
     if ref_.direct then
-        local ok = os.execute('cmd.exe /D /C mkdir "' .. filename:gsub('"', '""') .. '" >NUL 2>NUL')
-        if ref_.exclusive then return ok == true or ok == 0 end
-        return true
+        local ok = windows_directory(filename, ref_.exclusive)
+        return ok
     end
     local fields = {mode = mode or "ensure", ref = ref_}
     if ref_.kind ~= "tree" then
@@ -1872,9 +1871,8 @@ local function read_windows_process(pid)
     return pid, started, "alive"
 end
 
--- io.popen on Windows starts cmd.exe, so the PowerShell helper's parent is the
--- REAPER process one level up. The creation timestamp is read from that exact
--- parent after skipping a cmd.exe shell wrapper.
+-- The hidden native launch makes REAPER the helper's direct parent. Retain
+-- support for the cmd.exe wrapper used by standalone Lua fixtures.
 local function read_windows_current()
     local script = "$ErrorActionPreference = 'Stop'\n"
         .. "try {\n"

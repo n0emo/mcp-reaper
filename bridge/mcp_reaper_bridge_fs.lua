@@ -201,9 +201,8 @@ function bridge.new(store, options)
         self.mailbox = directory
         self.request_slot, self.response_slot = request, response
         self.ready = ready
-        -- The supervisor snapshot and generated script are no longer needed
-        -- once the verified helper has published ready.
-        os.remove(path(self.store.directory, "bridge-fs-helper.exec"))
+        -- The supervisor retires its session-scoped executable after helper
+        -- exit; Windows keeps that image locked for the process lifetime.
         os.remove(path(self.store.directory, "bridge-fs-supervisor.ps1"))
         return true
     end
@@ -268,7 +267,7 @@ function bridge.new(store, options)
             return false
         end
         self.launch_count = self.launch_count + 1
-        local launched = reaper.ExecProcess(command, -1)
+        local launched = self.store.windows.launch(command)
         if launched == nil then
             self.candidate_missing = true
             self.last_error = "REAPER could not start the bridge-fs supervisor."

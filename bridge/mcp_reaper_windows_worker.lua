@@ -277,14 +277,15 @@ try {
         }
         $Bridge = $files.ValidateDirectory($BridgeInput, $true, $false)
         $pair = Verify-Installation
-        $snapshot = Join-Path $Bridge 'bridge-fs-helper.exec'
+        $snapshotDirectory = $files.ValidateDirectory((Join-Path $Bridge "instances\$BridgeFsInstance"), $true, $false)
+        $snapshot = Join-Path $snapshotDirectory ("bridge-fs-helper-$BridgeFsSession.exec")
         $output = $files.PrivateOutput($snapshot, $true)
         try {
             $output.Write($pair.binary, 0, $pair.binary.Length)
             $output.Flush($true)
             $snapshotIdentity = [McpWindowsFiles]::Identity($output.SafeFileHandle, $false).Stamp
         } finally { $output.Dispose() }
-        $snapshotHandle = $files.ReadFileTransient($snapshot, $Bridge, 2)
+        $snapshotHandle = $files.ReadFileTransient($snapshot, $snapshotDirectory, 2)
         try {
             if ([McpWindowsFiles]::Identity($snapshotHandle.SafeFileHandle, $false).Stamp -cne $snapshotIdentity -or
                 (Hash (Read-Bounded $snapshotHandle 134217728)) -cne $pair.digest) {
@@ -306,8 +307,15 @@ try {
             $snapshotHandle.Dispose()
             Close-Inputs
         }
-        $helper.Dispose()
-        try { [IO.File]::Delete($snapshot) } catch {}
+        # Windows keeps the executable image locked while the helper runs.
+        # Scope it to this session and retire it after exit, without retaining
+        # the installation mutex during the helper's lifetime.
+        if ($installLock.held) { $installLock.mutex.ReleaseMutex(); $installLock.held = $false }
+        try { $helper.WaitForExit() }
+        finally {
+            $helper.Dispose()
+            try { [IO.File]::Delete($snapshot) } catch {}
+        }
         exit 0
     }
     if ($Operation -ceq 'inspect') {
