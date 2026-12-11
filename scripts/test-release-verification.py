@@ -166,9 +166,10 @@ def test_reaperpkg_workflow(scratch):
         assert "SCRIPT_NO_REG Scripts/mcp-reaper/mcp_reaper_show_executable_path.lua" in info_txt
         bridge_lua = bundle.read("Scripts/mcp-reaper/mcp_reaper_bridge.lua")
         assert b"@provides" not in bridge_lua
+        assert not any(name.lower().endswith(".exe") for name in names), "ReaperPkg must not contain .exe entries"
         for target, spec in ci.package_bridge.REAPERPKG_PLATFORMS.items():
             prefix = spec["prefix"]
-            exe_name = f"{prefix}/Scripts/mcp-reaper/bin/{spec['executable']}"
+            exe_name = f"{prefix}/Scripts/mcp-reaper/bin/{spec['package_executable']}"
             ext_name = f"{prefix}/UserPlugins/{spec['extension_name']}"
             manifest_name = f"{prefix}/Scripts/mcp-reaper/artifact-worker.json"
             assert {exe_name, ext_name, manifest_name}.issubset(names), target
@@ -177,6 +178,7 @@ def test_reaperpkg_workflow(scratch):
                 assert mode & 0o100, f"{exe_name} missing +x mode"
             manifest = json.loads(bundle.read(manifest_name).decode("utf-8"))
             assert manifest["owner"] == {"kind": "reaper-package", "name": "mcp-reaper"}
+            assert manifest["path"] == f"bin/{spec['executable']}"
             assert manifest["bridge_manifest_sha256"] == report["bridge_manifest_sha256"]
 
     # Negative: missing target
@@ -256,6 +258,16 @@ def test_reaperpkg_workflow(scratch):
         assert "overlapping prefix" in str(error)
     else:
         raise AssertionError("overlapping prefix accepted")
+
+    exe_pkg = scratch / "exe.ReaperPkg"
+    copy_zip_mutating(exe_pkg, extra_entry=(
+        zipfile.ZipInfo("os_win_x64/Scripts/mcp-reaper/bin/extra.exe"), b"MZ"))
+    try:
+        ci.package_bridge.verify_universal_reaperpkg(exe_pkg)
+    except ci.package_bridge.PackageError as error:
+        assert ".exe" in str(error)
+    else:
+        raise AssertionError(".exe entry accepted")
 
     print("ok - universal ReaperPkg assembles and validates all 6 targets and rejects corrupt inputs")
 

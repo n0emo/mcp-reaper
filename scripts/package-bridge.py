@@ -71,6 +71,7 @@ REAPERPKG_PLATFORMS = {
     "x86_64-unknown-linux-gnu": {
         "prefix": "os_linux_x86_64",
         "executable": "mcp-reaper",
+        "package_executable": "mcp-reaper",
         "extension_name": "reaper_mcp_reaper.so",
         "extension_artifact": "bootstrap.so",
         "extension_target": "x86_64-unknown-linux-gnu",
@@ -79,6 +80,7 @@ REAPERPKG_PLATFORMS = {
     "aarch64-unknown-linux-gnu": {
         "prefix": "os_linux_aarch64",
         "executable": "mcp-reaper",
+        "package_executable": "mcp-reaper",
         "extension_name": "reaper_mcp_reaper.so",
         "extension_artifact": "bootstrap.so",
         "extension_target": "aarch64-unknown-linux-gnu",
@@ -87,6 +89,7 @@ REAPERPKG_PLATFORMS = {
     "x86_64-pc-windows-msvc": {
         "prefix": "os_win_x64",
         "executable": "mcp-reaper.exe",
+        "package_executable": "mcp-reaper.bin",
         "extension_name": "reaper_mcp_reaper.dll",
         "extension_artifact": "bootstrap.dll",
         "extension_target": "x86_64-pc-windows-msvc",
@@ -95,6 +98,7 @@ REAPERPKG_PLATFORMS = {
     "aarch64-pc-windows-msvc": {
         "prefix": "os_win_arm64ec",
         "executable": "mcp-reaper.exe",
+        "package_executable": "mcp-reaper.bin",
         "extension_name": "reaper_mcp_reaper.dll",
         "extension_artifact": "bootstrap.dll",
         "extension_target": "x86_64-pc-windows-msvc",
@@ -103,6 +107,7 @@ REAPERPKG_PLATFORMS = {
     "aarch64-apple-darwin": {
         "prefix": "os_mac_arm64",
         "executable": "mcp-reaper",
+        "package_executable": "mcp-reaper",
         "extension_name": "reaper_mcp_reaper.dylib",
         "extension_artifact": "bootstrap.dylib",
         "extension_target": "aarch64-apple-darwin",
@@ -111,6 +116,7 @@ REAPERPKG_PLATFORMS = {
     "x86_64-apple-darwin": {
         "prefix": "os_mac_x86_64",
         "executable": "mcp-reaper",
+        "package_executable": "mcp-reaper",
         "extension_name": "reaper_mcp_reaper.dylib",
         "extension_artifact": "bootstrap.dylib",
         "extension_target": "x86_64-apple-darwin",
@@ -1043,7 +1049,7 @@ def build_universal_reaperpkg(*, packages_dir, output_dir, bridge_dir=ROOT / "br
             "owner": {"kind": "reaper-package", "name": PACKAGE_NAME},
         }
         prefix = spec["prefix"]
-        entries[f"{prefix}/{DESTINATION_PREFIX}/bin/{spec['executable']}"] = (
+        entries[f"{prefix}/{DESTINATION_PREFIX}/bin/{spec['package_executable']}"] = (
             exe_bytes, 0o755 if spec["posix"] else 0o644)
         entries[f"{prefix}/{DESTINATION_PREFIX}/{WORKER_MANIFEST_NAME}"] = (
             json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n", 0o644)
@@ -1129,6 +1135,8 @@ def verify_universal_reaperpkg(package_path, *, version=None, expected_targets=T
                 raise PackageError(f"{package_path.name}: symlink entry {name!r} is forbidden.")
             if not name or name.startswith("/") or "\\" in name or "//" in name:
                 raise PackageError(f"{package_path.name}: unsafe ZIP path {name!r}.")
+            if name.lower().endswith(".exe"):
+                raise PackageError(f"{package_path.name}: REAPER rejects .exe entries in ReaperPkg: {name!r}.")
             parts = name.split("/")
             if any(part in {"", ".", ".."} for part in parts):
                 raise PackageError(f"{package_path.name}: traversal or empty segment in {name!r}.")
@@ -1210,7 +1218,7 @@ def verify_universal_reaperpkg(package_path, *, version=None, expected_targets=T
         overlap = set(shared_entries) & set(plat)
         if overlap:
             raise PackageError(f"{package_path.name}: {target} overlaps shared destinations: {sorted(overlap)}")
-        exe_dest = f"{DESTINATION_PREFIX}/bin/{spec['executable']}"
+        exe_dest = f"{DESTINATION_PREFIX}/bin/{spec['package_executable']}"
         manifest_dest = f"{DESTINATION_PREFIX}/{WORKER_MANIFEST_NAME}"
         ext_dest = f"UserPlugins/{spec['extension_name']}"
         expected_plat = {exe_dest, manifest_dest, ext_dest}

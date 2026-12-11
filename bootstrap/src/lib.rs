@@ -22,6 +22,8 @@ const BRIDGE_ENTRY: &str = "mcp_reaper_bridge.lua";
 const SHOW_PATH_SCRIPT: &str = "mcp_reaper_show_executable_path.lua";
 #[cfg(windows)]
 const EXECUTABLE: &str = "mcp-reaper.exe";
+#[cfg(windows)]
+const STAGED_EXECUTABLE: &str = "mcp-reaper.bin";
 #[cfg(not(windows))]
 const EXECUTABLE: &str = "mcp-reaper";
 
@@ -259,6 +261,29 @@ fn run_script(name: &str, keep_registered: bool) -> bool {
     true
 }
 
+#[cfg(any(windows, test))]
+fn materialize_staged_executable(
+    staged: &std::path::Path,
+    executable: &std::path::Path,
+) -> Result<bool, String> {
+    let metadata = match std::fs::symlink_metadata(staged) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("cannot inspect {}: {error}", staged.display())),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(format!("{} is not a regular file", staged.display()));
+    }
+    std::fs::rename(staged, executable).map_err(|error| {
+        format!(
+            "cannot install {} to {}: {error}",
+            staged.display(),
+            executable.display()
+        )
+    })?;
+    Ok(true)
+}
+
 fn prepare_executable() {
     let Some(resource) = resource_directory() else {
         return;
@@ -279,6 +304,10 @@ fn prepare_executable() {
         }
     }
     let executable = bin.join(EXECUTABLE);
+    #[cfg(windows)]
+    if let Err(error) = materialize_staged_executable(&bin.join(STAGED_EXECUTABLE), &executable) {
+        console(&error);
+    }
     if !executable.exists() && std::fs::symlink_metadata(&executable).is_err() {
         console(&format!(
             "{} is missing; reinstall the mcp-reaper ReaperPkg for this platform.",
@@ -451,7 +480,7 @@ pub unsafe extern "C" fn ReaperPluginEntry(
 
 #[cfg(test)]
 mod tests {
-    use super::ensure_executable;
+    use super::{ensure_executable, materialize_staged_executable};
 
     #[test]
     fn regular_file_gets_execute_permission_and_is_idempotent() {
@@ -499,6 +528,52 @@ mod tests {
         #[cfg(not(unix))]
         {
             assert_eq!(ensure_executable(&file), Ok(false));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staged_binary_materializes_and_replaces_existing_executable() {
+        let dir = std::env::temp_dir().join(format!(
+            "reaper_mcp_reaper_stage_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let staged = dir.join("mcp-reaper.bin");
+        let executable = dir.join("mcp-reaper.exe");
+
+        assert_eq!(
+            materialize_staged_executable(&staged, &executable),
+            Ok(false)
+        );
+
+        std::fs::write(&staged, b"v1").expect("write v1 staged");
+        assert_eq!(
+            materialize_staged_executable(&staged, &executable),
+            Ok(true)
+        );
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(&executable).expect("read v1"), b"v1");
+
+        std::fs::write(&staged, b"v2").expect("write v2 staged");
+        assert_eq!(
+            materialize_staged_executable(&staged, &executable),
+            Ok(true)
+        );
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(&executable).expect("read v2"), b"v2");
+
+        #[cfg(unix)]
+        {
+            let target = dir.join("other");
+            std::fs::write(&target, b"x").expect("write target");
+            std::os::unix::fs::symlink(&target, &staged).expect("symlink staged");
+            assert!(materialize_staged_executable(&staged, &executable).is_err());
         }
 
         let _ = std::fs::remove_dir_all(&dir);
