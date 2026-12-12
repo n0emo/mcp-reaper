@@ -1215,7 +1215,7 @@ fn analyze_file(
 
 struct JobPaths {
     #[cfg(unix)]
-    _lock: File,
+    _lock: UnixJobLock,
     #[cfg(unix)]
     job_dir: PathBuf,
     #[cfg(unix)]
@@ -2545,16 +2545,38 @@ pub fn secure_lock_supported() -> bool {
 }
 
 #[cfg(unix)]
-fn acquire_unix_job_lock(directory: &Path, inherited_lock: Option<i32>) -> WorkerResult<File> {
+struct UnixJobLock {
+    file: File,
+    inherited: bool,
+}
+
+#[cfg(unix)]
+impl Drop for UnixJobLock {
+    fn drop(&mut self) {
+        // A concurrent fork can keep a direct worker's descriptor alive until
+        // exec, blocking an immediate retry. Only the direct owner may unlock.
+        // An inherited description stays locked by the supervisor until exit.
+        if !self.inherited {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn acquire_unix_job_lock(
+    directory: &Path,
+    inherited_lock: Option<i32>,
+) -> WorkerResult<UnixJobLock> {
     let path = directory.join(LOCK);
     let file = match inherited_lock {
         Some(descriptor) => open_inherited_lock(&path, descriptor)?,
         None => open_lock_file(&path)?,
     };
     unix_flock(&file)?;
-    // Close rather than explicitly unlock. A supervising process retains the
-    // same locked description until it confirms exit.
-    Ok(file)
+    Ok(UnixJobLock {
+        file,
+        inherited: inherited_lock.is_some(),
+    })
 }
 
 #[cfg(unix)]
@@ -2856,5 +2878,34 @@ mod tests {
             short.effective_deadline(Mode::LegacyInline),
             Duration::from_millis(125)
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_job_lock_tests {
+    use super::{LOCK, acquire_unix_job_lock};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn dropping_direct_lock_releases_it_while_a_duplicate_fd_remains_open() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("job-lock-{}-{nonce}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+
+        let guard = acquire_unix_job_lock(&directory, None).unwrap();
+        // Like a descriptor inherited across fork, this shares the open file description.
+        let duplicate = guard.file.try_clone().unwrap();
+        drop(guard);
+
+        let reacquired = acquire_unix_job_lock(&directory, None);
+        drop(duplicate);
+        fs::remove_file(directory.join(LOCK)).unwrap();
+        fs::remove_dir(&directory).unwrap();
+        reacquired.expect("dropping the direct guard should release the lock");
     }
 }
