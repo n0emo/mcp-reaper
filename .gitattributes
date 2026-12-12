@@ -2,3 +2,6 @@
 tests/fixtures/install-adversarial/startup/bom-crlf.lua -text whitespace=cr-at-eol
 tests/fixtures/install-adversarial/startup/mixed-newlines.lua -text whitespace=cr-at-eol
 tests/fixtures/install-adversarial/startup/utf16le.lua -text
+
+# Allow scripts checked out on Windows to run in WSL.
+scripts/*.sh text eol=lf

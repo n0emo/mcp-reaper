@@ -1,15 +1,41 @@
 # Building and packaging
 
-Use Rust installed with `rustup` and [`just`](https://just.systems/). The
-cross-build and packaging recipes require Bash. Packaging also uses `tar`
-for Unix targets or `zip` for Windows targets.
+Install stable Rust with rustup. Run these commands from the workspace root.
 
-```sh
-just check
-just test
-just build
-just package
-```
+~~~sh
+cargo xtask check
+cargo xtask test
+cargo build --locked --release
+cargo xtask package
+~~~
+
+The default build produces only the MCP server and its dependencies. Use
+`cargo test --locked --workspace` to test every crate directly. The xtask
+test command also runs the full workspace and defaults to one test thread
+on Windows to avoid starving short-lived heartbeat fixtures. Set
+`RUST_TEST_THREADS` to override it. The justfile and old shell entry points
+remain available.
+
+| Crate | Responsibility |
+| --- | --- |
+| `crates/server` | MCP stdio, tool schemas, routing, process probes and build identity |
+| `crates/transport` | Instance discovery and filesystem requests and replies |
+| `crates/artifacts` | Artifact storage, maintenance, leases and native filesystem operations |
+| `crates/analysis` | Audio capture protocol and DSP |
+| `crates/render-publisher` | POSIX publication transactions, cancellation and rollback |
+| `crates/bootstrap` | REAPER startup extension and actions |
+| `crates/xtask` | Workspace checks, cross-builds, archives, checksums and manifest verification |
+
+For a focused check, use a command such as `cargo test -p mcp-reaper-render-publisher`
+on Linux or macOS. Shared Lua and schema fixtures remain in `tests/`.
+Use [the timing guide](runtime-isolation-timing.md) for native scheduling checks.
+
+End users need neither Python nor Rust. Building platform archives uses Rust.
+Maintainer scripts for universal package assembly, optional ReaPack metadata,
+signing, independent verification and native qualification still use Python.
+Lua 5.4 is needed to exercise the bridge fixtures. The POSIX bridge still uses
+system utilities and Perl for operations including worker verification and
+file metadata checks.
 
 ## Cross-build Windows and macOS from Linux
 
@@ -20,10 +46,10 @@ Rust standard library for the target you want to build.
 ```sh
 rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc aarch64-apple-darwin x86_64-apple-darwin
 
-just cross x86_64-pc-windows-msvc
-just cross aarch64-pc-windows-msvc
-just cross aarch64-apple-darwin
-just cross x86_64-apple-darwin
+cargo xtask build-release x86_64-pc-windows-msvc
+cargo xtask build-release aarch64-pc-windows-msvc
+cargo xtask build-release aarch64-apple-darwin
+cargo xtask build-release x86_64-apple-darwin
 ```
 
 The build reads the SDKs installed by `c3c` in `${XDG_CACHE_HOME:-$HOME/.cache}/c3`.
@@ -41,12 +67,12 @@ ABI. macOS builds target both Apple Silicon and Intel Macs.
 ## Archives
 
 ```sh
-just package x86_64-pc-windows-msvc
-just package aarch64-apple-darwin
+cargo xtask package x86_64-pc-windows-msvc
+cargo xtask package aarch64-apple-darwin
 ```
 
 Archives and SHA-256 files are written to `dist/`. Each archive contains the
-executable, the Lua bridge under `bridge/`, an optional
+executable, the Lua bridge under `bridge/`, a verified
 `artifact-worker.json` beside the executable, and instructions. The GitHub
 Actions **Packages** workflow uploads an artifact for each target below.
 Every package includes the MIT license and the agent's `SKILL.md` guidance.
@@ -64,7 +90,7 @@ signature or make last run's files look current.
 | macOS x86_64 | Linux x86_64 with c3c SDK | `.tar.gz` |
 
 Existing archive names, SHA-256 sidecars and manual extraction remain unchanged.
-`scripts/package.sh` also copies the target's compiled bootstrap extension
+`cargo xtask package` also copies the target's compiled bootstrap extension
 (`*.bootstrap.{so,dylib,dll}`) for universal `.ReaperPkg` assembly.
 
 ## Universal ReaperPkg
@@ -97,7 +123,7 @@ actions. The entry carries the ReaPack metadata header followed by the original
 bridge entry body.
 
 ```sh
-# Run after scripts/package.sh (or pass an existing companion archive).
+# Run after cargo xtask package (or pass an existing companion archive).
 python3 scripts/package-bridge.py --format ReaPack --output dist \
   --version "$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)" \
   --source-commit "$(git rev-parse HEAD)" \
@@ -196,10 +222,10 @@ signing was not checked. `--format ReaperPkg` produces an experimental
 `.ReaperPkg` ZIP; its package-only report remains `unqualified` with
 `native_import.qualified=false`, and `--strict` refuses it.
 
-`package.sh` keeps the existing archive/SHA-256 output usable when Python or a
-Git source commit is unavailable and prints the skipped metadata prerequisite;
-set `MCP_REAPER_REQUIRE_BRIDGE_PACKAGE=1` in release CI to make that condition
-fatal. `scripts/test-packaging.py` exercises both formats with fixture archives
+`cargo xtask package` always verifies the worker manifest before publishing an archive.
+Optional ReaPack metadata generation requires Python and a Git commit. To make
+missing prerequisites fatal,
+set `MCP_REAPER_REQUIRE_BRIDGE_PACKAGE=1` in release CI. `scripts/test-packaging.py` exercises both formats with fixture archives
 and a fixture indexer, including missing/wrong indexers, incomplete indexes,
 blocked workers, module collision or omission, digest mismatch and unsafe names.
 
@@ -212,7 +238,7 @@ extracted archive's `bridge/`) into a chosen REAPER resource directory:
 python3 scripts/install-bridge.py install \
   --resource-dir "/path/to/REAPER/Resource" \
   --payload /path/to/extracted/bridge \
-  --version 0.1.5
+  --version 0.2.2
 
 # Optional startup integration; default is unchanged/off.
 python3 scripts/install-bridge.py install \
@@ -446,7 +472,7 @@ or a user-global location:
 python3 scripts/install-bridge.py provision-worker \
   --resource-dir "$SCRATCH_RESOURCE" --bridge-dir "$REPO/bridge" \
   --binary "$TARGET/release/mcp-reaper" --target aarch64-apple-darwin \
-  --version 0.1.5 --source-commit "$COMMIT"
+  --version 0.2.2 --source-commit "$COMMIT"
 ```
 
 The importable equivalent is `install_bridge.provision_private_worker(...)`.
@@ -459,7 +485,7 @@ binary:
   `bridge_dir` cannot borrow an unrelated root digest.
 - The installable `source_root` is a matching Git worktree root. The normative
   `MCP_REAPER_SOURCE_TREE_V2` digest (same framing/source-path/exclusion/mode/
-  symlink/deleted-path semantics as `build.rs`) is computed over that root and
+  symlink/deleted-path semantics as `crates/server/build.rs`) is computed over that root and
   must equal the selected binary's embedded `source.sha256`.
 - Every copied bridge `.lua` must be a member of the canonical Git-included
   source set. Ignored/untracked-excluded Lua inside `bridge/`, excluded subtrees,
@@ -512,7 +538,7 @@ JSON result. REAPER's normal profile and projects are not used for these checks.
 ## Archive signing
 
 Archives are preserved byte-for-byte after creation. When
-`MCP_REAPER_SIGN_ARCHIVE=1`, `scripts/package.sh` computes the compatibility
+`MCP_REAPER_SIGN_ARCHIVE=1`, `cargo xtask package` computes the compatibility
 SHA-256 over the final archive and invokes the separate signing worker:
 
 ```sh
@@ -582,8 +608,8 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.2.0 -F docs/releases/v0.2.0.md
-git push origin v0.2.0
+git tag -a v0.2.2 -F docs/releases/v0.2.2.md
+git push origin v0.2.2
 ```
 
 Tags matching `v*` run the six package builds, assemble and verify the universal

@@ -393,7 +393,8 @@ def compiled_artifact_wire_and_lease_cleanup(case):
         raise SkipTest("A named POSIX target, Lua and a compiled executable are required")
     fresh = case.directory("artifact-wire")
     executable = fresh / "fake-reaper"
-    shutil.copyfile(STARTUP_FIXTURES / "fake_reaper.py", executable)
+    executable.write_text((STARTUP_FIXTURES / "fake_reaper.py").read_text(encoding="utf-8"),
+                          encoding="utf-8", newline="\n")
     executable.chmod(0o700)
     platform = "OSX64 arm64" if target.endswith("-darwin") else f"Linux {target.split('-')[0]}"
     env = {"STARTUP_EVIDENCE_MODE": "lua_artifacts", "STARTUP_EVIDENCE_LUA": lua,
@@ -505,6 +506,34 @@ def compiled_artifact_wire_and_lease_cleanup(case):
 
 
 @test
+def bulk_readiness_waits_for_capture_advance(case):
+    h = case.h
+    instance = "1" * 32
+    owner = {"instance_id": instance, "job_id": instance + "-" + "4" * 32}
+    activity = h.BulkActivity(case.root, owner, submitted=97.1)
+    with mock.patch.object(h.runtime, "read_private_control", return_value=None), \
+            mock.patch.object(h.time, "monotonic", side_effect=[99.49, 99.5, 99.6, 99.61, 99.89, 99.9]):
+        for count, ready in [(512, False), (512, False), (1024, True)]:
+            _, window = activity._read(activity._job, 1024)
+            activity._record("capture_progress", window, frame_count=count)
+            _assert(activity.started_or_terminal() is ready, activity.events)
+    evidence = activity.evidence()
+    _assert(evidence["submitted_monotonic"] == 97.1 and evidence["events"] == [
+        {"event": "capture_progress", "monotonic": [97.1, 99.5], "frame_count": 512},
+        {"event": "capture_progress", "monotonic": [99.6, 99.9], "frame_count": 1024},
+    ], evidence)
+
+    early = h.BulkActivity(case.root, owner, submitted=97.1)
+    early._record("worker_progress", [97.1, 99.4], frame_count=512, sequence=1)
+    early._record("capture_progress", [97.1, 99.5], frame_count=512)
+    _assert(not early.started_or_terminal(), early.events)
+    early._record("terminal", [99.5, 99.6], state="failed")
+    _assert(early.started_or_terminal(), early.events)
+    early.error = "observer failed"
+    _raises(h.HarnessError, early.started_or_terminal, "observer error takes precedence")
+
+
+@test
 def bulk_requires_spanning_activity_and_all_pcm_bins(case):
     h = case.h
     pcm_fixture = case.root / "source.wav"
@@ -520,6 +549,17 @@ def bulk_requires_spanning_activity_and_all_pcm_bins(case):
         return h.measured_load_item(evidence, "test", h.BULK_SCENARIO, heartbeat, rpc, observations)
 
     _assert(publish(raw)["status"] == "measured", "full bulk window and PCM oracle should pass")
+    delayed = copy.deepcopy(raw["activity"])
+    delayed["submitted_monotonic"] = 97.1
+    first = next(row for row in delayed["events"] if row["event"] == "capture_progress")
+    first.update(monotonic=[97.1, 99.5], frame_count=512)
+    h.validate_bulk_activity(delayed, raw)
+    delayed["events"] = [row for row in delayed["events"]
+                         if not (row["event"] == "capture_progress" and 104 <= row["monotonic"][1] <= 107)]
+    error = _raises(h.HarnessError, lambda: h.validate_bulk_activity(delayed, raw),
+                    "missing progress during measurement")
+    _assert("unproven worker activity gap" in str(error), error)
+
     for retained_until in (100.85, 103.5):
         early = copy.deepcopy(raw)
         # Keep a complete successful producer timeline and perfect RPC/heartbeat arrays.
@@ -645,6 +685,92 @@ def warmup_window_excludes_warmup(case):
     _assert(min(gaps) > 0.04 and max(gaps) < 0.075, (min(gaps), max(gaps)))
     series = h.summarize_series(gaps, h.INTERVAL_MS, h.TARGET_SAMPLES)
     _assert(series["_passes"] is True and series["missed"] == 0, series)
+
+
+@test
+def heartbeat_batch_failure_detection(case):
+    h = case.h
+    directory = case.directory("heartbeat-failure")
+    path = directory / "heartbeat.jsonl"
+    _raises(h.ScenarioTimeout, lambda: h.heartbeat_boundary(path, "finish", lambda: None, 0),
+            "missing flush acknowledgement")
+    _raises(FileExistsError, lambda: h.heartbeat_boundary(path, "finish", lambda: None, 0),
+            "overwriting a pending request")
+
+    def read():
+        return h.read_heartbeat(path, timing={}, committed=True)
+
+    def row(sequence):
+        return f"{sequence}\t{sequence * 0.05}\t1\t0\t0\t0\t0\t0\n"
+
+    for broken in (row(1) + row(3), row(1) * 2, row(1)[:-1], row(1) + "bad\n"):
+        path.write_text(broken, encoding="utf-8")
+        _raises(h.HarnessError, read, "malformed committed batch")
+
+    # A complete-looking prefix of 200 good gaps cannot hide a missing tail.
+    path.write_text("".join(row(i) for i in range(1, 222)), encoding="utf-8")
+    with mock.patch.object(h, "heartbeat_boundary", side_effect=[(21, {}), (222, {})]), \
+            mock.patch.object(h, "measure_rpc", return_value=([0.01] * 200, 0, [])):
+        _raises(h.HarnessError, lambda: h.measure_scenario(mock.Mock(poisoned=False), {}, path, "idle"),
+                "truncated final batch")
+
+
+@test
+def timing_diagnostics_preserve_misses(case):
+    h = case.h
+    directory = case.directory("timing")
+    path = directory / "heartbeat.jsonl"
+
+    def wait(predicate, *args):
+        _assert(not predicate(), "unacknowledged heartbeat boundary")
+        if not path.exists():
+            path.write_text("".join(f"{i}\t{480+i}\t0\t0\t0\t0\t0\t0\n" for i in range(1, 21)),
+                            encoding="utf-8")
+            (directory / "heartbeat.warmup").rename(directory / "heartbeat.warmup.21")
+        else:
+            (directory / "heartbeat.finish").rename(directory / "heartbeat.finish.221")
+        return predicate(), 0
+
+    def probes(probe, *, observations, check):
+        # Two long gaps, one mostly outside poll and one with a long tick.
+        # The third miss has no instrumentation and must remain unclassified.
+        stamp = 500.0
+        with path.open("a", encoding="utf-8") as file:
+            for index in range(201):
+                stamp += 0.090 if index in (1, 2, 3) else 0.050
+                trace = "1\t0.002\t0.001\t1\t0.001\t0.001"
+                if index == 2:
+                    trace = "1\t0.051\t0.050\t1\t0.001\t0.001"
+                if index == 3:
+                    trace = "0\t0\t0\t0\t0\t0.001"
+                file.write(f"{21 + index}\t{stamp:.9f}\t{trace}\n")
+        for index in range(200):
+            due = 10 + index * 0.05
+            start = due if index != 199 else due + 0.030
+            observations.append({"scheduled": due, "started": start, "ok": index != 199,
+                                 "finished": start + (0.080 if index == 199 else 0.005)})
+        return [r["finished"] - r["started"] for r in observations], 1, ["read failed"]
+
+    client = mock.Mock(poisoned=False)
+    with mock.patch.object(h, "watch_until", side_effect=wait), \
+            mock.patch.object(h, "measure_rpc", side_effect=probes):
+        heartbeat, rpc, raw = h.measure_scenario(client, {}, path, "idle")
+    _assert(raw["missed"] == {"heartbeat": 3, "rpc": 1}, raw["missed"])
+    info = raw["timing_diagnostics"]
+    _assert(info["heartbeat"]["outside_over_threshold"] == 1, info)
+    _assert(info["heartbeat"]["untraced_misses"] == 1, info)
+    _assert(info["heartbeat"]["runtime_tick"]["max_ms"] == 50, info)
+    _assert(info["rpc"]["reason_counts"] == {"late_start": 1, "slow_response": 1, "error": 1}, info)
+    item = h.measured_load_item(directory, "test", "idle", heartbeat, rpc, raw)
+    _assert(not item["_heartbeat_passes"] and not item["_rpc_passes"], item)
+    info["heartbeat"]["outside_over_threshold"] = 0
+    tampered = _canonical_bytes(raw)
+    item["evidence_id"] = h.common.sha256_bytes(tampered)
+    _raises(h.HarnessError, lambda: h.validate_raw_load_item(item, tampered), "timing replay")
+    _assert(not h.rpc_sample_missed({"scheduled": -0.025, "started": 0, "finished": 0.075,
+                                     "ok": True}, 50), "exact tolerance boundary")
+    _assert(h.rpc_sample_missed({"scheduled": -0.025001, "started": 0, "finished": 0.001,
+                                 "ok": True}, 50), "fast late probe")
 
 
 @test

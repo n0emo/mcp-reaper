@@ -14,11 +14,19 @@ local function write(name, content)
     assert(file:write(content))
     assert(file:close())
 end
+local store = assert(io.open(root .. "/bridge/" .. "mcp_reaper_runtime_store.lua", "rb"))
+local version = assert(store:read("*a"):match('store%.bridge_version%s*=%s*"([^"]+)"'))
+store:close()
 local json = assert(loadfile(root .. "/bridge/mcp_reaper_json.lua"))()
 local runtime = {
     directory = workspace .. "/spool", instance_id = instance, session_id = session,
     project_id = function() return project end,
     store = {
+        bridge_version = version,
+        windows = {
+            command = function(script) return 'powershell -File "' .. script .. '"' end,
+            launch = function(command) return reaper.ExecProcess(command, -1) end,
+        },
         private_directory = function() end,
         exclusive_directory = function() return true end,
         job_path = function() return workspace .. "/spool/job.json" end,

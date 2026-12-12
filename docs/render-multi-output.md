@@ -88,11 +88,13 @@ their absence the returned path list makes no completeness guarantee.
 path text** so that every artifact fits in the job result. It refuses larger
 plans before starting REAPER. The 107-region example is reported in full.
 
-POSIX managed rendering requires Python 3.11+ with descriptor-relative
-filesystem support, and an output filesystem that supports hard links and
-directory synchronization. Windows managed rendering requires Windows
-PowerShell 5.1+ (.NET) and an NTFS output volume that supports hard links; its
-publisher pins directory and file handles across reparse points using native NT
+On Linux and macOS, the bundled Rust publisher requires an output filesystem
+that supports hard links and directory synchronization. No Python installation
+is required.
+
+The Windows publisher requires Windows PowerShell 5.1+ (.NET) and an NTFS
+output volume that supports hard links. Native Windows managed rendering
+remains unqualified. The publisher pins directory and file handles using native NT
 handle-relative operations (`FILE_OPEN_REPARSE_POINT`, `NtCreateFile`,
 `FileLinkInformation`, and `FileRenameInformation`). Settings and the artifact
 read contract are identical on both platforms.

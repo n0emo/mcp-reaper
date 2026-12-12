@@ -11,7 +11,7 @@ From PowerShell, with stable Rust, Python 3.10+ and Lua 5.3+ available
 
 ```powershell
 cargo fmt --all -- --check
-cargo test --locked
+cargo test --locked --workspace
 cargo build --locked --release
 python scripts/test-offline.py --include-conditional --summary native-evidence/offline-summary.json
 ```

@@ -47,6 +47,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [[ ! -f "$notes" ]] || ! grep -q '[^[:space:]]' "$notes"; then
+            echo "Missing or empty release notes: $notes" >&2
+            exit 1
+          fi
+
       - name: Require clean release source tree
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -102,7 +111,10 @@ jobs:
         run: |
           strict=()
           if [[ $GITHUB_REF_TYPE == tag ]]; then strict+=(--clean); fi
-          bash scripts/package.sh "$TARGET"
+          cargo xtask package "$TARGET"
+          if [[ $TARGET == *-linux-gnu ]]; then
+            MCP_REAPER_STATIC_BINARY="$CARGO_TARGET_DIR/$TARGET/release/mcp-reaper" python3 scripts/test-render-launcher.py
+          fi
           python3 scripts/release-verification.py package \
             --packages "$MCP_REAPER_OUTPUT_DIR" --target "$TARGET" "${strict[@]}"
 
@@ -111,6 +123,31 @@ jobs:
           name: mcp-reaper-${{ matrix.target }}
           path: ${{ runner.temp }}/packages/mcp-reaper-${{ matrix.target }}.*
           if-no-files-found: error
+
+  windows-publisher:
+    name: Windows publisher on NTFS
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build Lua and test render publication
+        shell: pwsh
+        run: |
+          $lua = Join-Path $env:RUNNER_TEMP 'lua.exe'
+          $archive = Join-Path $env:RUNNER_TEMP 'lua.tar.gz'
+          Invoke-WebRequest https://www.lua.org/ftp/lua-5.4.8.tar.gz -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '4F18DDAE154E793E46EEAB727C59EF1C0C0C2B744E7B94219710D76F530629AE') { throw 'Lua checksum mismatch' }
+          tar -xf $archive -C $env:RUNNER_TEMP
+          $sources = Get-ChildItem "$env:RUNNER_TEMP/lua-5.4.8/src/*.c" -Exclude luac.c
+          gcc -O2 -o $lua $sources.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:MCP_REAPER_LUA = $lua
+          powershell.exe -NoProfile -File scripts/test-render-publisher-windows.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/test-render-launcher.py
 
   reaperpkg:
     name: Universal ReaperPkg
@@ -191,7 +228,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [build, reaperpkg, native]
+    needs: [build, reaperpkg, native, windows-publisher]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:

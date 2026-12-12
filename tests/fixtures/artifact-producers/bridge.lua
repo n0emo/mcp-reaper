@@ -169,8 +169,10 @@ while not read(fixture .. "/stop") do
                 return json.encode(runtime.dispatch(request.tool, request.arguments, request.target))
             end)
             observe()
-            publish(path:gsub("%.req$", ".res"), (ok and "ok\n" or "error\n") .. tostring(result))
+            -- Retire the input before publishing. The client can immediately
+            -- clean every request file once it observes the reply.
             assert(os.remove(path))
+            publish(path:gsub("%.req$", ".res"), (ok and "ok\n" or "error\n") .. tostring(result))
         end
     end
     os.execute("sleep 0.01")

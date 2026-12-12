@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "runtime-journal.lua"
+CAPTURE = FIXTURE.with_name("runtime-capture-progress.lua")
 # The shipped runtime uses coroutine.close for suspended jobs/finalizers.
 MINIMUM_LUA = (5, 4)
 
@@ -57,20 +58,22 @@ def main() -> int:
     # Windows MAX_PATH: the callback proof name is already bounded, but a long
     # runner prefix pushes its atomic temporary sibling past 259 characters.
     prefix = "mrj-" if os.name == "nt" else "mcp-reaper-runtime-journal-"
-    with tempfile.TemporaryDirectory(prefix=prefix) as temporary:
-        environment = os.environ.copy()
-        environment["MCP_REAPER_ROOT"] = str(ROOT)
-        environment["MCP_REAPER_TEST_SPOOL"] = temporary
-        environment["MCP_REAPER_LUA"] = lua
-        # Degraded-mode Windows PowerShell metadata checks take ~155s on Windows.
-        timeout = 360 if os.name == "nt" else 120
-        result = subprocess.run([lua, str(FIXTURE)], cwd=ROOT, env=environment,
-                                capture_output=True, text=True, timeout=timeout, check=False)
-        if result.stdout:
-            print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
-        if result.stderr:
-            print(result.stderr, end="" if result.stderr.endswith("\n") else "\n", file=sys.stderr)
-        return result.returncode
+    environment = os.environ.copy()
+    environment["MCP_REAPER_ROOT"] = str(ROOT)
+    environment["MCP_REAPER_LUA"] = lua
+    # Degraded-mode Windows PowerShell metadata checks take ~155s on Windows.
+    timeout = 360 if os.name == "nt" else 120
+    cases = [(FIXTURE,), (CAPTURE,)]
+    if sys.platform == "linux":
+        cases.append((CAPTURE, "--linux", "--slow"))
+    for case in cases:
+        with tempfile.TemporaryDirectory(prefix=prefix) as temporary:
+            environment["MCP_REAPER_TEST_SPOOL"] = temporary
+            result = subprocess.run([lua, *case], cwd=ROOT, env=environment,
+                                    timeout=timeout, check=False)
+            if result.returncode:
+                return result.returncode
+    return 0
 
 
 if __name__ == "__main__":

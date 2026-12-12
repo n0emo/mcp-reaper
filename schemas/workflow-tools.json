@@ -4893,7 +4893,7 @@
   },
   {
     "name": "start_render",
-    "description": "Start a cooperative job that renders and verifies up to 128 native outputs (64 KiB of target paths). One output returns a single artifact; multiple outputs return one artifact per file. Safe publication requires Python 3.11+ on POSIX and is unavailable on Windows.",
+    "description": "Render and verify up to 128 outputs with at most 64 KiB of absolute target paths in total. Settings previews can list up to 1024 paths (512 KiB). Returns artifact for one file or artifacts and count for multiple files. Publication requires hard links. POSIX uses the bundled Rust publisher and requires directory synchronization. Windows uses PowerShell 5.1+ (.NET) and NTFS. Native Windows rendering remains unqualified.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -139,11 +139,15 @@ A 30 ms gate reduced RPC latency to about 41 ms, but a `get_project_details`
 revision could be read before REAPER had published the previous edit's native
 state-change counter, which broke consecutive timeline edits.
 
-The final implementation keeps the 30 ms gate and defers only a reply whose
+The build measured here kept the 30 ms gate and deferred only a reply whose
 handler actually invalidated the revision by one deferred turn. Read-only RPC
 probes are not delayed. The deferred turn lets the native state-change counter
 settle before the client can read the next revision. The native timeline,
 tracks, workflow and v0.1.5 edit suites all pass with this sequencing.
+
+The current POSIX bridge checks for requests every deferred turn. See the
+[RT-04 timing guide](runtime-isolation-timing.md) for the current polling
+bounds and how to interpret a new run.
 
 ### Test-harness fixes (not product weakening)
 

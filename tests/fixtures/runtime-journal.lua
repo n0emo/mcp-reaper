@@ -20,11 +20,15 @@ local function path(...)
     return table.concat({...}, "/")
 end
 
-local function read_json(filename)
+local function read_bytes(filename)
     local file = assert(io.open(filename, "rb"))
-    local value = json.decode(file:read("*a"))
+    local value = assert(file:read("*a"))
     file:close()
     return value
+end
+
+local function read_json(filename)
+    return json.decode(read_bytes(filename))
 end
 
 local function shell_quote(value)
@@ -746,6 +750,16 @@ local retained_staging = io.open(path(runtime.directory, "artifacts-v1", artifac
 H.check(retained_staging ~= nil, "uncertain artifact staging was cleaned without worker confirmation")
 if retained_staging then retained_staging:close() end
 
+local function job_record(id, session, extra)
+    local record = {
+        job_id = next_hex(5) .. "-" .. id, instance_id = next_hex(5), session_id = session,
+        project_id = next_hex(7), state = "running", log = "", log_truncated = false,
+        wire_version = 1, created_unix_ms = os.time() * 1000,
+    }
+    for key, value in pairs(extra or {}) do record[key] = value end
+    return record
+end
+
 -- R5/R6: terminal inference is persisted, and artifact-pending evidence cannot
 -- be removed by forget/prune.
 local store = assert(loadfile(H.bridge .. "mcp_reaper_runtime_store.lua"))(
@@ -761,6 +775,104 @@ H.check(published_identity.process_id == store.process_id
     "manifest identity fields did not match the measured registry identity")
 H.check(is_private(path(spool, "store", "instances", next_hex(5) .. ".json")),
     "store.heartbeat did not publish the registry manifest privately")
+if not windows then
+    local name = next_hex(5) .. ".json"
+    local manifest = path(store.instances_directory, name)
+    local job = job_record(next_hex(0), next_hex(6))
+    local jobs = path(store.directory, "jobs")
+    local journal = path(jobs, job.job_id .. ".json")
+    local execute, popen = os.execute, io.popen
+    local calls = 0
+    local function counted(original)
+        return function(...)
+            calls = calls + 1
+            return original(...)
+        end
+    end
+    local count_execute, count_popen = counted(execute), counted(popen)
+    local function measured(write, value)
+        calls = 0
+        os.execute, io.popen = count_execute, count_popen
+        local ok, published = pcall(write, value)
+        os.execute, io.popen = execute, popen
+        H.check(ok and published, "batch publication failed: " .. tostring(published))
+        return calls
+    end
+    local heartbeat_calls, progress_calls = 0, 0
+    local version = store.bridge_version
+    -- Cross two 32-file batch boundaries and leave unused slots for shutdown.
+    for step = 1, 70 do
+        local marker = version .. "-fixture." .. step
+        store.bridge_version = marker
+        local previous, old
+        if step <= 2 then
+            previous = read_bytes(manifest)
+            local replace = store.replace_file
+            local function fail() return false end
+            if step == 1 then store.set_private_sync(fail) else store.replace_file = fail end
+            local published = store.heartbeat(false)
+            store.set_private_sync(nil)
+            store.replace_file = replace
+            H.check(not published and read_bytes(manifest) == previous,
+                "failed " .. (step == 1 and "sync" or "rename") .. " changed the manifest")
+            old = assert(io.open(manifest, "rb"))
+        end
+        heartbeat_calls = heartbeat_calls + measured(store.heartbeat, false)
+        store.bridge_version = version
+        if old then
+            H.check(old:read("*a") == previous, "heartbeat overwrote the open manifest in place")
+            old:close()
+        end
+        H.check(is_private(manifest), "heartbeat manifest was not private at step " .. step)
+        local current = read_json(manifest)
+        H.check(current.instance_id == next_hex(5) and current.session_id == next_hex(6)
+            and current.bridge_version == marker and current.heartbeat_unix_ms > 0,
+            "wrong or stale heartbeat manifest at step " .. step)
+
+        job.progress = step / 128
+        progress_calls = progress_calls + measured(store.write_job, job)
+        local saved = read_json(journal)
+        H.check(is_private(journal) and saved.job_id == job.job_id and saved.state == "running"
+            and saved.progress == job.progress, "stale or non-private progress journal at step " .. step)
+    end
+    H.check(store.heartbeat(true), "could not stop the fixture heartbeat")
+    H.check(is_private(manifest) and read_json(manifest).heartbeat_unix_ms == 0,
+        "stopped heartbeat did not publish a private stopped manifest")
+    local state, entries = store.scoped_inventory(store.instances_directory, 128)
+    H.check(state == "readable", "could not inspect heartbeat staging cleanup")
+    for entry in pairs(entries) do
+        H.check(entry == name or entry == next_hex(5), "heartbeat left a staging entry: " .. entry)
+    end
+    H.check(heartbeat_calls <= 6, "70 heartbeats used " .. heartbeat_calls .. " shell calls (maximum 6)")
+    H.check(progress_calls <= 6, "70 progress writes used " .. progress_calls .. " shell calls (maximum 6)")
+    state, entries = store.scoped_inventory(jobs, 128)
+    H.check(state == "readable" and entries[job.job_id .. ".json"], "missing progress journal after stop")
+    for entry in pairs(entries) do
+        H.check(entry == job.job_id .. ".json", "progress left a staging entry: " .. entry)
+    end
+
+    -- A separate stop must leave a slot whose reservation marker was replaced.
+    H.check(store.heartbeat(false), "could not reserve sentinel batch")
+    state, entries = store.scoped_inventory(store.instances_directory, 128)
+    H.check(state == "readable", "could not inspect sentinel batch")
+    local batch
+    for entry in pairs(entries) do
+        if entry:match("^%.mcp%-stage%-" .. next_hex(6) .. "%.%d+$") then
+            batch = path(store.instances_directory, entry)
+            break
+        end
+    end
+    H.check(batch ~= nil, "missing sentinel batch")
+    local slot = path(batch, "1")
+    local marker = read_bytes(slot)
+    H.check(marker:match("^%x+:1$"), "expected an unused heartbeat slot")
+    local sentinel = (marker:sub(1, 1) == "0" and "1" or "0") .. marker:sub(2)
+    write_text(slot, sentinel)
+    H.check(store.heartbeat(true), "could not stop sentinel batch")
+    H.check(file_exists(slot) and read_bytes(slot) == sentinel, "stop changed the sentinel")
+    assert(os.remove(slot))
+    assert(os.remove(batch))
+end
 H.check(store.retire_generation("bridge_replaced"), "could not publish replacement retirement proof")
 local retirement_store = read_json(store.retired_generation_path(next_hex(6)))
 H.check(retirement_store.version == 1 and retirement_store.instance_id == next_hex(5)
@@ -877,15 +989,6 @@ dead_process = {process_id = child_pid, process_start = child_identity.process_s
     process_start_kind = store.process_start_kind}
 end
 
-local function job_record(id, session, extra)
-    local record = {
-        job_id = next_hex(5) .. "-" .. id, instance_id = next_hex(5), session_id = session,
-        project_id = next_hex(7), state = "running", log = "", log_truncated = false,
-        wire_version = 1, created_unix_ms = os.time() * 1000,
-    }
-    for key, value in pairs(extra or {}) do record[key] = value end
-    return record
-end
 local function artifact_ids(count)
     local ids = json.array()
     for index = 1, count do ids[index] = "art1_" .. string.format("%032x", 1000 + index) end

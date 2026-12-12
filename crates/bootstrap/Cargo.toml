@@ -1,0 +1,11 @@
+[package]
+name = "reaper_mcp_reaper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "REAPER extension that prepares and starts the mcp-reaper bridge installed by the ReaperPkg"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"

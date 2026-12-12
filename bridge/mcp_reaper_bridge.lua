@@ -13,13 +13,12 @@ end
 local max_legacy_request_bytes = 256 * 1024
 local max_request_bytes = 1024 * 1024
 local max_notes = 1024
--- POSIX deferred callbacks often run at roughly 40 ms cadence. A 50 ms poll
--- gate then skips a turn and doubles request latency; keep the gate below the
--- native defer cadence while leaving the Windows helper path unchanged.
--- POSIX request discovery is a directory enumeration, not an external helper.
--- Poll every deferred turn so a fast/irregular host turn does not skip RPC.
-local poll_interval = separator == "\\" and 0.05 or 0
-local next_poll = 0
+-- Poll every POSIX defer turn. A time gate can skip an entire host turn.
+local next_windows_poll = 0
+local max_scan_entries = 64
+local disk_queue, volatile_queue
+local volatile_first = false
+local requests_closed = false
 
 local function normalized_path(path)
     local windows = separator == "\\"
@@ -472,12 +471,8 @@ local max_pending_requests, max_resume_per_turn = 4, 4
 local request_scheduler
 local shutdown_started, shutdown_deadline
 
-local function publish_response(entry, ok, result)
-    -- async.requests passes {key = {base, claimed}, ...}; respond_direct passes
-    -- {base, claimed} directly.
-    local target = type(entry) == "table" and type(entry.key) == "table" and entry.key or entry
-    -- Observe deletion boundaries even after a partially applied/rejected request.
-    pcall(runtime.observe_project_changes)
+local function write_response(target, ok, result)
+    if target.current and not target.current() then return end
     -- A disconnect (claim removal) never proves the mutation failed. The
     -- handler/journal was already allowed to finish, but a late public reply
     -- must not be published after the caller stopped waiting.
@@ -502,6 +497,15 @@ local function publish_response(entry, ok, result)
     end
 end
 
+local function publish_response(entry, ok, result)
+    -- A deferred edit may outlive this generation's queue. Once removed,
+    -- its pathname is no longer ours, even if a new directory appears.
+    if requests_closed then return end
+    -- Observe deletion boundaries even after a partially applied/rejected request.
+    pcall(runtime.observe_project_changes)
+    write_response(entry.key or entry, ok, result)
+end
+
 local function scheduler()
     if not request_scheduler then
         request_scheduler = runtime.async.requests({
@@ -515,14 +519,17 @@ local function scheduler()
     return request_scheduler
 end
 
-local function respond_direct(filename)
-    if not owns_spool() then return end
-    local base = directory .. separator .. filename:sub(1, -5)
+local function read_claim(base, session, current)
+    if not owns_spool() or (current and not current()) then return end
     local claimed = base .. ".run"
-    if not os.rename(base .. ".req", claimed) then
+    if not os.rename(base .. ".req", claimed) then return end
+    local entry = {base = base, claimed = claimed, current = current}
+    -- The disk spool survives takeover. Reject an old fallback before reading
+    -- the body, resolving the active project or starting an async handler.
+    if session and session ~= runtime.session_id then
+        write_response(entry, false, "REAPER bridge session changed. Call list_instances again.")
         return
     end
-
     local request = io.open(claimed, "rb")
     if not request then
         os.remove(claimed)
@@ -530,12 +537,17 @@ local function respond_direct(filename)
     end
     local body = request:read(max_request_bytes + 1)
     request:close()
+    if current and not current() then return end
+    return entry, body
+end
 
+local function respond_direct(base, session, current)
+    local entry, body = read_claim(base, session, current)
+    if not entry then return end
     if track_common and track_common.take_revision_mutation then
         track_common.take_revision_mutation()
     end
     local ok, result = pcall(handle, body)
-    local entry = {base = base, claimed = claimed}
     local mutated = track_common and track_common.take_revision_mutation
         and track_common.take_revision_mutation()
     if mutated then
@@ -548,85 +560,96 @@ local function respond_direct(filename)
     end
 end
 
-local function claim_request(filename)
-    if not owns_spool() then return false end
-    local base = directory .. separator .. filename:sub(1, -5)
-    local claimed = base .. ".run"
-    if not os.rename(base .. ".req", claimed) then
-        return false
-    end
-    local request = io.open(claimed, "rb")
-    if not request then
-        os.remove(claimed)
-        return false
-    end
-    local body = request:read(max_request_bytes + 1)
-    request:close()
-    local added, problem = pcall(scheduler().add, scheduler(), {base = base, claimed = claimed}, body)
+local function claim_request(base, session, current)
+    local entry, body = read_claim(base, session, current)
+    if not entry then return false end
+    local added, problem = pcall(scheduler().add, scheduler(), entry, body)
     if not added then
         reaper.ShowConsoleMsg("MCP REAPER request claim: " .. tostring(problem) .. "\n")
-        os.remove(claimed)
+        os.remove(entry.claimed)
         return false
     end
     return true
 end
 
-local function poll_once()
-    runtime.step_client()
-    runtime.tick()
-    local queue = scheduler()
-    queue:drive(max_resume_per_turn)
-    local now = reaper.time_precise()
-    if now >= next_poll and not queue:full() then
-        next_poll = now + poll_interval
-        reaper.EnumerateFiles(directory, -1)
-
-        local index = 0
-        while true do
-            local filename = reaper.EnumerateFiles(directory, index)
-            if not filename then
-                break
+local function scan_queue(queue, limit, dispatch, timing)
+    if queue.current and not queue.current() then return false end
+    -- Resume a long listing or a failed claim instead of repeatedly visiting
+    -- the same prefix. On reaching the end of an old listing, refresh once
+    -- within this turn's budget so a single caller never waits an extra turn.
+    local resumed = queue.index > 0
+    for _ = 1, limit do
+        if queue.index == 0 then reaper.EnumerateFiles(queue.path, -1) end
+        local filename = reaper.EnumerateFiles(queue.path, queue.index)
+        if not filename then
+            queue.index = 0
+            if not resumed then return false end
+            resumed = false
+        else
+            queue.index = queue.index + 1
+            local session = filename:match("^v3%-([0-9a-f]+)%-%d+%-%d+%-%d+%.req$")
+            if (session and #session == 32) or filename:match("^%d+%-%d+%-%d+%.req$")
+                or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
+                -- At most one claim attempt, even for the synchronous path.
+                local started = timing and reaper.time_precise()
+                dispatch(queue.path .. separator .. filename:sub(1, -5), session, queue.current)
+                if timing then
+                    timing.attempts = timing.attempts + 1
+                    timing.dispatch = timing.dispatch + (reaper.time_precise() - started)
+                end
+                return true
             end
-            if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
-                -- Admit at most one new request per deferred turn. The claim
-                -- (.req -> .run) remains in place until handler and durability
-                -- acknowledgements complete.
-                if claim_request(filename) then break end
-                if queue:full() then break end
-            end
-            index = index + 1
         end
     end
+    return false
+end
+
+local function poll_request(dispatch, timing)
+    if runtime.publication_failed then return end
+    if separator == "\\" then
+        local now = reaper.time_precise()
+        if now < next_windows_poll then return end
+        next_windows_poll = now + 0.05
+    end
+    if not volatile_queue then
+        return scan_queue(disk_queue, max_scan_entries, dispatch, timing)
+    end
+
+    -- Either queue can receive a short-deadline request just after an empty
+    -- scan. Keep both eligible every turn and favor the other queue after a
+    -- claim attempt. A lone busy queue can still claim on consecutive turns.
+    local first, second = disk_queue, volatile_queue
+    if volatile_first then first, second = second, first end
+    local budget = max_scan_entries // 2
+    if scan_queue(first, budget, dispatch, timing) then
+        volatile_first = not volatile_first
+    else
+        scan_queue(second, budget, dispatch, timing)
+    end
+end
+
+local function close_request_queue()
+    requests_closed = true
+    if volatile_queue then
+        volatile_queue = nil
+        runtime.store.close_request_queue()
+    end
+end
+
+local function tick(timing)
+    local started = timing and reaper.time_precise()
+    runtime.tick()
+    if timing then timing.tick = timing.tick + (reaper.time_precise() - started) end
 end
 
 local sync_bootstrapped = false
-local function poll_sync()
-    if not sync_bootstrapped then
-        runtime.tick()
-        sync_bootstrapped = true
-        return
-    end
-    local now = reaper.time_precise()
-    if now >= next_poll then
-        next_poll = now + poll_interval
-        reaper.EnumerateFiles(directory, -1)
-
-        local index = 0
-        while true do
-            local filename = reaper.EnumerateFiles(directory, index)
-            if not filename then
-                break
-            end
-            if filename:match("^%d+%-%d+%-%d+%.req$") or filename:match("^v2%-%d+%-%d+%-%d+%.req$") then
-                respond_direct(filename)
-            end
-            index = index + 1
-        end
-    end
-    runtime.tick()
-end
 
 local function poll()
+    if requests_closed then return end
+    -- Only the disposable isolation probe installs this in-memory accumulator.
+    -- Clock the work in this callback, never the wait until the next defer.
+    local timing = rawget(_G, "__mcp_reaper_isolation_timing")
+    local started = timing and reaper.time_precise()
     if not owns_spool() then
         if request_scheduler then
             request_scheduler:abandon()
@@ -645,23 +668,40 @@ local function poll()
             return
         end
         runtime.finish_shutdown()
+        close_request_queue()
         return
     end
     if runtime.async_available() then
-        poll_once()
+        runtime.step_client()
+        tick(timing)
+        local queue = scheduler()
+        queue:drive(max_resume_per_turn)
+        if not queue:full() then poll_request(claim_request, timing) end
     else
         if request_scheduler and request_scheduler:pending_count() > 0 then
             request_scheduler:fail_all("The verified bridge-fs fast mode became unavailable; "
                 .. "the request outcome is uncertain.")
             request_scheduler:drive(max_resume_per_turn)
         end
-        poll_sync()
+        if sync_bootstrapped then poll_request(respond_direct, timing) end
+        tick(timing)
+        sync_bootstrapped = true
     end
     reaper.defer(poll)
+    if timing then
+        timing.polls = timing.polls + 1
+        timing.poll = timing.poll + (reaper.time_precise() - started)
+    end
 end
 
 ensure_track_runtime()
+disk_queue = {path = directory, index = 0}
+if runtime.store and runtime.store.open_request_queue and runtime.store.request_queue_current then
+    local path = runtime.store.open_request_queue()
+    if path then volatile_queue = {path = path, index = 0, current = runtime.store.request_queue_current} end
+end
 reaper.atexit(function()
     runtime.shutdown("shutdown")
+    close_request_queue()
 end)
 poll()

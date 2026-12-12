@@ -77,18 +77,21 @@ Up to 1024 targets and 512 KiB of target path text are returned; `target_count` 
 
 `start_render` requires a saved project path, an absolute output directory, and one or more
 predicted sampled-audio outputs. Native wildcard patterns such as `$region` and `$track` are supported,
-with up to 1024 predicted outputs. It captures the current project contents, including unsaved edits, in a temporary project
+with up to **128 outputs and 64 KiB of absolute target paths in total** per job. Larger plans can appear in the
+settings preview but are rejected before REAPER starts. The job captures unsaved edits in a temporary project
 beside the saved project so relative source paths still resolve. A separate REAPER process renders to a unique hidden
-staging directory inside the output directory with a private copy of the host configuration and scan caches. It uses the installation's effects,
+staging directory in the private bridge spool with a private copy of the host configuration and scan caches. It uses the installation's effects,
 presets and plug-in resources with a private startup script directory. Third-party plug-ins need to load and render in that
 worker environment.
 
 The job checks each staged file's media properties and SHA-256 digest before publishing the output at the predicted path
 without overwriting an existing file. Concurrent renders targeting the same path can both start and at most one publishes.
-Cancellation waits for the worker and cleans up its own staging files. Capture and publication are brief native operations
-on the bridge thread. Rendering and digest computation happen in the worker. Worker deadlines default to 600 seconds.
-POSIX publication requires a destination filesystem that supports hard links. Managed render and process-tree cancellation
-were exercised on Linux x86_64. The Windows worker uses PowerShell and `taskkill`. The macOS worker uses the available
+The publisher runs in a separate process. Cancellation can leave staging files if rollback cannot be verified.
+Worker deadlines default to 600 seconds.
+
+Linux and macOS use the bundled Rust publisher without Python. The destination filesystem must support hard links
+and directory synchronization. Windows publication requires Windows PowerShell 5.1+ (.NET) and NTFS with hard links.
+Native Windows managed rendering remains unqualified. The Windows worker uses `taskkill`. The macOS worker uses the available
 native process tools and signals the REAPER process directly where `setsid` is unavailable.
 
 The completed job returns `artifact` for a single output, or `artifacts` and `count` for multiple outputs.

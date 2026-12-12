@@ -9,12 +9,11 @@ fmt:
 
 # Check formatting and compile all targets for the host.
 check:
-    cargo fmt --all -- --check
-    cargo check --locked --all-targets
+    cargo xtask check
 
 # Run the tests on the host.
 test:
-    cargo test --locked
+    cargo xtask test
 
 # Exercise MIDI tools in an isolated REAPER instance.
 test-reaper: build
@@ -30,11 +29,11 @@ run *args:
 
 # Build a release executable for a Rust target triple.
 cross target:
-    bash scripts/build-release.sh "$1"
+    cargo xtask build-release "$1"
 
 # Build and archive a release for the target triple, or for the host by default.
 package target="":
-    bash scripts/package.sh "$1"
+    cargo xtask package "$1"
 
 # Exercise take discovery and MIDI editing in an isolated REAPER instance.
 test-midi: build

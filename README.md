@@ -10,10 +10,10 @@ or extra plug-ins are required.
 
 Requires **REAPER 7.86+**.
 
-1. Download `mcp-reaper-v0.2.1.ReaperPkg` from [Releases](https://github.com/n0emo/mcp-reaper/releases/latest).
-2. Drag `mcp-reaper-v0.2.1.ReaperPkg` onto REAPER (or open it with REAPER), confirm the import, and restart REAPER.
+1. Download `mcp-reaper-v0.2.2.ReaperPkg` from [Releases](https://github.com/n0emo/mcp-reaper/releases/latest).
+2. Drag `mcp-reaper-v0.2.2.ReaperPkg` onto REAPER (or open it with REAPER), confirm the import, and restart REAPER.
 3. On restart, REAPER automatically prepares the executable and starts the bridge.
-4. Open **Actions → Show action list**, run **MCP REAPER: Show executable path**, and paste the copied configuration into your MCP client:
+4. Open **Actions → Show action list**, run **MCP REAPER: Show executable path**, and paste the displayed configuration into your MCP client:
 
 ```json
 {

@@ -163,14 +163,24 @@ elseif mode:match("^render") then
     -- The Rust collector test launches the generated renderer after a
     -- separate compiled maintenance pass. Renderer settlement has its own
     -- bounded child watchdog in the test.
+    -- This fixture only drives the renderer. The launcher suite separately
+    -- exercises the verified package resolution and the real Rust publisher.
+    local load_module = loadfile
+    loadfile = function(path, ...)
+        if path == H.bridge .. "mcp_reaper_render_publisher.lua" then
+            return function() return "exit 1\\n" end
+        end
+        return load_module(path, ...)
+    end
     local ok, problem = coroutine.resume(tools.start_render(project.pointer, {deadline_seconds = 20}))
+    loadfile = load_module
     if mode == "render-prepared" then
         check(not ok and problem == "simulated stop before launch", tostring(problem))
     else
         check(ok, tostring(problem))
         -- This fixture exercises collection of the renderer's v2 owner
         -- records, without a real publication worker or unresolved staging.
-        for _, name in ipairs({"request.json", "publisher.py", "publisher.sh", "status", "renderer"}) do
+        for _, name in ipairs({"request.json", "publisher.sh", "status", "renderer"}) do
             assert(os.remove(transaction .. "/" .. name))
         end
         assert(os.remove(transaction))

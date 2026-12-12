@@ -537,7 +537,11 @@ publish_body() {
         link "$path.tmp" "$path"
 }
 profile_created=no
-if [ ! -e "$cancel" ] && mkdir "$profile"; then
+# Verify process identity is available before starting a child. In particular,
+# macOS may refuse to run its privileged ps inside a restricted application.
+if ! LC_ALL=C TZ=UTC /bin/ps -p "$$" -o lstart= >/dev/null 2>&1; then
+    printf '%s\n' 'Cannot verify render process identity with /bin/ps.' >"$log"
+elif [ ! -e "$cancel" ] && mkdir "$profile"; then
     profile_created=yes
 fi
 if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
@@ -548,7 +552,11 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
         if [ -f "$cache" ]; then cp -- "$cache" "$profile/"; fi
     done
     for name in Effects Presets presets Data UserPlugins; do
-        if [ -d "$resources/$name" ]; then ln -s "$resources/$name" "$profile/$name"; fi
+        # APFS may resolve Presets and presets to the same entry. Never
+        # follow a link already created here and write inside the source.
+        if [ -d "$resources/$name" ] && [ ! -L "$profile/$name" ]; then
+            ln -s "$resources/$name" "$profile/$name"
+        fi
     done
     export MCP_REAPER_BRIDGE_DIR="$profile/bridge"
     grouped=no
@@ -607,8 +615,8 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
                 if [ ! -f "$staged_file" ]; then code=1; break; fi
                 if command -v sha256sum >/dev/null 2>&1; then
                     hash=$(sha256sum <"$staged_file")
-                elif command -v shasum >/dev/null 2>&1; then
-                    hash=$(shasum -a 256 <"$staged_file")
+                elif [ -x /usr/bin/openssl ]; then
+                    hash=$(/usr/bin/openssl dgst -sha256 -r <"$staged_file")
                 else
                     code=1
                     break
@@ -622,8 +630,8 @@ if [ "$profile_created" = yes ] && cp -- "$ini" "$profile/reaper.ini"; then
     elif [ "$code" -eq 0 ] && [ -f "$stage" ]; then
         if command -v sha256sum >/dev/null 2>&1; then
             digest=$(sha256sum <"$stage")
-        elif command -v shasum >/dev/null 2>&1; then
-            digest=$(shasum -a 256 <"$stage")
+        elif [ -x /usr/bin/openssl ]; then
+            digest=$(/usr/bin/openssl dgst -sha256 -r <"$stage")
         fi
     fi
 fi
@@ -863,7 +871,7 @@ function tools.start_render(project, args)
         local transaction = base .. ".transaction"
         local stage_dir = transaction .. separator .. "audio"
         local manifest = transaction .. separator .. "targets"
-        local publisher = transaction .. separator .. (windows and "publisher.ps1" or "publisher.py")
+        local publisher = transaction .. separator .. "publisher.ps1"
         local publisher_launcher = transaction .. separator .. "publisher.sh"
         check(not launcher:find('["\r\n]') and not transaction:find('["\r\n]'),
             "Bridge directory contains a character unsupported by the render launcher.")
@@ -948,7 +956,7 @@ function tools.start_render(project, args)
             if transaction_created and (not publisher_attempted or state == "committed" or state == "failed")
                 and (not launch_attempted or renderer_settled) then
                 for _, name in ipairs({"request.json", "status", "cancel", "renderer", "release", "go",
-                    "targets", "candidate.json", "publisher.py", "publisher.sh", "publisher.ps1", "publisher.log"}) do
+                    "targets", "candidate.json", "publisher.exec", "publisher.sh", "publisher.ps1", "publisher.log"}) do
                     os.remove(tx_path(name))
                 end
                 if windows then
@@ -974,9 +982,9 @@ function tools.start_render(project, args)
             write(publisher, "\239\187\191" .. assert(loadfile(module_dir .. "mcp_reaper_render_publisher_windows.lua"))())
             publisher_command = runtime.store.windows.command(publisher) .. ' "' .. transaction .. '"'
         else
-            write(publisher, assert(loadfile(module_dir .. "mcp_reaper_render_publisher.lua"))())
-            write(publisher_launcher, "exec python3 " .. shell_quote(publisher) .. " " .. shell_quote(transaction)
-                .. " > " .. shell_quote(tx_path("publisher.log")) .. " 2>&1\n")
+            local launch = assert(loadfile(module_dir .. "mcp_reaper_render_publisher.lua"))
+            write(publisher_launcher, launch(module_dir, transaction, binding,
+                runtime.store.bridge_version, json, shell_quote))
             publisher_command = '/bin/sh "' .. publisher_launcher .. '"'
         end
         publisher_attempted = true
@@ -992,8 +1000,7 @@ function tools.start_render(project, args)
             check(not state, "Render output preflight failed: " .. (detail or "no settlement"))
             if mcp.cancelled() then stop_publication(); return end
             check(reaper.time_precise() < startup_deadline,
-                windows and "Render output preflight did not settle."
-                    or "Render output preflight did not settle. Safe publication requires Python 3.11+.")
+                "Render output preflight did not settle. Check the installed executable and publisher.log.")
             mcp.sleep(0.025)
         until false
         if mcp.cancelled() then stop_publication(); return end

@@ -285,6 +285,7 @@ local function resolve(env)
         ok = true,
         executable = executable_path,
         manifest = manifest_path,
+        record = manifest,
         target = manifest.target,
         version = manifest.bridge_version,
         installed = installed,

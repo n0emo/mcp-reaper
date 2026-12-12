@@ -160,15 +160,17 @@ store.artifacts_directory = path_join(directory, "artifacts-v1")
 private_directory(store.artifacts_directory)
 store.artifact_workers_directory = path_join(directory, "artifact-workers-v1")
 store.retired_generations_directory = path_join(directory, "retired-generations-v1")
-store.bridge_version = "0.2.1"
+store.bridge_version = "0.2.2"
 store.artifact_worker_protocol = 1
 -- Atomic visibility only by default. A trusted parent may install a private-file
 -- sync callback; this is never reachable from MCP input.
-local private_sync
+local private_sync, linux_pump
 store.durability = "atomic_unsynced"
 store.durability_mode = store.durability
 function store.set_private_sync(callback)
     check(callback == nil or type(callback) == "function", "Private sync must be a trusted function or nil.")
+    check(not linux_pump or not linux_pump.mirror or callback == private_sync,
+        "Reload the bridge before changing private sync on a Linux mirror.")
     private_sync = callback
     store.durability = callback and "atomic_synced" or "atomic_unsynced"
     store.durability_mode = store.durability
@@ -1408,6 +1410,124 @@ local function read(path, limit)
     end
 end
 
+-- POSIX Lua cannot specify 0600 at creation. Reserve private files in
+-- batches beside their destinations so heartbeat and capture progress writes
+-- do not each spawn a shell. Never open an occupied slot for truncation.
+local reserve_script = [=[
+use strict;
+use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
+umask 077;
+my ($prefix, $count) = @ARGV;
+open(my $random, "<", "/dev/urandom") or exit 1;
+read($random, my $bytes, 16) == 16 or exit 1;
+my $marker = unpack("H*", $bytes);
+my $dir = "$prefix.$$";
+mkdir($dir, 0700) or exit 1;
+my $created = 0;
+for my $i (1 .. $count) {
+    sysopen(my $fh, "$dir/$i", O_CREAT | O_EXCL | O_WRONLY, 0600) or last;
+    unless (print($fh "$marker:$i") && close($fh)) {
+        unlink "$dir/$i";
+        last;
+    }
+    ++$created;
+}
+print "$$:$created:$marker\n";
+]=]
+local batch_size = 32
+local manifests, progress_files = {}, {}
+
+local function reserve(batch, parent)
+    local prefix = path_join(parent, ".mcp-stage-" .. session_id)
+    -- Output is one short line. Start the next reservation one write early.
+    batch.pending = io.popen("/usr/bin/perl -e " .. quote(reserve_script)
+        .. " -- " .. quote(prefix) .. " " .. batch_size, "r")
+    batch.prefix = prefix
+end
+
+local function collect(batch)
+    local pipe = batch.pending
+    if not pipe then return end
+    batch.pending = nil
+    local reply = pipe:read("*l") or ""
+    pipe:close()
+    local pid, count, marker = reply:match("^(%d+):(%d+):(%x+)$")
+    if not pid or #marker ~= 32 or tonumber(count) > batch_size then return end
+    batch.directory = batch.prefix .. "." .. pid
+    batch.marker, batch.left = marker, tonumber(count)
+end
+
+-- Check the one-use marker on the opened file before writing or removing it.
+-- Leave missing or replaced entries alone, including during shutdown.
+local function open_slot(batch, i)
+    local path = path_join(batch.directory, tostring(i))
+    local marker = batch.marker .. ":" .. i
+    local file = io.open(path, "r+b")
+    if file and file:seek("end") == #marker and file:seek("set", 0)
+        and file:read(#marker) == marker and file:seek("set", 0) then
+        return file, path
+    end
+    if file then file:close() end
+end
+
+local function discard_slots(batch)
+    collect(batch)
+    if not batch.directory then return end
+    for i = 1, batch.left do
+        local file, path = open_slot(batch, i)
+        if file then file:close(); os.remove(path) end
+    end
+    os.remove(batch.directory)
+    batch.directory = nil
+end
+
+local function take_slot(batch, parent)
+    if not batch.directory then
+        if not batch.pending then reserve(batch, parent) end
+        collect(batch)
+        if not batch.directory then return end
+    end
+    if batch.left > 0 then
+        local file, path = open_slot(batch, batch.left)
+        batch.left = batch.left - 1
+        if file then return file, path end
+    end
+    discard_slots(batch)
+end
+
+local function commit_bytes(file, temporary, path, source, private)
+    local written = file:write(source)
+    local closed = file:close()
+    if written and closed then
+        if private and private_sync then
+            local synced, problem = pcall(private_sync, temporary)
+            if not synced or problem ~= true then
+                os.remove(temporary)
+                return false
+            end
+        end
+        if store.replace_file(temporary, path) then return true end
+    end
+    os.remove(temporary)
+    return false
+end
+
+local function publish_reserved(batch, parent, path, value)
+    local source = json.encode(value)
+    if #source > max_record_bytes then return false end
+    -- r+b overwrites the marker without truncation. Use the ordinary
+    -- publisher if a record could be shorter than the marker and index.
+    if #source < 32 + 1 + #tostring(batch_size) then return nil end
+    local file, temporary = take_slot(batch, parent)
+    if not file then return nil end
+    local ok = commit_bytes(file, temporary, path, source, true)
+    if batch.left == 0 then
+        discard_slots(batch)
+        if ok then reserve(batch, parent) end
+    end
+    return ok
+end
+
 local function publish_bytes(path, source, limit, private, owner, mode)
     if #source > (limit or max_record_bytes) then return false end
     if fast_client and fast_client() and not fast_suspend then
@@ -1427,20 +1547,7 @@ local function publish_bytes(path, source, limit, private, owner, mode)
         os.remove(temporary)
         return false
     end
-    local written = file:write(source)
-    local closed = file:close()
-    if written and closed then
-        if private and private_sync then
-            local synced, problem = pcall(private_sync, temporary)
-            if not synced or problem ~= true then
-                os.remove(temporary)
-                return false
-            end
-        end
-        if store.replace_file(temporary, path) then return true end
-    end
-    os.remove(temporary)
-    return false
+    return commit_bytes(file, temporary, path, source, private)
 end
 
 -- Windows CRT rename cannot replace an existing destination. Publish with one
@@ -1799,7 +1906,7 @@ local function read_linux_process(pid)
     if not owner then return nil, nil, "error" end
     local index = 3
     for field in remaining:gmatch("[^ ]+") do
-        if index == 22 then return owner, field, "alive" end
+        if index == 22 then return owner, field, "alive", remaining:sub(1, 1) end
         index = index + 1
     end
     return nil, nil, "error"
@@ -1977,6 +2084,8 @@ end
 -- atomic-visible but carries no fsync/power-loss claim from Lua.
 function store.retire_generation(reason)
     check(reason == "bridge_replaced" or reason == "shutdown", "Invalid generation retirement reason.")
+    if store.publisher_drained and not store.publisher_drained() then return false end
+    if not store.stop_capture_progress() then return false end
     local client = fast_client()
     if client then
         -- The native drain operation is the only writer of the canonical
@@ -2028,13 +2137,735 @@ function store.generation_retired(generation)
     return true
 end
 
+-- Only the request pump opts in, before its first disk heartbeat. A plain
+-- store user (maintenance, tests) must never advertise an unserviced queue.
+local request_queue
+local function queue_command(script, ...)
+    local command = "exec /usr/bin/perl -e " .. quote(script) .. " --"
+    for _, arg in ipairs({...}) do command = command .. " " .. quote(arg) end
+    return command
+end
+
+local function queue_helper(script, ...)
+    local command = queue_command(script, ...)
+    local ok, line = pcall(function()
+        local pipe = io.popen(command, "r")
+        if not pipe then return end
+        local result = pipe:read("*l")
+        if pipe:close() then return result end
+    end)
+    if ok then return line end
+end
+
+local function retire_queue(queue)
+    -- Never unlink entries by a reused public name. Use the original inode
+    -- and a directory handle for the guard, then check again before rmdir.
+    queue_helper([=[
+use strict;
+use Fcntl qw(O_DIRECTORY O_NOFOLLOW O_RDONLY);
+my ($path, $dev, $ino, $guard) = @ARGV;
+sysopen(my $dir, $path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+my @held = stat($dir);
+exit 1 unless @held && $held[0] eq $dev && $held[1] eq $ino && $held[4] == $>;
+my $active = "/proc/self/fd/" . fileno($dir) . "/.active";
+rmdir("$active/$guard") or exit 1;
+rmdir($active) or exit 1;
+my @named = lstat($path);
+rmdir($path) if @named && -d _ && $named[0] eq $dev && $named[1] eq $ino;
+]=], queue.path, queue.dev, queue.ino, queue.guard)
+    if queue.handle then queue.handle:close() end
+end
+
+function store.open_request_queue()
+    if process_identity_kind ~= "linux-proc-start" or not is_id(instance_id)
+        or not is_id(session_id) or request_queue or (linux_pump and not linux_pump.drained) then return end
+    linux_pump = {}
+    if private_sync then return end
+    local prefix = "/dev/shm/mcp-reaper-v1-" .. instance_id .. "-" .. session_id
+    -- Bootstrap only. Never adopt a pre-existing directory.
+    local create = [=[
+use strict;
+use Fcntl qw(O_DIRECTORY O_NOFOLLOW O_RDONLY);
+my @parent = lstat("/dev/shm");
+exit 1 unless @parent && -d _ && $parent[4] == 0 && ($parent[2] & 01000);
+open(my $mounts, "<", "/proc/self/mounts") or exit 1;
+exit 1 unless grep { m{^\S+ /dev/shm tmpfs } } <$mounts>;
+my @spool = lstat($ARGV[0]);
+exit 1 unless @spool && -d _ && $spool[4] == $> && !($spool[2] & 0077);
+my $binding = "$spool[0]-$spool[1]";
+open(my $random, "<", "/dev/urandom") or exit 1;
+read($random, my $bytes, 16) == 16 or exit 1;
+my $guard = unpack("H*", $bytes);
+umask 077;
+my $path = "$ARGV[1]-$binding";
+mkdir($path, 0700) or exit 1;
+sysopen(my $dir, $path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+my @held = stat($dir);
+exit 1 unless @held && $held[4] == $> && ($held[2] & 07777) == 0700;
+my $active = "/proc/self/fd/" . fileno($dir) . "/.active";
+mkdir($active, 0700) or exit 1;
+unless (mkdir("$active/$guard", 0700)) { rmdir($active); exit 1; }
+print "$binding:$held[0]:$held[1]:$guard\n";
+]=]
+    local result = queue_helper(create, directory, prefix) or ""
+    local binding, dev, ino, guard = result:match("^(%d+%-%d+):(%d+):(%d+):([a-f0-9]+)$")
+    if not binding or #guard ~= 32 then return end
+    local queue = {path = prefix .. "-" .. binding, binding = binding, dev = dev, ino = ino, guard = guard}
+    -- Lua exposes no fileno. Keep the directory open and identify its unique
+    -- descriptor once, before publishing the first advertisement.
+    queue.handle = io.open(queue.path .. "/.", "rb")
+    local fd = queue.handle and queue_helper([=[
+use strict;
+my ($pid, $path, $dev, $ino) = @ARGV;
+my @named = lstat($path);
+exit 1 unless @named && -d _ && $named[0] eq $dev && $named[1] eq $ino;
+my $base = "/proc/$pid/fd";
+opendir(my $fds, $base) or exit 1;
+my @found;
+while (defined(my $fd = readdir($fds))) {
+    next unless $fd =~ /^\d+$/ && (readlink("$base/$fd") // "") eq $path;
+    my @held = stat("$base/$fd");
+    push @found, $fd if @held && $held[0] eq $dev && $held[1] eq $ino;
+}
+print "$found[0]\n" if @found == 1;
+]=], pid, queue.path, dev, ino)
+    if not fd or not fd:match("^%d+$") then retire_queue(queue); return end
+    queue.pinned = "/proc/self/fd/" .. fd
+    request_queue = queue
+    return queue.pinned
+end
+
+function store.request_queue_current()
+    local queue = request_queue
+    if not queue or queue.lost or linux_pump.failed then return false end
+    -- The unadvertised guard detects displacement, including between a
+    -- claim and a deferred reply. Actual I/O always uses the pinned handle.
+    local marker = "/.active/" .. queue.guard .. "/."
+    for _, base in ipairs({queue.pinned, queue.path}) do
+        local file = io.open(base .. marker, "rb")
+        if not file then queue.lost = true; return false end
+        file:close()
+    end
+    return true
+end
+
+function store.close_request_queue()
+    if not request_queue then return end
+    if not store.publisher_drained() and not store.heartbeat(true) then return false end
+    if not store.publisher_drained() then return false end
+    -- The empty guard prevents clients from removing a live queue. If
+    -- outstanding files keep it nonempty, their owners retry rmdir on drop.
+    local queue = request_queue
+    request_queue = nil
+    retire_queue(queue)
+end
+
 local function manifest_value(stopping)
     return {
         instance_id = instance_id, session_id = session_id, spool_directory = directory,
+        request_transport = not stopping and request_queue and "linux-shm-v1" or nil,
+        request_queue_dev = not stopping and request_queue and not request_queue.lost and request_queue.dev or nil,
+        request_queue_ino = not stopping and request_queue and not request_queue.lost and request_queue.ino or nil,
         heartbeat_unix_ms = stopping and 0 or os.time() * 1000, reaper_version = reaper.GetAppVersion(),
         bridge_version = store.bridge_version, artifact_worker_protocol = store.artifact_worker_protocol,
         process_id = pid, process_start = process_start, process_start_kind = process_identity_kind,
     }
+end
+
+-- The first disk publication is acknowledged before the pump starts serving.
+-- Heartbeat observations and one capture mailbox live in the pinned tmpfs
+-- guard. Closing the control pipe joins the writer, including its final stop.
+local linux_mirror = [=[
+use strict;
+use Fcntl qw(:DEFAULT :flock O_DIRECTORY O_NOFOLLOW);
+use IO::Poll qw(POLLERR POLLHUP);
+use POSIX ();
+use Time::HiRes ();
+my ($host, $spool, $manifest, $initial, $stopped, $lost_template, $path, $binding, $dev, $ino, $guard) = @ARGV;
+my $supervisor = $$;
+my $progress_pid;
+my ($registered, $confirmed);
+$| = 1;
+exit 1 unless getppid() == $host;
+umask 077;
+# A persistent child must not keep REAPER's other files or pipes alive.
+opendir(my $fds, "/proc/self/fd") or exit 1;
+my @fds = grep { /^\d+$/ && $_ > 2 && $_ != fileno($fds) } readdir($fds);
+closedir($fds);
+POSIX::close($_) for @fds;
+sysopen(my $lock, $spool, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+my @disk = stat($lock);
+exit 1 unless @disk && $disk[4] == $> && !($disk[2] & 0077);
+my ($queue, $active, $private, $tick, $base, $slot, $published);
+sub same {
+    my ($handle, $name) = @_;
+    my @a = stat($handle);
+    my @b = lstat($name);
+    return undef unless @a && @b;
+    return $a[0] == $b[0] && $a[1] == $b[1];
+}
+sub pinned { return "/proc/self/fd/" . fileno($_[0]); }
+my $capture;
+if (defined $path) {
+    exit 1 unless "$disk[0]-$disk[1]" eq $binding && $guard =~ /^[a-f0-9]{32}$/;
+    sysopen($queue, $path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+    my @q = stat($queue);
+    exit 1 unless @q && $q[0] eq $dev && $q[1] eq $ino && $q[4] == $> && ($q[2] & 07777) == 0700;
+    $base = pinned($queue) . "/.active";
+    sysopen($active, $base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+    $slot = pinned($active) . "/$guard";
+    sysopen($private, $slot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+    sysopen($tick, pinned($private) . "/tick", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or exit 1;
+    syswrite($tick, $guard) == 32 or exit 1;
+    sysopen($capture, pinned($private) . "/capture", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or exit 1;
+    syswrite($capture, $guard . "-") == 33 or exit 1;
+}
+sub cleanup {
+    return unless $tick;
+    my $name = pinned($private) . "/tick";
+    unlink($name) if same($tick, $name);
+    my $mail = pinned($private) . "/capture";
+    unlink($mail) if $capture && same($capture, $mail);
+    rmdir($slot) if same($private, $slot);
+    rmdir($base) if same($active, $base);
+    rmdir($path) if same($queue, $path);
+}
+$SIG{CHLD} = "DEFAULT";
+$SIG{PIPE} = "IGNORE";
+my $ending;
+$SIG{TERM} = $SIG{HUP} = $SIG{INT} = sub { $ending = 1 };
+sub join_progress {
+    return 1 unless $progress_pid;
+    kill "TERM", $progress_pid;
+    my $done;
+    do { $done = waitpid($progress_pid, 0) } while $done == -1 && $!{EINTR};
+    my $ok = $done == $progress_pid && $? == 0;
+    $progress_pid = undef;
+    return $ok;
+}
+END {
+    if ($$ == $supervisor) {
+        my $status = $?;
+        join_progress();
+        cleanup();
+        # EOF alone is ambiguous. Permit a disk bootstrap only when we
+        # know this child never replaced the manifest.
+        print "unpublished\n" unless $registered;
+        # pclose success is the Lua stop acknowledgement. An early exit,
+        # even with status zero, is never a successful drain.
+        $? = $confirmed ? $status : 1;
+    }
+}
+my $poll = IO::Poll->new();
+$poll->mask(\*STDOUT => POLLERR | POLLHUP);
+sub closed {
+    return 1 if $ending || getppid() != $host;
+    $poll->poll($_[0]);
+    return $ending || $poll->events(\*STDOUT) || getppid() != $host;
+}
+sub observation {
+    sysseek($tick, 32, 0) or return "";
+    return "" unless sysread($tick, my $s, 64) == 64;
+    return $s =~ /^(\d{13}:[01]:[0-9a-f]{16})\1\z/ ? $1 : "";
+}
+sub fresh {
+    my $age = Time::HiRes::time() * 1000 - $_[0];
+    return $age >= -5000 && $age < 10000;
+}
+sub still_current {
+    my ($stamp, $sample) = @_;
+    return 0 unless fresh($stamp) && !closed(0);
+    if ($sample) {
+        # A newer tick with the same routing is allowed to queue behind a
+        # slow commit. Requiring byte equality here can starve discovery.
+        my $now = observation();
+        return 0 unless $now && substr($now, 0, 13) ne "0000000000000"
+            && substr($now, 14, 1) eq substr($sample, 14, 1);
+        return 1 if substr($sample, 14, 1) eq "1";
+    }
+    return !$queue || (same($queue, $path) && same($active, $base) && same($private, $slot));
+}
+# The previous open inode is a generation token. Every bootstrap takes
+# the same lock, even a disk-only successor. Never reacquire a lost token.
+my ($generation) = $initial =~ /"session_id":"([a-f0-9]{32})"/;
+sub manifest_owner {
+    return "owned" unless $published;
+    my $matches = same($published, $manifest);
+    return "unknown" unless defined $matches;
+    return "owned" if $matches;
+    # A missing, unreadable or malformed manifest is not evidence that
+    # another session took over. Verify the replacement under the lock.
+    require JSON::PP;
+    my ($replacement, $file) = read_record($manifest);
+    my ($owner) = $spool =~ m{/([0-9a-f]{32})\z};
+    return "unknown" unless $replacement && $owner && $generation
+        && $replacement->{instance_id} eq $owner && $replacement->{spool_directory} eq $spool
+        && $replacement->{session_id} =~ /^[0-9a-f]{32}\z/ && $replacement->{session_id} ne $generation
+        && $replacement->{heartbeat_unix_ms} =~ /^\d+\z/ && same($file, $manifest);
+    return "retired";
+}
+sub publish {
+    my ($bytes, $stamp, $sample) = @_;
+    # Only bootstrap and stop change generation. Within a generation the
+    # heartbeat and job journal have independent single writers.
+    flock($lock, $sample ? LOCK_SH : LOCK_EX) or die "manifest lock";
+    my $owner = manifest_owner();
+    if ($owner ne "owned") {
+        flock($lock, LOCK_UN) or die "manifest unlock";
+        die "manifest verification" unless $owner eq "retired";
+        return "retired";
+    }
+    my $tmp = "$manifest.$$.tmp";
+    sysopen(my $out, $tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or die "manifest create";
+    my $token;
+    my $ok = sysopen($token, $tmp, O_RDONLY | O_NOFOLLOW) && same($out, $tmp);
+    $ok = $ok && syswrite($out, $bytes) == length($bytes);
+    $ok = close($out) && $ok;
+    my $result = "skipped";
+    $owner = manifest_owner();
+    $ok = $ok && same($token, $tmp) && $owner ne "unknown";
+    if ($ok && $owner eq "retired") {
+        $result = "retired";
+    } elsif ($ok && (!$stamp || still_current($stamp, $sample))) {
+        $ok = rename($tmp, $manifest);
+        if ($ok) { $registered = 1; $published = $token; $result = "written"; }
+    }
+    unlink($tmp) if $result ne "written" && $token && same($token, $tmp);
+    flock($lock, LOCK_UN) or die "manifest unlock";
+    die "manifest write" unless $ok;
+    return $result;
+}
+# Only the sender changes the slot to R, after the entire frame is present.
+# Recheck under the generation lock so revocation followed by a lock barrier
+# also fences a reader which saw R before a synchronous journal transition.
+sub requested {
+    sysseek($capture, 32, 0) or return 0;
+    my $flag;
+    return sysread($capture, $flag, 1) == 1 && $flag eq "R";
+}
+sub read_record {
+    my ($path) = @_;
+    sysopen(my $file, $path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or return;
+    my @meta = stat($file);
+    return unless @meta && -f _ && $meta[4] == $> && !($meta[2] & 0077)
+        && $meta[3] == 1 && $meta[7] <= 2097152;
+    my $count = sysread($file, my $data, $meta[7] + 1);
+    return unless defined $count && $count == $meta[7];
+    my $record = eval { JSON::PP::decode_json($data) };
+    return unless ref($record) eq "HASH";
+    return ($record, $file);
+}
+my $capture_host = $host;
+sub capture_owner_alive {
+    # The progress child can still have a live supervisor after REAPER
+    # exits. Recheck the supervisor's parent inside the generation lock,
+    # even if another child inherited the control pipe's read end.
+    open(my $stat, "<", "/proc/$supervisor/stat") or return 0;
+    local $/;
+    my $info = <$stat>;
+    return $info =~ /^\d+ \(.*\) \S+ (\d+) /s && $1 == $capture_host;
+}
+sub write_progress {
+    return 0 if closed(0) || !$generation || !capture_owner_alive();
+    return 0 unless sysread($capture, my $header, 56) == 56;
+    my ($seq, $key, $size) = $header =~ /^([0-9a-f]{16})([0-9a-f]{32})(\d{8})\z/;
+    return 0 unless $key && $size && $size <= 2097152;
+    return 0 unless sysread($capture, my $bytes, $size) == $size;
+    my ($owner) = $spool =~ m{/([0-9a-f]{32})\z};
+    return 0 unless $owner;
+    sysopen(my $jobs, pinned($lock) . "/jobs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or return 0;
+    my @j = stat($jobs);
+    return 0 unless @j && $j[4] == $> && !($j[2] & 0077);
+    my $job = pinned($jobs) . "/$owner-$key.json";
+    # The heartbeat inode can change under a shared lock, its session cannot.
+    my ($live) = read_record($manifest);
+    return 0 unless $live && $live->{instance_id} eq $owner
+        && $live->{session_id} eq $generation && $live->{heartbeat_unix_ms};
+    my ($prior, $prior_file) = read_record($job);
+    my $next = eval { JSON::PP::decode_json($bytes) };
+    for my $record ($prior, $next) {
+        return 0 unless ref($record) eq "HASH" && $record->{job_id} eq "$owner-$key"
+            && $record->{session_id} eq $generation && $record->{instance_id} eq $owner
+            && $record->{state} eq "running" && $record->{durability} eq "atomic_unsynced";
+    }
+    return 0 unless $next->{project_id} eq $prior->{project_id}
+        && $next->{persistence_phase} eq "running"
+        && $next->{progress} > ($prior->{progress} // 0) && $next->{progress} <= 1
+        && $next->{message} eq ($next->{progress} == 1
+            ? "Waiting for the final analysis blocks" : "Capturing pre-FX audio");
+    my $tmp = "$job.$$.tmp";
+    sysopen(my $out, $tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) or return 0;
+    my $token;
+    my $ok = sysopen($token, $tmp, O_RDONLY | O_NOFOLLOW) && same($out, $tmp);
+    $ok = $ok && syswrite($out, $bytes) == length($bytes);
+    $ok = close($out) && $ok;
+    # Shutdown/recovery serializes only with the final job commit. The
+    # generation lock also covers heartbeats and can be held by a slow
+    # manifest write. Never require that lock for a progress barrier.
+    $ok = $ok && flock($jobs, LOCK_SH);
+    my $current;
+    return "+$seq$key" if $ok && same($token, $tmp) && same($prior_file, $job)
+        && !closed(0) && capture_owner_alive() && requested()
+        && sysread($capture, $current, 56) == 56 && $current eq $header && rename($tmp, $job);
+    unlink($tmp) if $token && same($token, $tmp);
+    return 0;
+}
+sub capture_progress {
+    unless (requested()) {
+        # A malformed reply needs a fresh fence. Only this process writes
+        # replies, so reaching this point proves all prior renames finished.
+        sysseek($capture, 32, 0) or return;
+        my $fence;
+        if (sysread($capture, $fence, 49) == 49 && $fence =~ /^C([0-9a-f]{48})\z/) {
+            my $reply = "X$1";
+            sysseek($capture, 32, 0) && syswrite($capture, $reply) == 49 or die "progress fence";
+        }
+        return;
+    }
+    flock($lock, LOCK_SH) or die "progress lock";
+    if (requested()) {
+        my $reply = write_progress() || "-";
+        sysseek($capture, 32, 0) && syswrite($capture, $reply) == length($reply) or die "progress ack";
+    }
+    flock($lock, LOCK_UN) or die "progress unlock";
+}
+sub check_progress_child {
+    my $done;
+    do { $done = waitpid($progress_pid, POSIX::WNOHANG()) } while $done == -1 && $!{EINTR};
+    return if $done == 0;
+    $progress_pid = undef;
+    die "capture publisher exited";
+}
+if ($tick) {
+    # A PID is not evidence that the worker has its own lock description
+    # and decoder. EOF before acknowledgement is a pre-registration failure.
+    pipe(my $ready_read, my $ready_write) or die "progress pipe";
+    $progress_pid = fork();
+    die "progress fork" unless defined $progress_pid;
+    if (!$progress_pid) {
+        close($ready_read);
+        # fork shares open file descriptions, including flock ownership.
+        # Open the pinned directory afresh before taking any worker lock.
+        sysopen(my $independent, pinned($lock), O_RDONLY | O_DIRECTORY) or exit 1;
+        $lock = $independent;
+        $published = undef;
+        $host = $supervisor;
+        require JSON::PP;
+        exit 1 if $ending || getppid() != $supervisor;
+        syswrite($ready_write, "1") == 1 or exit 1;
+        close($ready_write);
+        while (!$ending && getppid() == $supervisor) {
+            select undef, undef, undef, 0.025;
+            capture_progress() unless $ending;
+        }
+        exit 0;
+    }
+    close($ready_write);
+    my $ack;
+    exit 1 unless sysread($ready_read, $ack, 1) == 1 && $ack eq "1";
+    close($ready_read);
+    check_progress_child();
+}
+my ($first) = $initial =~ /"heartbeat_unix_ms":(\d+)/;
+exit 1 unless $first && $generation && publish($initial, $first) eq "written";
+check_progress_child();
+print "ready $$ $progress_pid\n";
+my $last = "";
+while (!closed(0.05)) {
+    check_progress_child();
+    my $sample = observation();
+    last if $sample eq "0000000000000:0:0000000000000000";
+    next if !$sample || $sample eq $last;
+    my ($stamp, $lost, $sequence) = split /:/, $sample;
+    unless (fresh($stamp)) { $last = $sample; next; }
+    my $bytes = $lost ? $lost_template : $initial;
+    $bytes =~ s/"heartbeat_unix_ms":\d+/"heartbeat_unix_ms":$stamp/;
+    my $result = publish($bytes, $stamp, $sample);
+    last if $result eq "retired";
+    if ($result eq "written") {
+        # Acknowledge only an actual atomic replacement. Coalesced samples
+        # never acquire an acknowledgement of their own.
+        my $ack = "$sequence:$stamp";
+        sysseek($tick, 96, 0) && syswrite($tick, $ack) == 30 or die "heartbeat ack";
+        $last = $sample;
+    }
+}
+my $drained = join_progress();
+my $stop = publish($stopped, 0);
+$confirmed = $drained && ($stop eq "written" || $stop eq "retired");
+exit($confirmed ? 0 : 1);
+]=]
+
+-- The slot has a 32-byte session guard, a one-byte ownership flag, then
+-- sequence, job suffix, length and JSON. Only the mirror can acknowledge R.
+local capture_slot, capture_pending, capture_stopped, yield_once
+local capture_sequence = 0
+
+local function publisher_alive(pump)
+    if not pump or not pump.mirror then return true end
+    if pump.failed or not pump.pipe then return false end
+    for _, child in ipairs(pump.children) do
+        local id, start, _, state = read_linux_process(child.pid)
+        if id ~= child.pid or start ~= child.start or state == "Z" or state == "X" then
+            pump.failed = true
+            return false
+        end
+    end
+    return true
+end
+
+local function progress_barrier(owner)
+    return queue_helper([=[
+use strict;
+use Fcntl qw(:DEFAULT :flock O_DIRECTORY O_NOFOLLOW);
+sysopen(my $dir, $ARGV[0], O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+sysopen(my $jobs, "/proc/self/fd/" . fileno($dir) . "/jobs",
+    O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+my @j = stat($jobs);
+exit 1 unless @j && $j[4] == $> && !($j[2] & 0077);
+flock($jobs, LOCK_EX) or exit 1;
+print "joined\n";
+]=], path_join(instances, owner)) == "joined"
+end
+
+function store.poll_capture_progress(ticket)
+    if not capture_pending or ticket ~= capture_pending.ticket then return false end
+    local reply = capture_slot:seek("set", 32) and capture_slot:read(1 + #ticket)
+    -- Elapsed time cannot tell a stalled disk from a failed writer. Wait
+    -- cooperatively until the slot changes or a synchronous transition fences it.
+    if not capture_pending.revoked and reply == "+" .. ticket then
+        -- The owner polls just before its own next yield. Give the other
+        -- capture one turn to submit, without reserving a slot for a job
+        -- which may already have stopped.
+        yield_once = capture_pending.contended and capture_pending.id or nil
+        capture_pending = nil
+        return ticket
+    end
+    if reply == (capture_pending.revoked and "X" or "-") .. ticket then
+        capture_pending = nil
+        return false
+    end
+    -- Loss of the supervisor alone does not fence its child. Only confirmed
+    -- exit of the exact progress process makes the mailbox safe to abandon.
+    if not publisher_alive(linux_pump) then
+        local child = linux_pump.children and linux_pump.children[2]
+        if child then
+            local id, start, status, state = read_linux_process(child.pid)
+            if status == "absent" or (id == child.pid and
+                (start ~= child.start or state == "Z" or state == "X")) then
+                capture_pending = nil
+                return false
+            end
+        end
+    end
+    if reply ~= (capture_pending.revoked and "C" or "R") .. ticket then
+        capture_pending.revoked = true
+        if capture_slot:seek("set", 32) then capture_slot:write("C" .. ticket) end
+    end
+    return nil
+end
+
+function store.stop_capture_progress()
+    capture_stopped = true
+    -- Shutdown has no future maintenance turn. Only here may the live owner
+    -- revoke a request and synchronously join an in-flight rename.
+    if capture_pending and store.poll_capture_progress(capture_pending.ticket) == nil then
+        -- Never synthesize a negative acknowledgement. If the lock helper
+        -- fails, a later retry still needs an X reply or a successful join.
+        capture_pending.revoked = true
+        if not capture_slot:seek("set", 32) or not capture_slot:write("C" .. capture_pending.ticket)
+            or not progress_barrier(instance_id) then return false end
+        capture_pending = nil
+    end
+    if capture_slot then capture_slot:close(); capture_slot = nil end
+    return true
+end
+
+function store.submit_capture_progress(record)
+    if not linux_pump or not linux_pump.pipe or linux_pump.stopped or capture_stopped
+        or private_sync or not request_queue or request_queue.lost
+        or record.instance_id ~= instance_id or job_owner(record.job_id) ~= instance_id
+        or record.session_id ~= session_id or record.state ~= "running"
+        or record.durability ~= "atomic_unsynced" or record.persistence_phase ~= "running"
+        or type(record.progress) ~= "number" or record.progress <= 0 or record.progress > 1
+        or record.message ~= (record.progress == 1 and "Waiting for the final analysis blocks"
+            or "Capturing pre-FX audio") then return end
+    if not publisher_alive(linux_pump) then return end
+    if capture_pending then
+        if capture_pending.id ~= record.job_id then capture_pending.contended = true end
+        return nil, "busy"
+    end
+    local skip = yield_once == record.job_id
+    yield_once = nil
+    if skip then return nil, "busy" end
+    local source = json.encode(record)
+    if #source > max_record_bytes then return end
+    if not capture_slot then
+        local queue = request_queue
+        local file = io.open(queue.pinned .. "/.active/" .. queue.guard .. "/capture", "r+b")
+        if not file then return end
+        if not file:setvbuf("no") or file:read(33) ~= queue.guard .. "-" then file:close(); return end
+        capture_slot = file
+    end
+    capture_sequence = capture_sequence + 1
+    local ticket = string.format("%016x", capture_sequence) .. record.job_id:sub(34)
+    -- Invalidate the previous acknowledgement before changing its ticket.
+    -- A failed final R write must never pair an old '+' with the new frame.
+    if not capture_slot:seek("set", 32)
+        or not capture_slot:write("-" .. ticket .. string.format("%08d", #source) .. source) then return end
+    capture_pending = {ticket = ticket, id = record.job_id}
+    if capture_slot:seek("set", 32) and capture_slot:write("R") then return ticket end
+end
+
+function store.publisher_drained()
+    return not linux_pump or (not linux_pump.started and not linux_pump.failed) or linux_pump.drained == true
+end
+
+-- The normal private publisher invokes the trusted Lua sync callback on
+-- a private staging file. Only the final rename needs the generation lock.
+local function disk_heartbeat(pump, stopping)
+    if pump.stopped then return stopping and pump.drained == true end
+    if pump.failed then return false end
+    if stopping and not pump.started then pump.stopped, pump.drained = true, true; return true end
+    local path = manifest_path(instance_id)
+    local stage = path .. "." .. session_id .. ".stage"
+    local value = manifest_value(stopping)
+    local ok = publish_reserved(manifests, instances, stage, value)
+    if ok == nil then ok = publish(stage, value, nil, true) end
+    if not ok then return false end
+    local result = queue_helper([=[
+use strict;
+use Fcntl qw(:DEFAULT :flock O_DIRECTORY O_NOFOLLOW);
+use Time::HiRes ();
+my ($dir, $file, $stage, $session, $initial, $stamp) = @ARGV;
+sysopen(my $lock, $dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) or exit 1;
+my @owned = stat($lock);
+exit 1 unless @owned && $owned[4] == $> && !($owned[2] & 0077);
+flock($lock, LOCK_EX) or exit 1;
+unless ($initial) {
+    sysopen(my $current, $file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    my @meta = stat($current);
+    exit 1 unless @meta && -f _ && $meta[4] == $> && !($meta[2] & 0077)
+        && $meta[3] == 1 && $meta[7] <= 2097152;
+    my $count = sysread($current, my $bytes, $meta[7] + 1);
+    exit 1 unless defined $count && $count == $meta[7];
+    require JSON::PP;
+    my $record = eval { JSON::PP::decode_json($bytes) };
+    my ($owner) = $dir =~ m{/([0-9a-f]{32})\z};
+    exit 1 unless ref($record) eq "HASH" && $owner && $record->{instance_id} eq $owner
+        && $record->{spool_directory} eq $dir && $record->{session_id} =~ /^[0-9a-f]{32}\z/
+        && $record->{heartbeat_unix_ms} =~ /^\d+\z/;
+    if ($record->{session_id} ne $session) { print "retired\n"; exit 0; }
+    exit 1 unless $record->{heartbeat_unix_ms} > 0;
+}
+my $age = Time::HiRes::time() * 1000 - $stamp;
+exit 1 if $stamp && ($age < -5000 || $age >= 10000);
+rename($stage, $file) or exit 1;
+print "written\n";
+]=], directory, path, stage, session_id, pump.started and "0" or "1", tostring(value.heartbeat_unix_ms))
+    if result ~= "written" then os.remove(stage) end
+    if result ~= "written" and result ~= "retired" then pump.failed = true; return false end
+    pump.started = true
+    if stopping or result == "retired" then
+        discard_slots(manifests)
+        discard_slots(progress_files)
+        pump.stopped, pump.drained = true, true
+    end
+    return stopping or result == "written"
+end
+
+local function use_disk(pump)
+    if request_queue then
+        local queue = request_queue
+        request_queue = nil
+        retire_queue(queue)
+    end
+    pump.disk = true
+    return disk_heartbeat(pump, false)
+end
+
+local function pump_heartbeat(stopping)
+    local pump, queue = linux_pump, request_queue
+    if pump.disk then return disk_heartbeat(pump, stopping) end
+    if pump.stopped then return stopping and pump.drained == true end
+    if stopping then
+        pump.stopped = true
+        if not pump.started then pump.drained = true; return true end
+        if not pump.pipe then return nil end
+        if pump.tick then
+            -- A spawned process may have inherited the pipe's read end.
+            if pump.tick:seek("set", 32) then pump.tick:write(("0000000000000:0:0000000000000000"):rep(2)) end
+            pump.tick:close()
+        end
+        local pipe = pump.pipe
+        pump.pipe = nil
+        local ok = pipe:close()
+        discard_slots(progress_files)
+        pump.drained = ok == true
+        return pump.drained
+    end
+    if pump.failed then return false end
+    if not pump.started then
+        if not queue or private_sync then return use_disk(pump) end
+        local value = manifest_value(false)
+        local initial = json.encode(value)
+        value.request_queue_dev, value.request_queue_ino = nil, nil
+        if #initial > max_record_bytes then return false end
+        local command = queue_command(linux_mirror, pid, directory, manifest_path(instance_id),
+            initial, json.encode(manifest_value(true)), json.encode(value))
+        for _, arg in ipairs({queue.path, queue.binding, queue.dev, queue.ino, queue.guard}) do
+            command = command .. " " .. quote(arg)
+        end
+        local pipe = io.popen(command, "r")
+        if not pipe then return use_disk(pump) end
+        local line = pipe:read("*l") or ""
+        if line == "unpublished" then pipe:close(); return use_disk(pump) end
+        pump.started, pump.mirror, pump.pipe, pump.children = true, true, pipe, {}
+        local supervisor, progress = line:match("^ready (%d+) (%d+)$")
+        if not supervisor then pump.failed = true; return false end
+        for _, child in ipairs({supervisor, progress}) do
+            local id, start = read_linux_process(child)
+            if not id then pump.failed = true; return false end
+            pump.children[#pump.children + 1] = {pid = id, start = start}
+        end
+        pump.tick = io.open(queue.pinned .. "/.active/" .. queue.guard .. "/tick", "r+b")
+        if pump.tick and pump.tick:setvbuf("no") and pump.tick:read(32) == queue.guard then
+            pump.bootstrap_stamp = value.heartbeat_unix_ms
+            return publisher_alive(pump)
+        end
+        if pump.tick then pump.tick:close(); pump.tick = nil end
+        pump.failed = true
+        return false
+    end
+    if not publisher_alive(pump) then return false end
+    -- One unbuffered tmpfs write. A torn sample cannot pass the mirror's
+    -- duplicate check. Never await a disk reservation on this path.
+    if not pump.tick then return false end
+    pump.sequence = (pump.sequence or 0) + 1
+    local sample = string.format("%013d:%d:%016x", os.time() * 1000, queue.lost and 1 or 0, pump.sequence)
+    if pump.tick:seek("set", 32) ~= 32 or not pump.tick:write(sample .. sample) then return false end
+    return true, pump.sequence
+end
+
+function store.last_mirrored_heartbeat()
+    local pump = linux_pump
+    if not pump or not pump.pipe or not pump.tick or not pump.tick:seek("set", 96) then return end
+    local ack = pump.tick:read(30)
+    if ack and #ack == 30 then
+        local sequence, stamp = ack:match("^(%x+):(%d+)$")
+        if sequence and #sequence == 16 then return tonumber(sequence, 16), tonumber(stamp) end
+    end
+end
+
+-- A live process can still be stalled on disk. Keep offering fresh
+-- observations while claims are paused so it can recover without a restart.
+function store.publisher_available()
+    local pump = linux_pump
+    if not pump or not pump.mirror then return true end
+    if pump.failed or not pump.bootstrap_stamp or not pump.pipe then return false end
+    local _, observed = store.last_mirrored_heartbeat()
+    local age = os.time() * 1000 - (observed or pump.bootstrap_stamp)
+    return age >= -5000 and age < 10000
 end
 
 local function bootstrap_manifest(stopping)
@@ -2049,6 +2880,11 @@ local function bootstrap_manifest(stopping)
 end
 
 function store.heartbeat(stopping, force)
+    if stopping and not store.stop_capture_progress() then return false end
+    if linux_pump then
+        local result, sequence = pump_heartbeat(stopping)
+        if result ~= nil then return result, sequence end
+    end
     local client = fast_client()
     if client then
         -- One bounded direct read of the derived manifest path decides whether
@@ -2071,8 +2907,15 @@ function store.heartbeat(stopping, force)
         return true
     end
     if stopping then
+        discard_slots(manifests)
+        discard_slots(progress_files)
         local current = read_current(manifest_path(instance_id))
         if not current or current.session_id ~= session_id then return true end
+    elseif not windows then
+        -- Reap a completed progress reservation even after capture stops.
+        collect(progress_files)
+        local ok = publish_reserved(manifests, instances, manifest_path(instance_id), manifest_value(false))
+        if ok ~= nil then return ok end
     end
     return publish(manifest_path(instance_id), manifest_value(stopping), nil, true)
 end
@@ -2154,7 +2997,21 @@ end
 function store.write_job(record)
     local owner = record.instance_id
     check(is_id(owner) and job_owner(record.job_id) == owner, "Invalid Lua job journal owner.")
-    return publish(job_path(owner, record.job_id), record, nil, true)
+    if capture_pending and capture_pending.id == record.job_id
+        and store.poll_capture_progress(capture_pending.ticket) == nil then
+        return false, "capture_pending"
+    end
+    -- A dead host can leave its mirror inside rename. Once through the lock
+    -- the orphan cannot publish again (closed() checks parent identity).
+    if record.persistence_phase == "terminal_inferred" and process_identity_kind == "linux-proc-start"
+        and not progress_barrier(owner) then return false end
+    local path = job_path(owner, record.job_id)
+    if not windows and owner == instance_id and record.session_id == session_id
+        and record.state == "running" and record.progress ~= nil then
+        local ok = publish_reserved(progress_files, jobs_directory, path, record)
+        if ok ~= nil then return ok end
+    end
+    return publish(path, record, nil, true)
 end
 
 function store.remove_job(id)

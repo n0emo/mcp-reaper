@@ -1,0 +1,26 @@
+[package]
+name = "mcp-reaper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Control REAPER projects, media, FX, MIDI, audio and background jobs over MCP"
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+libc.workspace = true
+getrandom.workspace = true
+jsonschema.workspace = true
+artifacts.workspace = true
+analysis_worker.workspace = true
+bridge.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+mcp-reaper-render-publisher = { path = "../render-publisher" }
+
+[build-dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+analysis_worker = { workspace = true, features = ["test-support"] }

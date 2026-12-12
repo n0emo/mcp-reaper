@@ -124,6 +124,85 @@ end
 -- This program runs in a system interpreter, never in the candidate worker.
 -- It holds the installer's shared resource lock from inventory through exec.
 -- All pathname reads and hashing are done here, outside the REAPER event loop.
+-- Reserve both launch names exclusively. Keep the creator's device/inode
+-- proofs and pin both files in Lua until the single cleanup pass. Never
+-- derive cleanup authority from the contents of a receipt or a job file.
+local launch_files_program = [==[
+use strict;
+use warnings;
+use Fcntl qw(:DEFAULT :mode O_NOFOLLOW O_NONBLOCK);
+use Errno qw(ENOENT);
+umask 077;
+my ($op, $base, $arg, $proof, $committed) = @ARGV;
+sub identity {
+    my (@s) = @_;
+    return '' unless @s && S_ISREG($s[2]) && $s[4] == $> && !($s[2] & 0077);
+    return "$s[0]:$s[1]";
+}
+sub retire {
+    my ($path, $id, $links) = @_;
+    return unless defined $id && length $id;
+    my @s = lstat($path);
+    return unless identity(@s) eq $id && $s[3] == $links;
+    unlink($path);
+}
+my ($runner, $part, $receipt) = map { "$base.$_" } qw(sh part json);
+if ($op eq 'release') {
+    retire($runner, $arg, 1);
+    if ($committed) {
+        my @stage = lstat($part);
+        retire($receipt, $proof, identity(@stage) eq $proof ? 2 : 1);
+    }
+    retire($part, $proof, 1);
+    exit 0;
+}
+die unless $op eq 'reserve';
+my ($script, $stage, $script_id, $stage_id);
+my $ok = eval {
+    !lstat($receipt) && $! == ENOENT or die;
+    my $flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK;
+    sysopen($stage, $part, $flags, 0600) or die;
+    $stage_id = identity(stat($stage)) or die;
+    sysopen($script, $runner, $flags, 0600) or die;
+    $script_id = identity(stat($script)) or die;
+    my $data = "$arg $stage_id\n";
+    syswrite($script, $data) == length($data) or die;
+    syswrite($stage, $proof) == length($proof) or die;
+    identity(lstat($runner)) eq $script_id && identity(lstat($part)) eq $stage_id or die;
+    1;
+};
+if (!$ok) {
+    retire($runner, $script_id, 1);
+    retire($part, $stage_id, 1);
+    exit 1;
+}
+print "$script_id $stage_id\n";
+]==]
+
+local function reserve_launch(mcp, base, script, tag)
+    local helper = "/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/perl -e " .. quote(launch_files_program) .. " -- "
+    local result = run_command(helper .. "reserve " .. quote(base) .. " " .. quote(script) .. " " .. quote(tag))
+    local runner_id, stage_id = (result or ""):match("^(%d+:%d+) (%d+:%d+)\n$")
+    check(runner_id and stage_id, "Cannot reserve private PCM launch files.")
+    local runner, stage
+    mcp.finally(function()
+        -- Only a committed link has a receipt name to retire. Never infer
+        -- ownership merely from a link appearing next to the reservation.
+        local committed = stage and stage:seek("end", -1) and stage:read(1) == "\n"
+        pcall(run_command, helper .. "release " .. quote(base) .. " " .. runner_id .. " " .. stage_id
+            .. (committed and " 1" or " 0"))
+        if runner then runner:close() end
+        if stage then stage:close() end
+    end)
+    runner = io.open(base .. ".sh", "rb")
+    stage = io.open(base .. ".part", "rb")
+    local expected = script .. " " .. stage_id .. "\n"
+    check(runner and runner:read(#expected + 1) == expected
+        and stage and stage:setvbuf("no") and stage:read(#tag + 1) == tag,
+        "The private PCM launch reservation changed.")
+    return stage
+end
+
 local supervisor_program = [==[
 use strict;
 use warnings;
@@ -135,7 +214,7 @@ use Time::HiRes qw(lstat stat sleep clock_gettime CLOCK_MONOTONIC);
 use JSON::PP ();
 use Digest::SHA qw(sha256_hex);
 
-my ($operation, $source_path, $resource_path, $version, $protocol, $bridge, $job, $owner_json) = @ARGV;
+my ($operation, $source_path, $resource_path, $version, $protocol, $bridge, $job, $owner_json, $tag, $stage_id) = @ARGV;
 my $json = JSON::PP->new->utf8->canonical->max_depth(32);
 my $control_limit = 16 * 1024;
 my $binary_limit = 128 * 1024 * 1024;
@@ -564,18 +643,95 @@ sub thaw_snapshot {
     }
 }
 sub launch_failure {
-    my ($directory, $owner, $reason) = @_;
+    my ($directory, $owner, $reason, $code) = @_;
     chomp $reason;
     enter($directory);
     eval { publish('error.json', '.error.json.tmp',
         $json->encode({protocol => 0 + $protocol, event => 'error', owner => $owner,
-            code => 'worker_unavailable', message => substr($reason, 0, 500)})); };
+            code => ($code // 'worker_unavailable'), message => substr($reason, 0, 500)})); };
+}
+sub publish_handoff {
+    my ($base, $value) = @_;
+    my $data = $json->encode($value);
+    length($data) > 32 && length($data) + 1 <= $control_limit or refuse('Invalid PCM handoff length.');
+    my $part = "$base.part";
+    sysopen(my $file, $part, O_RDWR | O_NOFOLLOW | O_NONBLOCK)
+        or refuse('Cannot open the reserved PCM handoff.');
+    my $matches = sub {
+        my ($links, @s) = @_;
+        return @s && S_ISREG($s[2]) && $s[4] == $> && !($s[2] & 0077)
+            && $s[3] == $links && "$s[0]:$s[1]" eq $stage_id;
+    };
+    my $marker;
+    $matches->(1, stat($file)) && $matches->(1, lstat($part))
+        && sysread($file, $marker, 33) == 32 && $marker eq $tag
+        or refuse('PCM handoff reservation changed.');
+    defined sysseek($file, 0, 0) && syswrite($file, $data) == length($data)
+        or refuse('Cannot write the PCM handoff.');
+    # link never replaces an occupied name. The pinned reader accepts only
+    # the trailing newline written after both names identify this file.
+    $matches->(1, lstat($part)) && link($part, "$base.json")
+        && $matches->(2, lstat("$base.json")) && $matches->(2, lstat($part))
+        && syswrite($file, "\n") == 1 or refuse('Cannot commit the PCM handoff.');
+}
+# The job directory supplies no launch credentials. Only the verified child
+# receives the random challenge, and only the private instance receives its
+# authenticated descriptor. Never forward a PID or path from a control file.
+sub pin_pcm {
+    my ($directory, $child, $owner, $base, $token) = @_;
+    my ($file) = owned_file($directory, 'ready.json', 1, $control_limit, 'Worker readiness');
+    return unless $file;
+    my $ready = object(bytes($file, $control_limit, 'worker readiness'), 'Worker readiness');
+    my $offer = $ready->{pcm_v1};
+    ref($offer) eq 'HASH' && equal($ready, {protocol => 1, event => 'ready',
+        owner => $owner, pcm_v1 => $offer}) or refuse('Invalid worker readiness.');
+    my ($slot, $kind) = (undef, $offer->{kind} // '');
+    if ($kind eq 'memfd') {
+        my $fd = $offer->{fd};
+        defined $fd && $fd =~ /\A[1-9][0-9]{0,8}\z/ && $fd >= 3
+            && equal($offer, {kind => 'memfd', fd => 0 + $fd})
+            or refuse('Invalid worker descriptor.');
+        my $path = "/proc/$child/fd/$fd";
+        (readlink($path) // '') eq '/memfd:mcp-reaper-pcm (deleted)'
+            && sysopen($slot, $path, O_RDWR | O_NONBLOCK)
+            or refuse('Could not pin the worker memfd.');
+        # Linux UAPI F_GET_SEALS, F_SEAL_SEAL | SHRINK | GROW.
+        my $seals = fcntl($slot, 1034, 0);
+        defined $seals && ($seals & 7) == 7 or refuse('The worker memfd is not size sealed.');
+    } elsif (equal($offer, {kind => 'disk'})) {
+        sysopen($slot, "$base.disk", O_RDWR | O_NONBLOCK | O_NOFOLLOW)
+            or refuse('Could not pin the private worker reservation.');
+    } else {
+        refuse('Invalid PCM transport.');
+    }
+    my $actual;
+    my @meta = stat($slot);
+    @meta && S_ISREG($meta[2]) && ($meta[2] & 07777) == 0600 && $meta[4] == $>
+        && $meta[3] == ($kind eq 'disk' ? 1 : 0) && $meta[7] == 131162
+        && sysread($slot, $actual, 64) == 64 && $actual eq $token
+        or refuse('PCM reservation identity mismatch.');
+    my $receipt = {owner => $owner, kind => $kind, token => $token};
+    if ($kind eq 'memfd') {
+        # Keep this exact description alive until the verified child exits.
+        @$receipt{qw(pid fd inode)} = ($$, fileno($slot), "$meta[1]");
+    }
+    publish_handoff($base, $receipt);
+    return $slot;
 }
 sub run_job {
     my ($directory, $lock, $owner) = open_job();
     my ($status, $child, @frozen) = (125);
-    my $launch_problem;
+    my ($launch_problem, $base, $token, $pinned, $failure, $handoff_error);
     my $verified = eval {
+        if ($^O eq 'linux') {
+            defined $tag && $tag =~ /\A[0-9a-f]{32}\z/ && defined $stage_id
+                && $stage_id =~ /\A[0-9]+:[0-9]+\z/ or refuse('Missing launch identity.');
+            $base = "$bridge/instances/$owner->{instance_id}/pcm-$tag";
+            my ($random, $bytes);
+            open($random, '<', '/dev/urandom') && sysread($random, $bytes, 32) == 32
+                or refuse('Cannot provision private PCM credentials.');
+            $token = unpack('H*', $bytes);
+        }
         my ($binary) = verify_installation();
         enter($directory);
         my ($snapshot, $path) = worker_snapshot($binary, \@frozen);
@@ -597,6 +753,7 @@ sub run_job {
             sysopen(my $log, 'worker.log', O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK, 0600)
                 or $failed_exec->();
             open(STDOUT, '>&', $log) && open(STDERR, '>&', $log) or $failed_exec->();
+            $ENV{MCP_REAPER_PCM_V1} = "$tag:$token" if defined $base;
             exec {$path} $path, 'artifact-worker', '--bridge-dir', $bridge,
                 '--job-id', $job, '--lock-fd', fileno($lock) or $failed_exec->();
         }
@@ -613,7 +770,8 @@ sub run_job {
         1;
     };
     if (!defined $child) {
-        launch_failure($directory, $owner, $@ || 'The verified worker could not be launched.');
+        $failure = $@ || 'The verified worker could not be launched.';
+        launch_failure($directory, $owner, $failure);
     } else {
         enter($directory);
         my $cancel_at = !$verified ? clock_gettime(CLOCK_MONOTONIC) : undef;
@@ -630,14 +788,37 @@ sub run_job {
             }
             my $now = clock_gettime(CLOCK_MONOTONIC);
             $cancel_at = $now if !defined $cancel_at && eval { cancelled($directory, $owner) };
+            if ($base && !$pinned && !defined $cancel_at) {
+                $pinned = eval { pin_pcm($directory, $child, $owner, $base, $token) };
+                if ($@) {
+                    $handoff_error = 'corrupt';
+                    $launch_problem = 'The private worker PCM handoff failed verification.';
+                    $cancel_at = $now;
+                }
+            }
             if (defined $cancel_at && $now - $cancel_at >= 2 && !$term++) { kill 'TERM', $child; }
             if (defined $cancel_at && $now - $cancel_at >= 4 && !$kill++) { kill 'KILL', $child; }
             sleep(0.1);
         }
-        launch_failure($directory, $owner, $launch_problem) if $launch_problem;
+        launch_failure($directory, $owner, $launch_problem, $handoff_error) if $launch_problem;
     }
     enter($directory);
     thaw_snapshot(\@frozen);
+    if ($base) {
+        if (!$pinned) {
+            # A failed child may have a more specific terminal error. Read it
+            # here with the same bounded no-follow checks as readiness.
+            my $reply = eval {
+                my ($file) = owned_file($directory, 'error.json', 0, $control_limit, 'Worker error');
+                object(bytes($file, $control_limit, 'worker error'), 'Worker error');
+            };
+            my $code = $handoff_error // (($failure || $launch_problem) ? 'worker_unavailable' : 'worker_lost');
+            $reply = {protocol => 1, event => 'error', owner => $owner, code => $code,
+                message => 'The verified worker exited before PCM handoff.'}
+                if !$reply || $handoff_error || ($reply->{event} // '') ne 'error';
+            eval { publish_handoff($base, {failure => $reply}); };
+        }
+    }
     # Publishing successful wait evidence is the last operation under the job
     # lock. Consumers also require a free lock before settling the reservation.
     publish('worker.exit', 'worker.exit.part', "$status\n");
@@ -769,13 +950,14 @@ local function supervisor_program_file()
     return path
 end
 
-local function supervisor_command(operation, owner)
+local function supervisor_command(operation, owner, tag)
     local arguments = {operation, source_directory() or "", current_resource_directory() or "",
         store.bridge_version, tostring(store.artifact_worker_protocol or worker_protocol)}
     if owner then
         arguments[#arguments + 1] = store.root
         arguments[#arguments + 1] = owner.job_id
         arguments[#arguments + 1] = json.encode(owner)
+        if tag then arguments[#arguments + 1] = tag end
     end
     for index, argument in ipairs(arguments) do arguments[index] = quote(argument) end
     local invocation
@@ -1252,8 +1434,77 @@ local function deadline_stop(mcp, directory)
     raise("deadline", "The analysis worker exceeded its internal safety deadline.")
 end
 
+-- Match crates/analysis/src/pcm.rs. Pin one unbuffered handle for the entire
+-- capture so worker death or descriptor reuse cannot redirect later writes.
+local pcm_header, pcm_slot = 64, 13 + 8192 * 8
+-- Only the instance-private supervisor receipt supplies these fields. The
+-- worker PID and job ready record are never opened by the Linux producer.
+local function open_pcm(mcp, base, offer, owner)
+    check(not windows and json.is_object(offer) and json.is_object(offer.owner)
+        and offer.owner.instance_id == owner.instance_id and offer.owner.session_id == owner.session_id
+        and offer.owner.project_id == owner.project_id and offer.owner.job_id == owner.job_id,
+        "PCM launch owner mismatch.")
+    local pid, fd, token = offer.pid, offer.fd, offer.token
+    check(type(token) == "string" and #token == pcm_header and token:match("^[0-9a-f]+$"),
+        "Invalid PCM credential.")
+    local allowed = {owner = true, kind = true, token = true}
+    local path, info
+    if offer.kind == "memfd" then
+        check(math.type(pid) == "integer" and pid > 0 and pid <= 4194304
+            and math.type(fd) == "integer" and fd >= 3 and fd < 2147483647
+            and type(offer.inode) == "string" and offer.inode:match("^[1-9]%d*$"),
+            "Invalid pinned PCM descriptor.")
+        allowed.pid, allowed.fd, allowed.inode = true, true, true
+        path = "/proc/" .. pid .. "/fd/" .. fd
+        info = "/proc/" .. pid .. "/fdinfo/" .. fd
+    elseif offer.kind == "disk" then
+        path = base .. ".disk"
+    else
+        raise("corrupt", "Unknown PCM transport.")
+    end
+    for key in pairs(offer) do check(allowed[key], "Unknown PCM receipt field.") end
+    local function verify_inode()
+        if not info then return end
+        local metadata = io.open(info, "rb")
+        check(metadata, "Cannot verify the pinned PCM descriptor.")
+        local bytes = metadata:read(4096)
+        check(metadata:close() and bytes and bytes:match("\nino:%s*(%d+)\n") == offer.inode,
+            "PCM inode mismatch.")
+    end
+    verify_inode()
+    local file
+    mcp.finally(function() if io.type(file) == "file" then file:close() end end)
+    file = io.open(path, "r+b")
+    check(file, "Cannot open the authenticated PCM reservation.")
+    if not (file:setvbuf("no") and file:seek("end") == pcm_header + 2 * pcm_slot
+        and file:seek("set", 0) and file:read(pcm_header) == token) then
+        file:close()
+        raise("corrupt", "PCM descriptor identity mismatch.")
+    end
+    verify_inode()
+    return file
+end
+
+local function pcm_state(file, sequence)
+    local base = pcm_header + sequence % 2 * pcm_slot
+    check(file:seek("set", base), "Could not seek PCM slot.")
+    local state = file:read(1)
+    check(state, "Could not read PCM slot.")
+    return state, base
+end
+
+local function publish_pcm(file, sequence, bytes)
+    local state, base = pcm_state(file, sequence)
+    check(state == (sequence < 2 and "\0" or "\2") and #bytes > 0 and #bytes <= pcm_slot - 13,
+        "Invalid PCM slot reuse or length.")
+    -- Commit separately, only after the complete payload is visible.
+    check(file:seek("set", base + 1) and file:write(string.pack("<I8I4", sequence, #bytes), bytes)
+        and file:flush() and file:seek("set", base) and file:write("\1") and file:flush(),
+        "Could not publish PCM slot.")
+end
+
 local validate_error_message
-local function wait_ready(mcp, directory, owner, hard_deadline_at)
+local function wait_ready(mcp, directory, owner, hard_deadline_at, tag, stage)
     local deadline = math.min(reaper.time_precise() + worker_start_timeout, hard_deadline_at)
     while reaper.time_precise() < deadline do
         local _, state = mcp.cancelled()
@@ -1261,22 +1512,40 @@ local function wait_ready(mcp, directory, owner, hard_deadline_at)
         if state then
             cancel_confirmed(mcp, directory, "The artifact analysis job was cancelled.")
         end
-        local ready = control(directory, "ready.json")
-        if ready then
-            check(ready.protocol == 1 and ready.event == "ready" and json.is_object(ready.owner),
-                "The artifact worker published an invalid ready message.")
-            check(ready.owner.instance_id == owner.instance_id and ready.owner.session_id == owner.session_id
-                and ready.owner.project_id == owner.project_id and ready.owner.job_id == owner.job_id,
-                "The artifact worker ready message belongs to a different owner.")
-            return
+        if tag then
+            local name = "pcm-" .. tag
+            check(stage:seek("set", 0), "Cannot seek the pinned PCM handoff.")
+            local bytes = stage:read(control_limit + 1)
+            check(bytes and #bytes <= control_limit, "Invalid PCM handoff length.")
+            if bytes:sub(-1) == "\n" then
+                local receipt = json.decode(bytes)
+                check(json.is_object(receipt), "Invalid PCM handoff.")
+                if receipt.failure ~= nil then
+                    local code, message = validate_error_message(receipt.failure, owner)
+                    raise(code, message)
+                end
+                return open_pcm(mcp, store.directory .. "/" .. name, receipt, owner)
+            end
+        else
+            local ready = control(directory, "ready.json")
+            if ready then
+                check(ready.protocol == 1 and ready.event == "ready" and json.is_object(ready.owner)
+                    and ready.pcm_v1 == nil, "The artifact worker published an invalid ready message.")
+                check(ready.owner.instance_id == owner.instance_id and ready.owner.session_id == owner.session_id
+                    and ready.owner.project_id == owner.project_id and ready.owner.job_id == owner.job_id,
+                    "The artifact worker ready message belongs to a different owner.")
+                return nil
+            end
         end
-        local failure = control(directory, "error.json")
-        if failure then
-            local code, message = validate_error_message(failure, owner)
-            raise(code, message)
-        end
-        if reaper.file_exists(directory .. separator .. "worker.exit") then
-            raise("worker_lost", "The artifact worker exited before it published ready.json.")
+        if not tag then
+            local failure = control(directory, "error.json")
+            if failure then
+                local code, message = validate_error_message(failure, owner)
+                raise(code, message)
+            end
+            if reaper.file_exists(directory .. separator .. "worker.exit") then
+                raise("worker_lost", "The artifact worker exited before readiness was confirmed.")
+            end
         end
         mcp.sleep(0.1, nil, "Waiting for the analysis worker")
     end
@@ -1284,23 +1553,44 @@ local function wait_ready(mcp, directory, owner, hard_deadline_at)
     cancel_worker(mcp, directory)
     raise("worker_lost", "The artifact worker did not publish ready.json within ten seconds.")
 end
+analysis._wait_ready = wait_ready
 
-local function pack_block(samples, channels)
+local pack_chunk_size = 64
+local pack_chunk_format = "<" .. string.rep("d", pack_chunk_size)
+
+local function pack_block(samples)
     local parts = {}
     for index = 1, #samples do
         local sample = samples[index]
         check(common.finite(sample) and math.abs(sample) <= 3.4028234663852886e38,
             "Audio accessor returned a nonfinite or float32-overflow sample.")
-        parts[index] = string.pack("<d", sample)
+    end
+    for first = 1, #samples, pack_chunk_size do
+        local last = math.min(first + pack_chunk_size - 1, #samples)
+        local count = last - first + 1
+        local format = count == pack_chunk_size and pack_chunk_format or "<" .. string.rep("d", count)
+        parts[#parts + 1] = string.pack(format, table.unpack(samples, first, last))
     end
     return table.concat(parts)
 end
 
-local function acknowledge(directory, outstanding)
+analysis._pack_block = pack_block
+
+local function acknowledge(directory, outstanding, pcm)
     local remaining = {}
     for _, sequence in ipairs(outstanding) do
-        local path = directory .. separator .. "block-" .. sequence .. ".pcm"
-        if reaper.file_exists(path) then
+        local pending
+        if pcm then
+            local state = pcm_state(pcm, sequence)
+            check(state == "\1" or state == "\2", "Invalid PCM acknowledgement.")
+            if state == "\2" then
+                check(pcm:read(8) == string.pack("<I8", sequence), "Stale PCM acknowledgement.")
+            end
+            pending = state == "\1" or #remaining > 0
+        else
+            pending = reaper.file_exists(directory .. separator .. "block-" .. sequence .. ".pcm")
+        end
+        if pending then
             remaining[#remaining + 1] = sequence
         end
     end
@@ -1439,18 +1729,23 @@ local function open_capture(project, mcp, prepared, mode)
     return block_frames, read_block, close
 end
 
-local function capture(project, mcp, directory, owner, prepared, mode, hard_deadline_at)
+local function capture(project, mcp, directory, owner, prepared, mode, hard_deadline_at, pcm)
     local block_frames, read_block, close = open_capture(project, mcp, prepared, mode)
     local frames, channels = prepared.frame_count, prepared.channels
     local processed, sequence, audio_blocks = 0, 0, 0
     local outstanding = {}
+    local next_capture_progress = 0
     local progress_state = {last_sequence = nil, changed = reaper.time_precise()}
-    local function progress_heartbeat()
-        worker_progress_heartbeat(progress_state, control(directory, "progress.json"), owner,
+    local next_poll = progress_state.changed
+    local function check_capture_turn()
+        local now = reaper.time_precise()
+        local progress
+        if now >= next_poll then
+            progress = control(directory, "progress.json")
+            next_poll = now + 0.1
+        end
+        worker_progress_heartbeat(progress_state, progress, owner,
             reaper.time_precise(), mcp, directory, hard_deadline_at)
-    end
-    while processed < frames do
-        progress_heartbeat()
         local _, state = mcp.cancelled()
         if state then
             cancel_confirmed(mcp, directory, "The artifact analysis job was cancelled during capture.")
@@ -1458,24 +1753,31 @@ local function capture(project, mcp, directory, owner, prepared, mode, hard_dead
         if reaper.file_exists(directory .. separator .. "worker.exit") then
             raise("worker_lost", "The artifact worker exited during capture.")
         end
-        outstanding = acknowledge(directory, outstanding)
+        outstanding = acknowledge(directory, outstanding, pcm)
+    end
+    while processed < frames do
+        check_capture_turn()
         if #outstanding >= max_queue_blocks then
-            mcp.sleep(0.01, processed / frames, "Waiting for analysis worker acknowledgements")
+            mcp.sleep(0.01)
         else
             local count = math.min(block_frames, frames - processed)
             local samples, has_audio = read_block(processed, count)
             if has_audio then audio_blocks = audio_blocks + 1 end
-            local bytes = pack_block(samples, channels)
+            local bytes = pack_block(samples)
             check(#bytes == count * channels * 8, "The captured block has the wrong byte count.")
-            if store.fast_mode and store.fast_mode() then
+            if pcm then
+                publish_pcm(pcm, sequence, bytes)
+            elseif store.fast_mode and store.fast_mode() then
                 local ok, failure = store.write_worker_pcm(directory, sequence, owner, bytes)
                 check(ok, failure or "Could not durably publish a private analysis block.")
             else
                 local part = directory .. separator .. "block-" .. sequence .. ".part"
                 local destination = directory .. separator .. "block-" .. sequence .. ".pcm"
-                local file, failure = io.open(part, "wb")
-                check(file, failure or "Could not create a private analysis block.")
-                if not store.private_file(part) then
+                -- The supervised POSIX worker reserves two empty 0600 slots
+                -- and replenishes each one before acknowledging consumption.
+                local file, failure = io.open(part, windows and "wb" or "r+b")
+                check(file, failure or "Could not open a private analysis block.")
+                if not windows and file:seek("end") ~= 0 then
                     file:close()
                     raise("io", "Could not secure the analysis block before writing.")
                 end
@@ -1485,16 +1787,36 @@ local function capture(project, mcp, directory, owner, prepared, mode, hard_dead
             end
             outstanding[#outstanding + 1] = sequence
             sequence, processed = sequence + 1, processed + count
-            if processed < frames then mcp.progress(processed / frames, "Capturing pre-FX audio") end
+            local now = reaper.time_precise()
+            if processed < frames and now >= next_capture_progress then
+                (mcp.capture_progress or mcp.progress)(processed / frames, "Capturing pre-FX audio")
+                next_capture_progress = now + 0.25
+            end
         end
     end
     local deadline = reaper.time_precise() + 10
+    local final_message = "Waiting for the final analysis blocks"
+    local reported_by_sleep = false
     while #outstanding > 0 and reaper.time_precise() < deadline do
-        progress_heartbeat()
-        outstanding = acknowledge(directory, outstanding)
-        if #outstanding > 0 then mcp.sleep(0.05, 1, "Waiting for the final analysis blocks") end
+        check_capture_turn()
+        if #outstanding > 0 then
+            if mcp.capture_progress then
+                mcp.capture_progress(1, final_message)
+                mcp.sleep(0.05)
+            else
+                mcp.sleep(0.05, 1, final_message)
+                reported_by_sleep = true
+            end
+        end
     end
     check(#outstanding == 0, "The artifact worker did not acknowledge every capture block.")
+    -- A fast consumer can drain the last block on the first check, without
+    -- a sleep or even an earlier fractional update for a one-block capture.
+    if not reported_by_sleep then (mcp.capture_progress or mcp.progress)(1, final_message) end
+    if mcp.flush_capture_progress then
+        check(mcp.flush_capture_progress(), "Could not commit capture progress before sealing.")
+    end
+    if pcm then check(pcm:close(), "Could not close PCM slots.") end
     close()
     check(store.publish_control(directory, "sealed.json", {
         protocol = 1, event = "sealed", owner = owner,
@@ -1502,6 +1824,8 @@ local function capture(project, mcp, directory, owner, prepared, mode, hard_dead
     }), "Could not publish the private sealed capture message.")
     return audio_blocks
 end
+
+analysis._capture = capture
 
 local function exact_fields(value, fields, what)
     local count, expected = 0, 0
@@ -1709,7 +2033,7 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
         -- A failed/uncertain asynchronous host dispatch is never evidence
         -- that the supervisor did not run.
         register_worker_shutdown(mcp, directory, owner, function() return record.exit_confirmed end)
-        local command
+        local command, tag, stage
         if windows then
             local built, result = pcall(windows_supervisor_command, owner, function()
                 mcp.yield()
@@ -1726,9 +2050,21 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
             -- every host. Publish the fixed supervisor invocation beside the
             -- job and execute only the script path.
             local runner = directory .. separator .. "worker.sh"
-            local script = "#!/bin/sh\nexec " .. supervisor_command("run", owner) .. "\n"
-            if not store.publish_bytes(runner, script, #script, true) then
-                raise("worker_unavailable", "Could not publish the private analysis worker runner.")
+            local system = host_os()
+            check(system == "Linux" or system == "Darwin", "Unsupported worker host.")
+            if system == "Linux" then
+                local random = assert(io.open("/dev/urandom", "rb"))
+                local bytes = random:read(16)
+                check(random:close() and bytes and #bytes == 16, "Could not identify the private launch.")
+                tag = bytes:gsub(".", function(c) return string.format("%02x", c:byte()) end)
+                local base = store.directory .. "/pcm-" .. tag
+                runner = base .. ".sh"
+                stage = reserve_launch(mcp, base, "#!/bin/sh\nexec " .. supervisor_command("run", owner, tag), tag)
+            else
+                local script = "#!/bin/sh\nexec " .. supervisor_command("run", owner) .. "\n"
+                if not store.publish_bytes(runner, script, #script, true) then
+                    raise("worker_unavailable", "Could not publish the private analysis worker runner.")
+                end
             end
             command = '/bin/sh "' .. runner .. '"'
         end
@@ -1737,9 +2073,9 @@ local function run_worker(project, prepared, mode, mcp, deadline_at)
         if windows then launched = store.windows.launch(command)
         else launched = reaper.ExecProcess(command, -1) end
         check(launched ~= nil, "REAPER could not start the analysis worker supervisor.")
-        wait_ready(mcp, directory, owner, hard_deadline_at)
+        local pcm = wait_ready(mcp, directory, owner, hard_deadline_at, tag, stage)
         mcp.analysis_worker_ready = true
-        local audio_blocks = capture(project, mcp, directory, owner, prepared, mode, hard_deadline_at)
+        local audio_blocks = capture(project, mcp, directory, owner, prepared, mode, hard_deadline_at, pcm)
         local finished = await_finished(
             mcp, directory, owner, prepared.waveform_bytes, prepared.channels, hard_deadline_at)
         local completion_deadline = reaper.time_precise() + worker_completion_grace

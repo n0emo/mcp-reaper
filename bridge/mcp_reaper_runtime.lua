@@ -727,13 +727,15 @@ local function valid_artifact_id(value)
         and not value:sub(6):find("[^0-9a-f]")
 end
 
-write_job = function(job)
-    -- The render publisher becomes the sole writer once the candidate is
-    -- staged. A cancellation or bridge reload must not overwrite its commit.
-    if job.render_publication then return false end
-    local record = job.record
+-- Lua jobs can access their artifact_job table. Keep the native capture
+-- capability and outstanding ticket private to the scheduler.
+local captures = setmetatable({}, {__mode = "k"})
+
+local function persist_record(job, record)
     record.updated_unix_ms = os.time() * 1000
-    local ok, written = pcall(store.write_job, record)
+    local ok, written, reason = pcall(store.write_job, record)
+    if ok and not written and reason == "capture_pending" then return false, reason end
+    if captures[job] then captures[job].pending = nil end
     if not ok or not written then
         if not job.persistence_error then report_cleanup("Could not save Lua job " .. record.job_id .. ".") end
         job.persistence_error = true
@@ -742,6 +744,67 @@ write_job = function(job)
     job.persistence_error = nil
     job.durable_public = public_job(record)
     return true
+end
+
+write_job = function(job)
+    -- The render publisher becomes the sole writer once the candidate is
+    -- staged. A cancellation or bridge reload must not overwrite its commit.
+    if job.render_publication then return false end
+    local capture = captures[job]
+    -- Cancellation must reach the worker immediately. Keep its transition
+    -- ordered before a terminal retry even if cleanup finishes in one turn.
+    if capture and capture.cancelling then
+        if not persist_record(job, capture.cancelling) then return false end
+        capture.cancelling = nil
+        if job.record.state == "cancelling" then return true end
+    end
+    local written, reason = persist_record(job, job.record)
+    if reason == "capture_pending" and job.record.state == "cancelling" then
+        capture.cancelling = json.decode(json.encode(job.record))
+    end
+    return written
+end
+
+local function poll_capture(job)
+    local capture = captures[job]
+    local pending = capture and capture.pending
+    if not pending then return end
+    local ack = store.poll_capture_progress(pending.ticket)
+    if ack == pending.ticket then
+        job.durable_public = pending.snapshot
+        capture.pending = nil
+    elseif ack == false then
+        -- The next yield retries the latest record through the normal writer.
+        capture.disabled, capture.pending = true, nil
+    end
+end
+
+local function persist_yield(job)
+    local record, saved = job.record, job.durable_public
+    local progress_only = saved and saved.state == "running" and record.state == "running"
+        and record.log == saved.log and record.log_truncated == saved.log_truncated
+        and record.persistence_phase == "running" and not job.persistence_error
+    local capture = captures[job]
+    if progress_only and capture and capture.updated and not job.cancel_state
+        and not capture.disabled and store.submit_capture_progress then
+        -- The mutable record itself is the single latest waiting update.
+        -- A slow writer never suspends the capture coroutine or its checks.
+        if capture.pending then return end
+        if record.progress ~= saved.progress or record.message ~= saved.message then
+            record.updated_unix_ms = os.time() * 1000
+            local ticket, reason = store.submit_capture_progress(record)
+            if reason == "busy" then return end
+            if ticket then
+                capture.pending = {ticket = ticket, snapshot = json.decode(json.encode(public_job(record)))}
+                return
+            end
+        end
+    end
+    if (capture and capture.pending) or not saved or record.state ~= saved.state
+        or record.progress ~= saved.progress or record.message ~= saved.message
+        or record.log ~= saved.log or record.log_truncated ~= saved.log_truncated then
+        write_job(job)
+    end
 end
 
 -- Explicit private artifact-producer ownership. Called by the runtime around
@@ -807,6 +870,7 @@ local function prune_jobs()
 end
 
 local function apply_progress(job, progress, message)
+    if (progress ~= nil or message ~= nil) and captures[job] then captures[job].updated = nil end
     check(progress == nil or common.finite(progress) and progress >= 0 and progress <= 1,
         "Job progress must be a number from 0 to 1.")
     check(message == nil or type(message) == "string" and #message <= 1024 and utf8.len(message), "Invalid job progress message.")
@@ -834,6 +898,35 @@ local function admit(project, args, inputs, factory, handles)
         deadline = deadline and now + deadline, expected_revision = args.expected_revision, read_only = args.read_only,
         cooperative_cancel = args.cooperative_cancel, shutdown_hooks = {}}
     local api = script_api(project, inputs, record, nil, job)
+    -- Only start_native_job omits handles. A Lua script can imitate the
+    -- worker's progress message and set fields on its own API table.
+    if not handles then
+        local capture = {}
+        captures[job] = capture
+        api.capture_progress = function(progress, message)
+            apply_progress(job, progress, message)
+            capture.updated = api.analysis_worker_ready == true and not job.cancel_state
+        end
+        api.flush_capture_progress = function()
+            if not api.analysis_worker_ready or job.cancel_state or not generation_current() then return false end
+            -- Only the worker can confirm drain. Never synthesize completion
+            -- from an earlier fractional update while waiting for durability.
+            if record.progress ~= 1 or record.message ~= "Waiting for the final analysis blocks" then return false end
+            while not job.cancel_state and generation_current() do
+                local saved = job.durable_public
+                if job.persistence_error then return false end
+                if not capture.pending and saved and saved.progress == 1 and saved.message == record.message then
+                    capture.updated = nil
+                    return true
+                end
+                -- Normal yield persistence submits the latest frame. On the
+                -- next turn advance checks expiry and cancellation before
+                -- polling the ticket and resuming this coroutine.
+                api.yield()
+            end
+            return false
+        end
+    end
     api.cancelled = function() return job.cancel_state ~= nil, job.cancel_state end
     api.progress = function(progress, message) apply_progress(job, progress, message) end
     api.yield = function(progress, message)
@@ -1110,6 +1203,7 @@ local function advance(job, now)
     elseif job.deadline and now >= job.deadline then
         request_cancel(job, "expired", "Lua job deadline elapsed.")
     end
+    poll_capture(job)
     local stop = job.cancel_state and (not job.cooperative_cancel or not job.started)
     if stop then
         -- Cancellation/expiry/ownership loss closes a suspended fs waiter
@@ -1191,15 +1285,7 @@ local function advance(job, now)
                 finish(job, "failed", diagnostic(encoded))
             end
         else
-            -- Sleeping cooperative jobs frequently yield without changing any
-            -- public state. Avoid touching the spool on every such tick.
-            if not job.durable_public or record.state ~= job.durable_public.state
-                or record.progress ~= job.durable_public.progress
-                or record.message ~= job.durable_public.message
-                or record.log ~= job.durable_public.log
-                or record.log_truncated ~= job.durable_public.log_truncated then
-                write_job(job)
-            end
+            persist_yield(job)
         end
     end
     local ok, problem
@@ -1313,8 +1399,23 @@ local maintenance = async.maintenance(function()
     local heartbeat_interval = degraded_windows and 3 or 1
     local heartbeat_ran = false
     if now >= next_heartbeat then
-        check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
         next_heartbeat = reaper.time_precise() + heartbeat_interval
+        if not windows and store.process_start_kind == "linux-proc-start" then
+            -- A broken publisher must not starve cancellation, job cleanup
+            -- or retries. Suspend new claims until publication succeeds.
+            local ok, published = pcall(store.heartbeat, false)
+            if not ok or not published or not store.publisher_available() then
+                if not runtime.publication_failed then
+                    runtime.publication_failed = true
+                    report_cleanup("Linux manifest publication failed. New requests are paused. "
+                        .. "Reload the bridge if the publisher exited.")
+                end
+            else
+                runtime.publication_failed = nil
+            end
+        else
+            check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")
+        end
         heartbeat_ran = true
     end
     if now >= next_sweep then
@@ -1387,6 +1488,9 @@ local function shutdown_body(reason, state)
         local ok, problem = pcall(global_shutdown_hooks[index])
         if not ok then report_cleanup(diagnostic(problem)) end
     end
+    if store.stop_capture_progress then
+        check(store.stop_capture_progress(), "Could not fence capture progress during shutdown.")
+    end
     for _, job in pairs(live_jobs) do
         local confirmed = false
         if not job.finalized then
@@ -1447,13 +1551,19 @@ local function shutdown_body(reason, state)
         if helper and type(helper.drain) == "function" then
             pcall(helper.drain, helper, reason)
         end
+        -- POSIX heartbeat(true) also fences capture and joins the publisher.
+        -- An absent Windows client says nothing about either POSIX writer.
+        state.stopping_ack = stopped_ok and stopped == true
+        state.drain_ack = state.stopping_ack and (not windows or not attached)
+        if not state.drain_ack then
+            state.uncertain = true
+            return
+        end
         local retired = store.retire_generation and store.retire_generation(reason)
         if retired == false and store.process_start_kind then
             report_cleanup("Could not publish the generation retirement proof.")
         end
-        state.stopping_ack = stopped_ok and stopped ~= false
-        state.drain_ack = not attached
-        state.uncertain = retired == false or not state.stopping_ack
+        state.uncertain = retired ~= true
         return
     end
     if not runtime.async_available() then

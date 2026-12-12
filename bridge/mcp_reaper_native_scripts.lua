@@ -317,10 +317,20 @@ local function visit(instance_id, visitor)
     end
 end
 
-local function all(visitor, local_only)
+local function all(visitor, local_only, recovery)
     if local_only then visit(instance, visitor); return end
     for _, instance_id in ipairs(store.instances(512)) do
-        if id(instance_id) then visit(instance_id, visitor) end
+        if id(instance_id) then
+            -- Skip empty directories only for periodic recovery. Any candidate
+            -- still goes through the validated inventory before use.
+            local empty = false
+            if recovery and separator == "/" and type(reaper.EnumerateFiles) == "function" then
+                local path = directory(store, instance_id)
+                reaper.EnumerateFiles(path, -1)
+                empty = not reaper.EnumerateFiles(path, 0)
+            end
+            if not empty then visit(instance_id, visitor) end
+        end
     end
 end
 
@@ -634,7 +644,7 @@ local function tick(skip_scans)
             elseif terminal[record.state] and record.cleanup_pending then
                 cleanup(record)
             end
-        end)
+        end, false, true)
         next_recovery = reaper.time_precise() + 5
     end
     if not skip_scans and clock >= next_retention then

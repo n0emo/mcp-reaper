@@ -1,0 +1,15 @@
+[package]
+name = "mcp-reaper-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+libc.workspace = true
+artifacts.workspace = true
+
+[features]
+test-support = []

@@ -332,6 +332,9 @@ def main():
         spool = scratch / "bridge"
         spool.mkdir(mode=0o700)
         profile = legacy["prepare_profile"](scratch)
+        # Test the same verified executable and modules that a package installs.
+        runtime = runpy.run_path(str(ROOT / "scripts/test-runtime.py"))
+        installed = runtime["provision_private_bridge"](scratch, binary=args.binary.resolve())
         project = scratch / "MCP workflow test.rpp"
         project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
         env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(spool),
@@ -339,7 +342,7 @@ def main():
         fixture = scratch / "load.lua"
         fixture.write_text(
             "local ok, failure = xpcall(function() dofile("
-            + json.dumps(str(ROOT / "bridge/mcp_reaper_bridge.lua"))
+            + json.dumps(str(installed["module_dir"] / "mcp_reaper_bridge.lua"))
             + "); dofile(" + json.dumps(str(ROOT / "tests/fixtures/workflow_probe.lua"))
             + ") end, debug.traceback)\n"
             + 'if not ok then io.stderr:write(tostring(failure), "\\n"); io.stderr:flush() end\n',

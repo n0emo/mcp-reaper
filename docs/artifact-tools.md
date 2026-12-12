@@ -140,6 +140,56 @@ Waveform and export bounds:
   This is a conservative admission estimate, not a guarantee of native
   qualification or real-time performance on a given host.
 
+### Worker storage during capture
+
+The private, disk-backed directory
+`<bridge>/instances/<instance>/artifact-workers-v1/<job-id>` holds the worker
+lock, launch and exit records, request, ready, cancellation, seal, terminal
+records and `progress.json`. BulkActivity observes that same progress file.
+Progress is a live heartbeat with atomic replacement on POSIX. The worker
+appends accepted audio to `input.part`, syncs it after sealing and verifies
+the captured bytes before publishing results. Waveform staging and durable
+artifacts also stay on disk.
+
+On Linux, the bridge can send intermediate capture updates through a private
+memory queue. The publisher atomically replaces the job journal on disk.
+While a write is pending, the bridge keeps only the latest update and shows
+the last acknowledged progress. Capture reaches 100% before sealing, even
+when the worker acknowledges its last block immediately. Cancellation and
+deadline checks continue while the journal catches up.
+
+On Linux the verified supervisor enables an optional private worker-owned
+memfd for transient PCM only. Its size is sealed at 131,162 bytes per worker
+(64 bytes of identity plus two slots of 13 bytes of framing and up to 65,536
+bytes of audio each). Typed blocks still carry at most 32,768 bytes. Legacy
+inline capture may use the full slot. Reuse requires an acknowledgement
+for the exact sequence.
+
+The Linux runner and one-use handoff record live in the private instance
+directory outside the worker job. The launcher reserves both files
+exclusively and retains open handles through cleanup. The supervisor links
+the staged record to its final name without replacing an occupied path.
+The pinned reader waits for a trailing newline confirming publication.
+Cleanup checks the original device, inode and link count before removing
+either file. It leaves contested names alone, including after failed launches.
+
+The supervisor passes a fresh secret to
+the verified child. It opens the child's offered memfd nonblocking and
+checks the file type, name, seals, ownership, permissions, size and secret.
+The bridge checks the supervisor's pinned inode via procfs and checks the
+secret on its own open handle before writing. Neither `worker.pid` nor
+`ready.json` supplies the bridge with a PID, path or secret.
+
+If memfd setup is unavailable, the worker can instead reserve a private
+0600 disk file in the instance directory before readiness. It uses the same
+two slots and secret checks. The worker checks the reservation against its
+open file and unlinks it before acknowledging block zero, or on earlier
+worker teardown. Both modes release storage when the last handle closes. A denied or
+ambiguous descriptor open, altered offer or conflicting job block aborts
+capture. The portable `block-<n>.part` to `block-<n>.pcm` protocol remains
+available to other platforms and standalone producers. Cancellation,
+deadline, quota and verification requirements apply to all transports.
+
 ## Leases, reads and limits
 
 Only a committed artifact can be opened. A lease is scoped to one live instance, session and project. MCP reconnects may reuse a lease on the same live bridge generation; a bridge restart, project closure or session replacement ends it.

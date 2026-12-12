@@ -22,10 +22,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
 
 
 def _load_test_reaper():
@@ -186,7 +188,7 @@ local worker = assert(loadfile(src .. "mcp_reaper_analysis_worker.lua"))(
         store = {
             directory = bridge_dir,
             root = bridge_dir,
-            bridge_version = "0.2.1",
+            bridge_version = """ + json.dumps(VERSION) + """,
             artifact_worker_protocol = 1,
         },
     }
@@ -196,7 +198,7 @@ return worker._worker_status()
             assert worker_check["status"] == "ok", worker_check
             ws = worker_check["values"][0]
             assert ws["available"] is True, ws
-            assert ws["build"] == "0.2.1", ws
+            assert ws["build"] == VERSION, ws
             if ws["path"] != str(executable):
                 assert ws["path"].encode("latin-1").decode("utf-8") == str(executable), ws
 

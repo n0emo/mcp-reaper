@@ -1,19 +1,19 @@
-[package]
-name = "mcp-reaper"
-version = "0.2.1"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/server"]
+
+[workspace.package]
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
-description = "Control REAPER projects, media, FX, MIDI, audio and background jobs over MCP"
 
-[dependencies]
+[workspace.dependencies]
 jsonschema = { version = "0.64", default-features = false }
 serde_json = "1.0"
 sha2 = "0.10"
 getrandom = "0.3"
 libc = "0.2"
-
-[build-dependencies]
-sha2 = "0.10"
-
-[workspace]
-members = [".", "bootstrap"]
+artifacts = { package = "mcp-reaper-artifacts", path = "crates/artifacts" }
+analysis_worker = { package = "mcp-reaper-analysis", path = "crates/analysis" }
+bridge = { package = "mcp-reaper-transport", path = "crates/transport" }

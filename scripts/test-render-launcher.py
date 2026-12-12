@@ -37,7 +37,7 @@ def alive(pid):
     return True
 
 
-def exercise(lua, launcher, platform, variant, root):
+def exercise(lua, launcher, platform, variant, root, package=ROOT):
     root.mkdir(mode=0o700)
     stage = (root / "spool" / (TOKEN + ".transaction") / "audio" / "output.wav"
              if platform == "posix" else root / "results" / ("." + TOKEN) / "output.wav")
@@ -68,7 +68,7 @@ exit 18
     path = lambda suffix: base.with_name(base.name + suffix)
     lock, done = path(".lock"), path(".done")
     owner = root / "spool/render-workers-v1" / (TOKEN + ".json")
-    generator = [lua, ROOT / "tests/fixtures/render-launcher.lua", ROOT, root, platform]
+    generator = [lua, ROOT / "tests/fixtures/render-launcher.lua", package, root, platform]
     if platform == "windows":
         generator.append("launcher-only")
     child_pid = None
@@ -282,16 +282,61 @@ def exercise_plan(lua, root):
     assert [target for target, _ in rows] == targets
 
 
-def exercise_publisher(lua, root):
+def exercise_verified_launch(lua, package, scratch):
+    """Run the actual generated launcher with an empty inherited PATH."""
+    fixture = ROOT / "tests/fixtures/render-publisher-launch.lua"
+    worker = package / "mcp-reaper"
+    for case in ("cancel", "tampered", "linked"):
+        tx = scratch / f"launch {case}"
+        tx.mkdir(mode=0o700)
+        (tx / "request.json").write_text(json.dumps({
+            "directory": str(tx / "output"), "relative": ["file.wav"],
+            "token": TOKEN, "binding": BINDING, "journal": str(tx / "job.json"),
+            "deadline": time.time() + 15,
+        }))
+        with (tx / "publisher.sh").open("wb") as stream:
+            subprocess.run([lua, fixture, package / "bridge", tx, BINDING],
+                           stdout=stream, check=True, timeout=5)
+        if case == "tampered":
+            with worker.open("r+b") as stream:
+                stream.seek(-1, 2)
+                byte = stream.read(1)
+                stream.seek(-1, 2)
+                stream.write(bytes([byte[0] ^ 1]))
+        elif case == "linked":
+            worker.rename(package / "moved")
+            worker.symlink_to(package / "moved")
+        status = tx / "status"
+        with subprocess.Popen(["/bin/sh", tx / "publisher.sh"], env={"PATH": "/nonexistent"}) as process:
+            try:
+                first = wait_for(lambda: status.read_text() if status.is_file() else None)
+                if case == "cancel":
+                    assert first == BINDING + "ready\n", first
+                    (tx / "cancel").touch()
+                    assert process.wait(timeout=5) == 0
+                    assert status.read_text().startswith(BINDING + "failed\n")
+                    assert not (tx / "audio").exists()
+                else:
+                    assert first.startswith(BINDING + "failed\n"), first
+                    assert process.wait(timeout=5) != 0
+                    assert not (tx / "output").exists()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        if case == "tampered":
+            with worker.open("r+b") as stream:
+                stream.seek(-1, 2)
+                stream.write(byte)
+    print("Verified launcher: empty PATH, cancellation, modified and linked executables passed.")
+
+
+def exercise_publisher(binary, root):
     root.mkdir()
-    module = ROOT / "bridge/mcp_reaper_render_publisher.lua"
-    source = subprocess.check_output([lua, "-e", "io.write(dofile(arg[1])); os.exit()", "--", "-", module],
-                                     stdin=subprocess.DEVNULL)
-    worker = root / "publisher.py"
-    worker.write_bytes(source)
+    command = [str(binary), "render-publisher"]
+    env = {"PATH": "/nonexistent"}
     payloads = [b"first rendered samples", b"second rendered samples"]
-    for case in ("commit", "root-link", "child-link", "replaced", "raced", "identical",
-                 "digest", "cancel", "timeout", "journal", "uncertain", "retry"):
+    for case in ("commit", "root-link", "child-link", "replaced", "identical",
+                 "digest", "cancel", "timeout", "journal", "retry"):
         case_root = root / case
         txn, output, outside = (case_root / name for name in ("transaction", "output", "outside"))
         for path in (txn, outside):
@@ -314,38 +359,10 @@ def exercise_publisher(lua, root):
         relatives = ["child/first.wav", "child/second.wav"]
         (txn / "request.json").write_text(json.dumps({
             "directory": str(output), "relative": relatives, "token": TOKEN, "binding": BINDING,
-            "journal": str(journal), "deadline": time.time() + 12,
+            "journal": str(journal), "deadline": time.time() + (1 if case == "timeout" else 12),
         }))
-        # Invoke the production worker with real syscalls. Inject faults at the
-        # link boundary to make between-file races and deadlines repeatable.
-        code = """
-import os, runpy, sys, time
-from pathlib import Path
-publish = runpy.run_path(sys.argv[1])['publish']
-txn, child, outside = map(Path, sys.argv[2:5])
-case = sys.argv[5]
-link, rename, monotonic = os.link, os.rename, time.monotonic
-def intercepted(src, dst, *args, **kwargs):
-    if dst == 'first.wav' and case == 'raced':
-        child.rename(child.with_name('moved'))
-        child.symlink_to(outside)
-    link(src, dst, *args, **kwargs)
-    if dst == 'first.wav':
-        if case == 'cancel':
-            (txn / 'cancel').touch()
-        if case == 'timeout':
-            time.monotonic = lambda: monotonic() + 100
-def rollback(src, dst, *args, **kwargs):
-    if kwargs.get('src_dir_fd') is not None and str(dst).endswith('.rollback'):
-        raise PermissionError('injected rollback uncertainty')
-    return rename(src, dst, *args, **kwargs)
-os.link = intercepted
-if case == 'uncertain':
-    os.rename = rollback
-publish(txn)
-"""
         status = txn / "status"
-        with subprocess.Popen([sys.executable, "-c", code, worker, txn, child, outside, case],
+        with subprocess.Popen([*command, txn], env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             first_status = wait_for(lambda: status.read_text() if status.is_file() else None)
             assert first_status.startswith(BINDING), (case, first_status)
@@ -354,7 +371,7 @@ publish(txn)
                 if case == "replaced":
                     child.rename(child.with_name("moved"))
                     child.symlink_to(outside)
-                if case in ("identical", "uncertain"):
+                if case == "identical":
                     (child / "second.wav").write_bytes(payloads[1])
                 stage = txn / "audio"
                 for relative, data in zip(relatives, payloads):
@@ -368,25 +385,24 @@ publish(txn)
                           "values": [{"type": "string", "value": "durable result"}]}
                 (txn / "candidate.json").write_text(json.dumps(record))
                 (txn / "release").touch()
-                (txn / "go").touch()
+                if case == "cancel":
+                    (txn / "cancel").touch()
+                if case != "timeout":
+                    (txn / "go").touch()
             stdout, stderr = process.communicate(timeout=10)
             assert process.returncode == 0, (case, stdout, stderr)
         assert sentinel.read_bytes() == b"foreign sentinel" and list(outside.iterdir()) == [sentinel]
         final = status.read_text().removeprefix(BINDING)
-        if case == "uncertain":
-            assert final.startswith("uncertain\n") and (txn / "audio").is_dir(), final
-            assert (child / "first.wav").read_bytes() == payloads[0]
-        else:
-            assert not (txn / "audio").exists(), (case, final)
-            assert not list(case_root.rglob("." + TOKEN)), (case, final)
-        if case in ("identical", "uncertain"):
+        assert not (txn / "audio").exists(), (case, final)
+        assert not list(case_root.rglob("." + TOKEN)), (case, final)
+        if case == "identical":
             assert (child / "second.wav").read_bytes() == payloads[1]
         if case == "commit":
             assert final == "committed\n" and json.loads(journal.read_bytes()) == record
             assert [(output / name).read_bytes() for name in relatives] == payloads
-        elif case != "uncertain":
+        else:
             assert final.startswith("failed\n"), (case, final)
-            if case in ("raced", "replaced"):
+            if case == "replaced":
                 assert not (child.with_name("moved") / "first.wav").exists(), case
             elif case not in ("child-link", "root-link"):
                 assert not (child / "first.wav").exists(), case
@@ -395,7 +411,7 @@ publish(txn)
         if case == "retry":
             status.unlink()
             (txn / "go").unlink()
-            with subprocess.Popen([sys.executable, worker, txn]) as process:
+            with subprocess.Popen([*command, txn], env=env) as process:
                 assert wait_for(lambda: status.read_text() if status.is_file() else None) == BINDING + "ready\n"
                 for relative, data in zip(relatives, payloads):
                     (txn / "audio" / relative).write_bytes(data)
@@ -404,7 +420,7 @@ publish(txn)
                 (txn / "go").touch()
                 assert process.wait(timeout=10) == 0
             assert status.read_text() == BINDING + "committed\n" and json.loads(journal.read_bytes()) == record
-    print("Publisher: fd-bound symlink/rename races, identical collision, journal failure, cancel, timeout, retained uncertainty and retry passed.")
+    print("Publisher: Rust symlink/rename checks, identical collision, journal failure, cancel, timeout and retry passed.")
 
 
 def _make_windows_junction(link_path, target_path):
@@ -585,8 +601,23 @@ def main():
             print("Render planning: 107 targets (including spaces and non-ASCII paths) passed.")
             print("Windows managed render contract and handle-pinned reparse-safe publisher passed.")
             return
+        binary = Path(os.environ.get("MCP_REAPER_STATIC_BINARY") or
+                      Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/mcp-reaper").resolve()
+        assert binary.is_file(), f"Build the release binary or set MCP_REAPER_STATIC_BINARY: {binary}"
+        package = scratch / "archive with a space's"
+        shutil.copytree(ROOT / "bridge", package / "bridge")
+        worker = package / "mcp-reaper"
+        shutil.copy2(binary, worker)
+        worker.chmod(0o700)
+        identity = json.loads(subprocess.check_output([worker, "build-info"]))
+        manifest = {"schema_version": 1, "kind": "mcp-reaper-artifact-worker", "worker_protocol": 1,
+                    "bridge_version": identity["version"], "target": identity["target"], "build": identity,
+                    "path": "mcp-reaper", "bytes": worker.stat().st_size,
+                    "sha256": hashlib.sha256(worker.read_bytes()).hexdigest(),
+                    "owner": {"kind": "package-archive", "name": "mcp-reaper"}}
+        (package / "artifact-worker.json").write_text(json.dumps(manifest))
         for variant in ("success", "publication", "cancel", "malformed"):
-            exercise(lua, ["/bin/sh"], "posix", variant, scratch / (f"posix {variant} Δ's"))
+            exercise(lua, ["/bin/sh"], "posix", variant, scratch / (f"posix {variant} Δ's"), package)
         for platform in ("posix",) + (("windows",) if pwsh else ()):
             launcher = ["/bin/sh"] if platform == "posix" else [pwsh, "-NoProfile", "-NonInteractive", "-File"]
             exercise_multi(lua, launcher, platform, scratch / f"multi {platform} Δ's")
@@ -594,7 +625,8 @@ def main():
                 exercise_multi(lua, launcher, platform, scratch / f"multi cancel {mode} {platform} Δ's",
                                cancel=mode)
         exercise_plan(lua, scratch / "plan Δ's")
-        exercise_publisher(lua, scratch / "publisher")
+        exercise_publisher(worker, scratch / "publisher")
+        exercise_verified_launch(lua, package, scratch)
         windows_contract = scratch / "windows contract"
         (windows_contract / "spool" / (TOKEN + ".transaction")).mkdir(parents=True)
         (windows_contract / "spool" / "render-workers-v1").mkdir(parents=True)

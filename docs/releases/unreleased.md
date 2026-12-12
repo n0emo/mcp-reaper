@@ -1,3 +1,3 @@
-# Unreleased changes since v0.2.1
+# Unreleased changes since v0.2.2
 
-No unreleased changes. See [v0.2.1](v0.2.1.md) for the released changes.
+See [v0.2.2](v0.2.2.md) for the latest release.

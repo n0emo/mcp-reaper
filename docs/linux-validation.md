@@ -33,7 +33,7 @@ cargo fmt --all -- --check
 cargo check --locked --all-targets
 cargo clippy --locked --all-targets
 cargo build --locked --release
-cargo test --locked
+cargo test --locked --workspace
 python3 scripts/test-offline.py --self-test
 
 # Focused acceptance after the final native-worker correction.
@@ -153,7 +153,7 @@ publishing was attempted. No signing credentials were used.
   enclosing repository. A fixture under a repository-local `TMPDIR` inherited
   the mcp-reaper HEAD instead of having no revision. Only a checkout rooted at
   the SDK path now contributes a revision.
-- `tests/maintenance_schedule.rs`: the idle-maintenance test asserted payload
+- `crates/server/tests/maintenance_schedule.rs`: the idle-maintenance test asserted payload
   removal immediately after observing `state: retired`, before the concurrent
   sweep finished unlinking. It now waits for payload removal too. Startup/idle
   deadlines were raised to 3 seconds while remaining well below the 10-second

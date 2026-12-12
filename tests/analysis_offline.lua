@@ -1,6 +1,7 @@
 -- Offline regression tests for the ART-03 analysis worker handshake.
 --
 -- Run: lua tests/analysis_offline.lua
+-- Portable capture checks only: lua tests/analysis_offline.lua --capture-only
 --
 -- The default cases exercise malformed installation records and protocol
 -- messages. The provisioned mode uses a private resource, the installed
@@ -48,6 +49,265 @@ local function digest(path)
 end
 
 local json = dofile(BRIDGE .. "/mcp_reaper_json.lua")
+
+local function test_capture()
+    local now, writes, probes, turns, reports = 0, 0, 0, 0, 0
+    local last_poll, last_report, sealed
+    local sleeps = 0
+    local host = {
+        time_precise = function() return now end,
+        file_exists = function(path)
+            local sequence = tonumber(path:match("block%-(%d+)%.pcm$"))
+            if not sequence then return false end
+            probes = probes + 1
+            return now < (sequence < 2 and 0.27 or 0.42)
+        end,
+        GetMasterTrack = function() return "master" end,
+        CreateTrackAudioAccessor = function() return "accessor" end,
+        DestroyAudioAccessor = function() end,
+        AudioAccessorStateChanged = function() return false end,
+        GetAudioAccessorStartTime = function() return 0 end,
+        GetAudioAccessorEndTime = function() return 1 end,
+        GetAudioAccessorSamples = function() return 1 end,
+        new_array = function()
+            return {clear = function() end, table = function(_, count)
+                local values = {}
+                for i = 1, count do values[i] = i / 1024 end
+                return values
+            end}
+        end,
+    }
+    local store = {
+        fast_mode = function() return true end,
+        read_control = function(_, name)
+            check(name == "progress.json" and (not last_poll or now >= last_poll + 0.1),
+                "Capture polled worker progress too frequently")
+            last_poll = now
+        end,
+        write_worker_pcm = function(_, sequence)
+            check(sequence == writes and (writes < 2 or now >= 0.27), "Exceeded two capture slots")
+            writes = writes + 1
+            return true
+        end,
+        publish_control = function(_, name)
+            sealed = name == "sealed.json" and now >= 0.42
+            return sealed
+        end,
+    }
+    local common = {
+        finite = function(x) return x == x and math.abs(x) < math.huge end,
+        resolve = function() return "track" end,
+        check_revision = function(_, revision) check(revision == "r") end,
+        project_revision = function() return "r" end,
+    }
+    local env = setmetatable({reaper = host}, {__index = _G})
+    local analysis = assert(loadfile(BRIDGE .. "/mcp_reaper_analysis_worker.lua", "t", env))(
+        json, check, common, {store = store})
+    local samples, reference = {}, {}
+    local limit = 3.4028234663852886e38
+    local special = {0, -0.0, limit, -limit, 1e-300, math.pi}
+    for i = 1, 8192 do
+        samples[i] = special[i] or (i % 127 - 63) / 37
+        reference[i] = string.pack("<d", samples[i])
+        if i <= 129 or i == 4095 or i == 4096 or i == 8192 then
+            check(analysis._pack_block(samples) == table.concat(reference), "PCM mismatch at length " .. i)
+        end
+    end
+    for _, invalid in ipairs({0/0, math.huge, -math.huge, 3.5e38, -3.5e38}) do
+        samples[8193] = invalid
+        local ok, problem = pcall(analysis._pack_block, samples)
+        check(not ok and tostring(problem):match("nonfinite or float32%-overflow"), "Invalid PCM tail accepted")
+    end
+
+    local mcp = {
+        main = function(callback) return callback() end,
+        finally = function() end,
+        cancelled = function() turns = turns + 1 end,
+        progress = function()
+            check(not last_report or now >= last_report + 0.25, "Capture reported too frequently")
+            last_report, reports = now, reports + 1
+        end,
+        sleep = function(seconds, progress, message)
+            if writes == 4 then
+                check(seconds == 0.05 and progress == 1 and message == "Waiting for the final analysis blocks",
+                    "Final acknowledgement progress changed")
+            else
+                check(seconds == 0.01 and progress == nil and message == nil,
+                    "Queue wait bypassed the progress throttle")
+            end
+            sleeps = sleeps + 1
+            now = now + seconds
+        end,
+    }
+    local block = analysis._block_frames_for("artifact", 1)
+    local plan = {frame_count = block * 3 + 1, channels = 1, revision = "r",
+        track_guid = "track", start_seconds = 0, sample_rate = 48000}
+    analysis._capture("project", mcp, "offline", {}, plan, "artifact", 1)
+    check(sealed and writes == 4 and reports == 2 and last_poll >= 0.37, "Incomplete capture or final polling")
+    -- One turn starts empty, two have one pending block, all others have two.
+    check(turns == writes + sleeps + 1 and probes == 2 * turns - 4,
+        "Queue and cancellation probes fell out of step")
+
+    local heartbeat = {last_sequence = 7, changed = 1}
+    analysis._worker_progress_heartbeat(heartbeat, nil, {}, 10.99, mcp, "offline", 20)
+    check(heartbeat.changed == 1 and heartbeat.last_sequence == 7, "Skipped poll reset the heartbeat")
+
+    -- Hold both slots and cross each timeout just after a poll. With no
+    -- registered worker, cancellation reports an unconfirmed exit.
+    mcp.artifact_owner = {job_id = "offline"}
+    host.file_exists = function(path) return path:match("%.pcm$") ~= nil end
+    local function expect_timeout(deadline, before, message)
+        now, writes, last_poll, last_report = 0, 0, nil, nil
+        mcp.sleep = function()
+            check(now <= before, "Missed timeout between progress polls")
+            now = now == 0 and before or before + 0.02
+        end
+        local ok, problem = pcall(analysis._capture, "project", mcp, "offline", {}, plan, "artifact", deadline)
+        check(not ok and last_poll == before and tostring(problem):find(message, 1, true), tostring(problem))
+    end
+    expect_timeout(1, 0.99, "safety deadline elapsed")
+    expect_timeout(20, 9.99, "heartbeat stopped")
+
+    -- Simulate the consumer only on queue waits. Both slots must fill before
+    -- the first wait, then wrap once, including a one-frame final block.
+    local function ring_capture(stale, stall)
+        now, writes, last_poll, last_report, sealed = 0, 0, nil, nil, false
+        local file = assert(io.tmpfile())
+        local slot = 13 + 65536
+        assert(file:write(("x"):rep(64), ("\0"):rep(2 * slot)))
+        host.file_exists = function(path)
+            check(not path:match("block%-"), "Volatile capture probed disk PCM")
+            return false
+        end
+        local consumed = 0
+        store.publish_control = function(_, name)
+            sealed = name == "sealed.json" and consumed == 4 and io.type(file) == "closed file"
+            return sealed
+        end
+        mcp.sleep = function(seconds)
+            check(consumed < 4 and seconds == (consumed == 0 and 0.01 or 0.05))
+            if stall == consumed then
+                now = 1.01
+                return
+            end
+            for index = 0, 1 do
+                local base = 64 + index * slot
+                assert(file:seek("set", base))
+                local state, sequence, size = string.unpack("<I1I8I4", assert(file:read(13)))
+                check(state == 1 and sequence == consumed and size == (sequence == 3 and 8 or block * 8))
+                check(file:read(8) == string.pack("<d", 1 / 1024))
+                assert(file:seek("set", base))
+                assert(file:write("\2"))
+                if stale then assert(file:write(string.pack("<I8", sequence + 2))) end
+                consumed = consumed + 1
+            end
+            now = now + seconds
+        end
+        local ok, problem = pcall(analysis._capture, "project", mcp, "offline", {}, plan, "artifact", 1, file)
+        if io.type(file) == "file" then file:close() end
+        check(writes == 0, "Volatile capture used the disk writer")
+        if stall then
+            check(not ok and not sealed and consumed == stall
+                and tostring(problem):find("safety deadline elapsed", 1, true), tostring(problem))
+        elseif stale then
+            check(not ok and not sealed and tostring(problem):find("Stale PCM acknowledgement", 1, true))
+        else
+            check(ok and sealed, tostring(problem))
+        end
+    end
+    ring_capture(false)
+    ring_capture(true)
+    ring_capture(false, 0)
+    ring_capture(false, 2)
+end
+
+local function test_pcm_offer()
+    local token = ("a"):rep(64)
+    local owner = {instance_id = "instance", session_id = "session", project_id = "project", job_id = "job"}
+    local tag = ("c"):rep(32)
+    local name = "pcm-" .. tag
+    local ready = {protocol = 1, event = "ready", owner = owner}
+    local receipt = {owner = owner, kind = "memfd", pid = 123, fd = 7, inode = "987", token = token}
+    local job_reads = 0
+    local store = {directory = "instance", read_control = function(dir, path)
+        job_reads = job_reads + 1
+        check(dir == "job" and path == "ready.json")
+        return ready
+    end}
+    local closed, denied, opens, finalizer = false, false, 0
+    local file = {
+        setvbuf = function(_, mode) return mode == "no" end,
+        seek = function(_, where, off) return where == "end" and 131162 or off end,
+        read = function(_, size) check(size == 64); return token end,
+        close = function() closed = true; return true end,
+    }
+    local env = setmetatable({
+        package = {config = "/"},
+        reaper = {time_precise = function() return 0 end, file_exists = function() return true end},
+        os = {remove = function() fail("Lua removed a handoff name without identity proof") end},
+        io = {
+            type = function(f) if f == file and not closed then return "file" end end,
+            open = function(path, mode)
+                if path == "/proc/123/fdinfo/7" and mode == "rb" then
+                    if denied == "info" then return nil end
+                    return {read = function() return "flags:\t02\nino:\t987\n" end, close = function() return true end}
+                end
+                opens = opens + 1
+                check((path == "/proc/123/fd/7" or path == "instance/" .. name .. ".disk") and mode == "r+b")
+                if not denied then return file end
+            end,
+        },
+    }, {__index = _G})
+    local analysis = assert(loadfile(BRIDGE .. "/mcp_reaper_analysis_worker.lua", "t", env))(
+        json, check, {}, {store = store})
+    local mcp = {cancelled = function() end, finally = function(f) finalizer = f end}
+    local stage = {
+        seek = function(_, where, off) check(where == "set" and off == 0); return 0 end,
+        read = function() return json.encode(receipt) .. "\n" end,
+    }
+    local function negotiate() return analysis._wait_ready(mcp, "job", owner, 1, tag, stage) end
+    check(analysis._wait_ready(mcp, "job", owner, 1) == nil)
+    ready.pcm_v1 = {pid = 1, fd = 5, token = token}
+    check(not pcall(analysis._wait_ready, mcp, "job", owner, 1) and opens == 0)
+    receipt.fd = "7/../8"
+    check(not pcall(negotiate) and opens == 0)
+    receipt.fd, receipt.inode = 7, "999"
+    check(not pcall(negotiate) and opens == 0)
+    receipt.inode, denied = "987", "info"
+    check(not pcall(negotiate) and opens == 0)
+    denied = "open"
+    check(not pcall(negotiate) and opens == 1)
+    finalizer()
+    denied, receipt.token = false, ("b"):rep(64)
+    check(not pcall(negotiate) and closed)
+    closed, receipt.token = false, token
+    local committed = stage.read
+    stage.read = function() return json.encode(receipt) end
+    local waits = 0
+    mcp.sleep = function()
+        waits = waits + 1
+        check(waits == 1 and opens == 2, "Uncommitted handoff opened a PCM descriptor")
+        stage.read = committed
+    end
+    check(negotiate() == file and not closed)
+    check(waits == 1, "The producer did not wait for receipt publication")
+    finalizer()
+    check(closed, "Cancellation finalizer leaked the PCM handle")
+    receipt = {owner = owner, kind = "disk", token = ("b"):rep(64)}
+    closed = false
+    check(not pcall(negotiate) and closed)
+    receipt.token, closed = token, false
+    check(negotiate() == file and not closed)
+    finalizer()
+    check(closed and job_reads == 2, "Linux consulted untrusted job readiness")
+end
+
+test_capture()
+test_pcm_offer()
+if arg[1] == "--capture-only" then
+    print("Offline analysis capture checks passed")
+    return
+end
 
 if arg[1] == "--provisioned" then
     local resource, scratch, clock_file = assert(arg[2]), assert(arg[3]), assert(arg[4])

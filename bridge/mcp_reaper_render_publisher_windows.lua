@@ -35,6 +35,7 @@ public sealed class McpWindowsRenderPublisher {
     const uint SYNCHRONIZE = 0x00100000;
 
     const uint SHARE_READ = 0x00000001;
+    const uint SHARE_DELETE = 0x00000004;
     const uint SHARE_ALL = 0x00000007;
 
     const uint FILE_OPEN = 1;
@@ -63,7 +64,7 @@ public sealed class McpWindowsRenderPublisher {
     static readonly SecurityIdentifier CurrentUser = WindowsIdentity.GetCurrent().User;
     static readonly SecurityIdentifier SystemUser = new SecurityIdentifier("S-1-5-18");
     static readonly Regex ReservedName = new Regex(
-        @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])(\.|$)",
+        @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3]) *(\.|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -192,8 +193,24 @@ public sealed class McpWindowsRenderPublisher {
     }
 
     static SafeFileHandle OpenAbsoluteDirectory(string path) {
-        // Use extended path prefix for drive roots or long paths while preserving
-        // non-following semantics via FILE_FLAG_OPEN_REPARSE_POINT.
+        string root;
+        string[] chain;
+        ParseOutputDirectory(path, out root, out chain);
+        var current = OpenRoot(root);
+        try {
+            foreach (string part in chain) {
+                var next = OpenDirRel(current, part);
+                current.Dispose();
+                current = next;
+            }
+            return current;
+        } catch {
+            current.Dispose();
+            throw;
+        }
+    }
+
+    static SafeFileHandle OpenRoot(string path) {
         string openPath = path;
         if (openPath.StartsWith(@"\\?\") || openPath.StartsWith(@"\\.\")) {
             throw new IOException("Win32 device-namespace paths are not permitted.");
@@ -305,18 +322,17 @@ public sealed class McpWindowsRenderPublisher {
         }
     }
 
-    static void MkdirRel(SafeFileHandle parent, string name, bool allowExists, bool privateAcl) {
+    static SafeFileHandle CreateOrOpenDirRel(SafeFileHandle parent, string name, bool allowExists, bool privateAcl) {
         SafeFileHandle created;
         int status = TryNtCreateRel(parent, name,
             FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             FILE_ATTRIBUTE_DIRECTORY, SHARE_ALL, FILE_CREATE,
             FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
             privateAcl ? PrivateDirectorySecurityDescriptor() : null, out created);
-        if (status >= 0) {
-            created.Dispose();
-            return;
-        }
-        if (allowExists && status == STATUS_OBJECT_NAME_COLLISION) return;
+        // Keep the handle returned by FILE_CREATE. Reopening the name could
+        // adopt a substituted directory as our own staging tree.
+        if (status >= 0) return created;
+        if (allowExists && status == STATUS_OBJECT_NAME_COLLISION) return OpenDirRel(parent, name);
         throw new IOException("Could not create directory '" + name + "' (0x" + status.ToString("X8") + ").");
     }
 
@@ -458,8 +474,8 @@ public sealed class McpWindowsRenderPublisher {
         if (string.IsNullOrEmpty(part) || part == "." || part == "..") {
             throw new IOException("A render path contains an empty or traversal component.");
         }
-        if (part.EndsWith(".") || part.EndsWith(" ") || part.IndexOf(':') >= 0 ||
-            part.IndexOf('\\') >= 0 || part.IndexOf('/') >= 0) {
+        if (part.Length > 255 || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            part.EndsWith(".") || part.EndsWith(" ")) {
             throw new IOException("A Windows render path component is unsafe.");
         }
         foreach (char c in part) {
@@ -597,26 +613,6 @@ public sealed class McpWindowsRenderPublisher {
             var config = DecodeJsonObject(ReadRegularFileRel(txHandle, "request.json", 4 * 1024 * 1024));
             binding = RequireString(config, "binding");
             string token = RequireString(config, "token");
-            string directoryRaw = RequireString(config, "directory");
-            string journalRaw = RequireString(config, "journal");
-            double deadlineUnix = RequireNumber(config, "deadline");
-
-            object relObj;
-            if (!config.TryGetValue("relative", out relObj) || !(relObj is IEnumerable) || relObj is string) {
-                throw new IOException("Missing relative target list.");
-            }
-            var relativeList = new List<string[]>();
-            foreach (object item in (IEnumerable)relObj) {
-                string s = item as string;
-                if (s == null) throw new IOException("Invalid relative target entry.");
-                relativeList.Add(ParseRelativePath(s));
-            }
-            if (relativeList.Count == 0) throw new IOException("Empty render target list.");
-
-            double nowUnix = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
-            double remaining = Math.Max(0.0, deadlineUnix - nowUnix);
-            var clock = Stopwatch.StartNew();
-
             Action<string, string> report = (statusState, statusDetail) => {
                 string safeDetail = statusDetail ?? "";
                 if (safeDetail.Length > 2048) safeDetail = safeDetail.Substring(0, 2048);
@@ -651,6 +647,45 @@ public sealed class McpWindowsRenderPublisher {
                 }
             };
 
+            string rootPath, journalParent, journalName;
+            string[] rootChain;
+            var relativeList = new List<string[]>();
+            double deadlineUnix;
+            try {
+                if (!Regex.IsMatch(token, @"\Amcp-render-[0-9a-f]{32}\z")) throw new IOException("Invalid render token.");
+                string directoryRaw = RequireString(config, "directory");
+                string journalRaw = RequireString(config, "journal");
+                deadlineUnix = RequireNumber(config, "deadline");
+
+                object relObj;
+                if (!config.TryGetValue("relative", out relObj) || !(relObj is IEnumerable) || relObj is string) {
+                    throw new IOException("Missing relative target list.");
+                }
+                foreach (object item in (IEnumerable)relObj) {
+                    string s = item as string;
+                    if (s == null) throw new IOException("Invalid relative target entry.");
+                    relativeList.Add(ParseRelativePath(s));
+                }
+                if (relativeList.Count == 0) throw new IOException("Empty render target list.");
+
+                ParseOutputDirectory(directoryRaw, out rootPath, out rootChain);
+
+                string journalPath = journalRaw.Replace('/', '\\');
+                journalParent = Path.GetDirectoryName(journalPath);
+                journalName = Path.GetFileName(journalPath);
+                if (string.IsNullOrEmpty(journalParent) || string.IsNullOrEmpty(journalName)) {
+                    throw new IOException("Invalid render job journal path.");
+                }
+                ValidateComponent(journalName);
+            } catch (Exception invalid) {
+                report("failed", invalid.Message);
+                return;
+            }
+
+            double nowUnix = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            double remaining = Math.Max(0.0, deadlineUnix - nowUnix);
+            var clock = Stopwatch.StartNew();
+
             Action checkpoint = () => {
                 if (hook != null) hook("checkpoint", "");
                 if (ExistsRel(txHandle, "cancel") || clock.Elapsed.TotalSeconds >= remaining) {
@@ -658,24 +693,13 @@ public sealed class McpWindowsRenderPublisher {
                 }
             };
 
-            string rootPath;
-            string[] rootChain;
-            ParseOutputDirectory(directoryRaw, out rootPath, out rootChain);
-
-            string journalFull = Path.GetFullPath(journalRaw.Replace('/', '\\'));
-            string journalParent = Path.GetDirectoryName(journalFull);
-            string journalName = Path.GetFileName(journalFull);
-            if (string.IsNullOrEmpty(journalParent) || string.IsNullOrEmpty(journalName)) {
-                throw new IOException("Invalid render job journal path.");
-            }
-            ValidateComponent(journalName);
-
             bool committed = false;
             SafeFileHandle stageHandle = null;
             FileIdentity stageId = default(FileIdentity);
             var directories = new Dictionary<string, SafeFileHandle>(StringComparer.OrdinalIgnoreCase);
             var directoryIds = new Dictionary<string, FileIdentity>(StringComparer.OrdinalIgnoreCase);
             var buffers = new Dictionary<SafeFileHandle, BufferEntry>();
+            var writers = new List<SafeFileHandle>();
             var owned = new List<OwnedEntry>();
             SafeFileHandle jobsHandle = null;
             FileIdentity jobsId = default(FileIdentity);
@@ -686,8 +710,8 @@ public sealed class McpWindowsRenderPublisher {
                     string compName = dirChain[depth - 1];
                     string key = ChainKey(dirChain, depth);
                     if (!directories.ContainsKey(key)) {
-                        if (createMissing) MkdirRel(curParent, compName, true, false);
-                        var opened = OpenDirRel(curParent, compName);
+                        var opened = createMissing ? CreateOrOpenDirRel(curParent, compName, true, false)
+                                                   : OpenDirRel(curParent, compName);
                         handles.Add(opened);
                         directories[key] = opened;
                         directoryIds[key] = GetIdentity(opened);
@@ -708,8 +732,7 @@ public sealed class McpWindowsRenderPublisher {
                 BufferEntry entry;
                 if (!buffers.TryGetValue(bufParent, out entry)) {
                     string bufName = "." + token;
-                    MkdirRel(bufParent, bufName, false, true);
-                    var dir = OpenDirRel(bufParent, bufName);
+                    var dir = CreateOrOpenDirRel(bufParent, bufName, false, true);
                     handles.Add(dir);
                     entry = new BufferEntry { Name = bufName, Handle = dir, Identity = GetIdentity(dir) };
                     buffers[bufParent] = entry;
@@ -759,45 +782,36 @@ public sealed class McpWindowsRenderPublisher {
                 remBuf.Handle.Dispose();
             };
 
-            Action rollback = () => {
-                for (int i = owned.Count - 1; i >= 0; --i) {
-                    var item = owned[i];
-                    var observed = StatRel(item.Parent, item.Name);
-                    if (!observed.HasValue || observed.Value.IsReparseOrDevice ||
-                        observed.Value.IsDirectory || observed.Value != item.Expected) {
-                        continue;
+            Action<OwnedEntry> rollbackEntry = item => {
+                var observed = StatRel(item.Parent, item.Name);
+                if (!observed.HasValue || observed.Value.IsReparseOrDevice ||
+                    observed.Value.IsDirectory || observed.Value != item.Expected) return;
+                if (StatRel(item.Storage, item.Copy) != item.Expected) {
+                    throw new IOException("Private rollback copy was replaced.");
+                }
+                if (hook != null) hook("before_rollback_rename", item.Name);
+                // Deny competing renames between identity check and quarantine.
+                SafeFileHandle entry;
+                int st = TryNtCreateRel(item.Parent, item.Name,
+                    DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
+                    0, SHARE_READ, FILE_OPEN,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
+                    null, out entry);
+                if (IsNotFound(st)) return;
+                if (st < 0) {
+                    throw new IOException("Could not open published entry during rollback (0x" + st.ToString("X8") + ").");
+                }
+                using (entry) {
+                    var currentId = GetIdentity(entry);
+                    if (currentId.IsReparseOrDevice || currentId.IsDirectory || currentId != item.Expected) {
+                        return;
                     }
-                    SafeFileHandle entry;
-                    int st = TryNtCreateRel(item.Parent, item.Name,
-                        DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
-                        0, SHARE_ALL, FILE_OPEN,
-                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
-                        null, out entry);
-                    if (IsNotFound(st)) continue;
-                    if (st < 0) {
-                        throw new IOException("Could not open published entry during rollback (0x" + st.ToString("X8") + ").");
+                    string held = item.Copy + ".rollback";
+                    int rst = SetLinkOrRename(entry, 10 /* FileRenameInformation */, item.Storage, held, false);
+                    if (rst < 0) {
+                        throw new IOException("Could not quarantine published output during rollback (0x" + rst.ToString("X8") + ").");
                     }
-                    using (entry) {
-                        var currentId = GetIdentity(entry);
-                        if (currentId.IsReparseOrDevice || currentId.IsDirectory || currentId != item.Expected) {
-                            continue;
-                        }
-                        if (hook != null) hook("before_rollback_rename", item.Name);
-                        string held = item.Copy + ".rollback";
-                        int rst = SetLinkOrRename(entry, 10 /* FileRenameInformation */, item.Storage, held, false);
-                        if (IsNotFound(rst)) continue;
-                        if (rst < 0) {
-                            throw new IOException("Could not quarantine published output during rollback (0x" + rst.ToString("X8") + ").");
-                        }
-                        var quarantinedId = GetIdentity(entry);
-                        if (quarantinedId != item.Expected) {
-                            int lst = SetLinkOrRename(entry, 11 /* FileLinkInformation */, item.Parent, item.Name, false);
-                            if (lst < 0) {
-                                throw new IOException("Could not restore mismatched rollback entry (0x" + lst.ToString("X8") + ").");
-                            }
-                        }
-                        DeleteHandle(entry);
-                    }
+                    DeleteHandle(entry);
                 }
             };
 
@@ -808,7 +822,7 @@ public sealed class McpWindowsRenderPublisher {
                 handles.Add(jobsHandle);
                 jobsId = GetIdentity(jobsHandle);
 
-                var rootHandle = OpenAbsoluteDirectory(rootPath);
+                var rootHandle = OpenRoot(rootPath);
                 handles.Add(rootHandle);
                 directories[""] = rootHandle;
                 directoryIds[""] = GetIdentity(rootHandle);
@@ -824,8 +838,7 @@ public sealed class McpWindowsRenderPublisher {
                     }
                 }
 
-                MkdirRel(txHandle, "audio", false, true);
-                stageHandle = OpenDirRel(txHandle, "audio");
+                stageHandle = CreateOrOpenDirRel(txHandle, "audio", false, true);
                 handles.Add(stageHandle);
                 stageId = GetIdentity(stageHandle);
 
@@ -834,8 +847,7 @@ public sealed class McpWindowsRenderPublisher {
                     var openedTemp = new List<SafeFileHandle>();
                     try {
                         for (int i = 0; i < rel.Length - 1; ++i) {
-                            MkdirRel(cur, rel[i], true, true);
-                            var next = OpenDirRel(cur, rel[i]);
+                            var next = CreateOrOpenDirRel(cur, rel[i], true, true);
                             openedTemp.Add(next);
                             cur = next;
                         }
@@ -844,12 +856,15 @@ public sealed class McpWindowsRenderPublisher {
                     }
                 }
 
+                requireDirectory(txHandle, "audio", stageId);
                 report("ready", "");
                 while (!ExistsRel(txHandle, "go")) {
                     checkpoint();
                     Thread.Sleep(25);
                 }
 
+                checkpoint();
+                requireDirectory(txHandle, "audio", stageId);
                 byte[] candidateBytes = ReadRegularFileRel(txHandle, "candidate.json", 8 * 1024 * 1024);
                 var record = DecodeJsonObject(candidateBytes);
                 if (RequireString(record, "render_transaction") != token || RequireString(record, "state") != "completed") {
@@ -908,14 +923,18 @@ public sealed class McpWindowsRenderPublisher {
                             SafeFileHandle target;
                             int tst = TryNtCreateRel(storage.Handle, copyName,
                                 FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE | SYNCHRONIZE,
-                                FILE_ATTRIBUTE_NORMAL, SHARE_READ, FILE_CREATE,
+                                FILE_ATTRIBUTE_NORMAL, SHARE_READ | SHARE_DELETE, FILE_CREATE,
                                 FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
                                 PrivateFileSecurityDescriptor(), out target);
                             if (tst < 0) {
                                 throw new IOException("Could not create private render copy (0x" + tst.ToString("X8") + ").");
                             }
                             FileIdentity copyId;
-                            using (target) {
+                            // Keep the file ID live and prevent in-place changes through
+                            // either link until publication settles.
+                            handles.Add(target);
+                            writers.Add(target);
+                            {
                                 copyId = GetIdentity(target);
                                 storage.Copies[copyName] = copyId;
                                 long size = 0;
@@ -964,40 +983,45 @@ public sealed class McpWindowsRenderPublisher {
                     }
                 }
 
-                for (int index = 0; index < relativeList.Count; ++index) {
-                    checkpoint();
-                    string[] rel = relativeList[index];
-                    var item = owned[index];
-                    string[] parentChain = new string[rootChain.Length + rel.Length - 1];
-                    Array.Copy(rootChain, 0, parentChain, 0, rootChain.Length);
-                    if (rel.Length > 1) Array.Copy(rel, 0, parentChain, rootChain.Length, rel.Length - 1);
-                    locate(parentChain, false);
-                    var pubId = StatRel(item.Parent, item.Name);
-                    var copyId = StatRel(item.Storage, item.Copy);
-                    if (!pubId.HasValue || !copyId.HasValue || pubId.Value.IsReparseOrDevice ||
-                        pubId.Value.IsDirectory || pubId.Value != copyId.Value) {
-                        throw new IOException("A published output was replaced before the result was committed.");
+                // Sharing violations can delay the rename for seconds. Recheck
+                // authorization and output identities on every attempt.
+                Action validateCommit = () => {
+                    for (int index = 0; index < relativeList.Count; ++index) {
+                        checkpoint();
+                        string[] rel = relativeList[index];
+                        var item = owned[index];
+                        string[] parentChain = new string[rootChain.Length + rel.Length - 1];
+                        Array.Copy(rootChain, 0, parentChain, 0, rootChain.Length);
+                        if (rel.Length > 1) Array.Copy(rel, 0, parentChain, rootChain.Length, rel.Length - 1);
+                        locate(parentChain, false);
+                        var pubId = StatRel(item.Parent, item.Name);
+                        var copyId = StatRel(item.Storage, item.Copy);
+                        requireDirectory(item.Parent, buffers[item.Parent].Name, buffers[item.Parent].Identity);
+                        if (!pubId.HasValue || !copyId.HasValue || pubId.Value.IsReparseOrDevice ||
+                            pubId.Value.IsDirectory || pubId.Value != item.Expected || copyId.Value != item.Expected) {
+                            throw new IOException("A published output was replaced before the result was committed.");
+                        }
                     }
-                }
 
-                checkpoint();
-                using (var checkJobs = OpenAbsoluteDirectory(journalParent)) {
-                    if (GetIdentity(checkJobs) != jobsId) {
-                        throw new IOException("The render job journal directory was replaced.");
+                    checkpoint();
+                    using (var checkJobs = OpenAbsoluteDirectory(journalParent)) {
+                        if (GetIdentity(checkJobs) != jobsId) {
+                            throw new IOException("The render job journal directory was replaced.");
+                        }
                     }
-                }
-                var activeRecord = DecodeJsonObject(ReadRegularFileRel(jobsHandle, journalName, 8 * 1024 * 1024));
-                string activeState = RequireString(activeRecord, "state");
-                if (activeState != "running" && activeState != "cancelling") {
-                    throw new IOException("The active job journal does not authorize this publication.");
-                }
-                foreach (string field in new[] { "render_transaction", "job_id", "session_id", "instance_id", "project_id" }) {
-                    if (RequireString(activeRecord, field) != RequireString(record, field)) {
+                    var activeRecord = DecodeJsonObject(ReadRegularFileRel(jobsHandle, journalName, 8 * 1024 * 1024));
+                    string activeState = RequireString(activeRecord, "state");
+                    if (activeState != "running") {
                         throw new IOException("The active job journal does not authorize this publication.");
                     }
-                }
+                    foreach (string field in new[] { "render_transaction", "job_id", "session_id", "instance_id", "project_id" }) {
+                        if (RequireString(activeRecord, field) != RequireString(record, field)) {
+                            throw new IOException("The active job journal does not authorize this publication.");
+                        }
+                    }
 
-                checkpoint();
+                    checkpoint();
+                };
                 string commitTemp = "candidate." + Guid.NewGuid().ToString("N") + ".tmp";
                 SafeFileHandle candidateHandle;
                 int cst = TryNtCreateRel(txHandle, commitTemp,
@@ -1016,7 +1040,8 @@ public sealed class McpWindowsRenderPublisher {
                     }
                     int commitStatus = 0;
                     for (int attempt = 0; attempt < 100; ++attempt) {
-                        checkpoint();
+                        if (hook != null) hook("before_commit", attempt.ToString());
+                        validateCommit();
                         commitStatus = SetLinkOrRename(candidateHandle, 10 /* FileRenameInformation */, jobsHandle, journalName, true);
                         if (commitStatus >= 0) { commitRenamed = true; break; }
                         if (!IsTransientShare(commitStatus)) break;
@@ -1037,16 +1062,21 @@ public sealed class McpWindowsRenderPublisher {
             } catch (Exception failure) {
                 outcome = committed ? "uncertain" : "failed";
                 detail = failure.Message;
-                if (!committed) {
+            } finally {
+                foreach (var writer in writers) writer.Dispose();
+            }
+
+            if (!committed) {
+                // A locked output must not strand unrelated, removable links.
+                for (int i = owned.Count - 1; i >= 0; --i) {
                     try {
-                        rollback();
+                        rollbackEntry(owned[i]);
                     } catch (Exception rollbackFailure) {
+                        if (outcome != "uncertain") detail += "; rollback could not be proven: " + rollbackFailure.Message;
                         outcome = "uncertain";
-                        detail = detail + "; rollback could not be proven: " + rollbackFailure.Message;
                     }
                 }
             }
-
             if (outcome != "uncertain") {
                 try {
                     foreach (var kv in buffers) {
@@ -1095,11 +1125,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         [McpWindowsRenderPublisher]::Publish($Transaction)
     } catch {
-        try {
-            if ($Transaction -and [IO.Directory]::Exists($Transaction)) {
-                [IO.File]::AppendAllText((Join-Path $Transaction 'publisher.log'), ($_.ToString() + "`n"), (New-Object Text.UTF8Encoding($false)))
-            }
-        } catch {}
+        # A failed transaction open may indicate a substituted ancestor.
+        # Never reopen it by path to append diagnostics.
+        [Console]::Error.WriteLine($_.ToString())
         exit 1
     }
 }

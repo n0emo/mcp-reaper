@@ -121,10 +121,10 @@
         "preferences"
       ],
       "source_paths": [
-        "src/mcp.rs",
-        "src/tools.rs",
-        "src/tools/schema.rs",
-        "tests/stdio.rs"
+        "crates/server/src/mcp.rs",
+        "crates/server/src/tools.rs",
+        "crates/server/src/tools/schema.rs",
+        "crates/server/tests/stdio.rs"
       ],
       "contracts": [
         "schemas/planned/tool-response.schema.json"
@@ -317,12 +317,12 @@
         "preferences"
       ],
       "source_paths": [
-        "src/tools/schema.rs",
+        "crates/server/src/tools/schema.rs",
         "bridge/mcp_reaper_preferences.lua",
         "bridge/mcp_reaper_runtime.lua",
         "schemas/preference-tools.json",
         "scripts/test-preferences.py",
-        "tests/schema_contracts.rs",
+        "crates/server/tests/schema_contracts.rs",
         "bridge/mcp_reaper_preference_registry.lua"
       ],
       "contracts": [
@@ -356,13 +356,13 @@
         "preferences"
       ],
       "source_paths": [
-        "src/tools/schema.rs",
+        "crates/server/src/tools/schema.rs",
         "bridge/mcp_reaper_preferences.lua",
         "bridge/mcp_reaper_runtime.lua",
         "schemas/preference-tools.json",
         "scripts/test-preferences.py",
-        "tests/schema_contracts.rs",
-        "src/tools.rs",
+        "crates/server/tests/schema_contracts.rs",
+        "crates/server/src/tools.rs",
         "bridge/mcp_reaper_edit_requests.lua"
       ],
       "contracts": [
@@ -431,8 +431,8 @@
         "large-artifacts"
       ],
       "source_paths": [
-        "src/artifacts.rs",
-        "src/tools/schema.rs",
+        "crates/artifacts/src/lib.rs",
+        "crates/server/src/tools/schema.rs",
         "bridge/mcp_reaper_runtime_store.lua"
       ],
       "contracts": [
@@ -506,8 +506,8 @@
         "workflow-render"
       ],
       "source_paths": [
-        "src/analysis_worker.rs",
-        "src/main.rs",
+        "crates/analysis/src/lib.rs",
+        "crates/server/src/main.rs",
         "bridge/mcp_reaper_workflows.lua",
         "scripts/workflow_render_cases.py"
       ],
@@ -742,7 +742,7 @@
         "scripts/test-runtime.py",
         "scripts/test-v015.py",
         "scripts/test-workflows.py",
-        "tests/stdio.rs"
+        "crates/server/tests/stdio.rs"
       ],
       "contracts": [
         "schemas/planned/evidence/capability.schema.json",
@@ -777,8 +777,8 @@
       "source_paths": [
         "scripts/test-mcp-clients.py",
         "tests/fixtures/mcp-clients/",
-        "src/mcp.rs",
-        "tests/stdio.rs"
+        "crates/server/src/mcp.rs",
+        "crates/server/tests/stdio.rs"
       ],
       "contracts": [
         "schemas/planned/evidence/client-run.schema.json"
@@ -810,7 +810,7 @@
       ],
       "source_paths": [
         "docs/build.md",
-        "src/mcp.rs"
+        "crates/server/src/mcp.rs"
       ],
       "contracts": [
         "schemas/planned/distribution/transport-decision.schema.json"

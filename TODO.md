@@ -1,6 +1,6 @@
 # Roadmap to full REAPER Lua coverage
 
-## Next release · v0.2.1
+## Released · v0.2.1
 
 - [x] Ship `mcp-reaper-v0.2.1.ReaperPkg`: one universal native package with
   automatic executable/worker installation and bridge startup, leaving only

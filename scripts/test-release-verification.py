@@ -346,6 +346,27 @@ def test_workflow_signing(scratch, generate_key):
     print("ok - simplified workflow and detached archive signatures verified")
 
 
+def test_release_notes(scratch):
+    tag = "v" + ci.package_bridge.package_version(ROOT)
+    notes = Path("docs/releases") / f"{tag}.md"
+    assert (ROOT / notes).read_text(encoding="utf-8").strip(), notes
+    step = "Check release notes"
+    assert WORKFLOW.index(f"- name: {step}") < WORKFLOW.index("- name: Install Rust")
+    assert '--notes-file "docs/releases/$RELEASE_TAG.md"' in WORKFLOW
+    if shutil.which("bash"):
+        env = {**os.environ, "GITHUB_REF_NAME": tag}
+        result = workflow_step(step, checkout=ROOT, env=env)
+        assert result.returncode == 0, result.stderr
+        (scratch / notes.parent).mkdir(parents=True)
+        (scratch / notes.parent / "unreleased.md").write_text("Draft")
+        for content in (None, "", "  \n"):
+            if content is not None:
+                (scratch / notes).write_text(content)
+            result = workflow_step(step, checkout=scratch, env=env)
+            assert result.returncode != 0 and notes.as_posix() in result.stderr, result.stderr
+    print(f"ok - release notes for {tag} verified")
+
+
 def test_release_downloads(scratch):
     version = ci.package_bridge.package_version(ROOT)
     commit = "a" * 40
@@ -398,6 +419,7 @@ def run_offline(generate_key):
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-release-tests-") as directory:
         root = Path(directory)
         for name, test in (
+            ("notes", test_release_notes),
             ("package", test_package_all_targets),
             ("reaperpkg", test_reaperpkg_workflow),
             ("signing", lambda path: test_workflow_signing(path, generate_key)),
@@ -412,6 +434,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-release-standalone-") as directory:
         root = Path(directory)
         for name, test in (
+            ("notes", test_release_notes),
             ("package", test_package_all_targets),
             ("reaperpkg", test_reaperpkg_workflow),
             ("downloads", test_release_downloads),

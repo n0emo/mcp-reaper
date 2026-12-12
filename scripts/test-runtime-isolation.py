@@ -298,23 +298,43 @@ def run_phase(watchdog_events, label, mcp, operation,
         })
 
 
-def read_heartbeat(path):
+def read_heartbeat(path, *, timing=None, committed=False):
     records = []
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        data = Path(path).read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
+        if committed:
+            raise HarnessError("Missing heartbeat batch")
         return records
-    for line in lines:
+    if committed and not data.endswith("\n"):
+        raise HarnessError("Incomplete heartbeat batch")
+    for line in data.splitlines():
         try:
-            sequence, timestamp = line.split("\t")
-            records.append((int(sequence), float(timestamp)))
-        except (ValueError, TypeError):
+            sequence, timestamp, *extra = line.split("\t", 2)
+            sequence = int(sequence)
+            stamp = float(timestamp)
+            if committed and (sequence != len(records) + 1 or not math.isfinite(stamp)
+                              or (records and stamp <= records[-1][1]) or not extra):
+                raise HarnessError("Invalid heartbeat sequence, timestamp or trace")
+            records.append((sequence, stamp))
+            # Keep the original two-column probe readable. Diagnostics never
+            # determine whether a heartbeat itself is counted.
+            if timing is not None and extra:
+                polls, poll, tick, attempts, dispatch, probe = extra[0].split("\t")
+                timing[sequence] = {
+                    "polls": int(polls), "poll_seconds": float(poll), "tick_seconds": float(tick),
+                    "attempts": int(attempts), "dispatch_seconds": float(dispatch),
+                    "probe_seconds": float(probe),
+                }
+        except (ValueError, TypeError) as error:
+            if committed:
+                raise HarnessError("Malformed heartbeat batch") from error
             continue
     return records
 
 
 def heartbeat_window_records(path, start_sequence, target_samples, watchdog_seconds, check=None,
-                             *, end_sequence=None):
+                             *, end_sequence=None, timing=None):
     wanted = max(start_sequence + target_samples + 1, end_sequence or 0)
     def completed():
         if check is not None:
@@ -329,6 +349,9 @@ def heartbeat_window_records(path, start_sequence, target_samples, watchdog_seco
     if any(not math.isfinite(stamp) for stamp in timestamps) or any(
             later <= earlier for earlier, later in zip(timestamps, timestamps[1:])):
         raise HarnessError("The heartbeat window did not contain increasing monotonic timestamps")
+    if timing is not None:
+        # Decode the extra fields once, outside the live polling loop.
+        read_heartbeat(path, timing=timing)
     return selected
 
 
@@ -338,11 +361,71 @@ def heartbeat_window(path, start_sequence, target_samples, watchdog_seconds=SCEN
     return [later - earlier for earlier, later in zip(timestamps, timestamps[1:])]
 
 
-def rpc_sample_missed(observation, interval_ms):
+def rpc_miss_reasons(observation, interval_ms):
     observed_delay = observation["started"] - observation["scheduled"]
     duration = observation["finished"] - observation["started"]
-    return (not observation["ok"] or observed_delay * 1000 > interval_ms / 2
-            or duration * 1000 > interval_ms * MISSED_MULTIPLIER)
+    return {
+        "error": not observation["ok"],
+        "late_start": observed_delay * 1000 > interval_ms / 2,
+        "slow_response": duration * 1000 > interval_ms * MISSED_MULTIPLIER,
+    }
+
+
+def rpc_sample_missed(observation, interval_ms):
+    return any(rpc_miss_reasons(observation, interval_ms).values())
+
+
+def timing_diagnostics(raw):
+    """Partition host gaps and external probe delays on their own clocks."""
+    def summary(samples):
+        if not samples:
+            return None
+        return {"count": len(samples), "p50_ms": nearest_rank_percentile_ms(samples, 50),
+                "p95_ms": nearest_rank_percentile_ms(samples, 95),
+                "max_ms": nearest_rank_percentile_ms(samples, 100)}
+
+    interval = raw["interval_ms"]
+    threshold = interval * MISSED_MULTIPLIER / 1000
+    polls, ticks, dispatches, probes, outside = [], [], [], [], []
+    missing, missed_outside = 0, 0
+    for gap, row in zip(raw["heartbeat_samples_seconds"], raw["bridge_observations"], strict=True):
+        # A missing callback trace cannot establish a zero-cost bridge.
+        if not row or row["polls"] < 1:
+            missing += gap > threshold
+            continue
+        poll, tick = row["poll_seconds"], row["tick_seconds"]
+        dispatch, probe = row["dispatch_seconds"], row["probe_seconds"]
+        # Probe clocks are written to nine decimal places.
+        if (not all(math.isfinite(x) and x >= 0 for x in (poll, tick, dispatch, probe))
+                or not 0 <= row["attempts"] <= row["polls"]
+                or tick + dispatch > poll + 1e-8 or poll + probe > gap + 1e-8):
+            raise HarnessError("Inconsistent bridge timing observations")
+        polls.append(poll)
+        ticks.append(tick)
+        if row["attempts"]:
+            dispatches.append(dispatch)
+        probes.append(probe)
+        outside.append(max(0, gap - poll - probe))
+        missed_outside += outside[-1] > threshold
+
+    rpc = raw["rpc_observations"]
+    if not rpc:
+        raise HarnessError("No RPC observations for timing diagnostics")
+    reasons = [rpc_miss_reasons(sample, interval) for sample in rpc]
+    return {
+        "heartbeat": {
+            "bridge_poll": summary(polls), "runtime_tick": summary(ticks),
+            "request_dispatch": summary(dispatches), "probe": summary(probes),
+            "outside_poll_and_probe": summary(outside),
+            "untraced_gaps": len(raw["heartbeat_samples_seconds"]) - len(polls),
+            "untraced_misses": missing, "outside_over_threshold": missed_outside,
+        },
+        "rpc": {
+            "start_delay": summary([sample["started"] - sample["scheduled"] for sample in rpc]),
+            "missed_slots": sum(any(flags.values()) for flags in reasons),
+            "reason_counts": {key: sum(flags[key] for flags in reasons) for key in reasons[0]},
+        },
+    }
 
 
 def measure_rpc(probe, target_samples=TARGET_SAMPLES, interval_ms=INTERVAL_MS,
@@ -516,6 +599,11 @@ def validate_raw_load_item(item, raw_bytes):
         raise HarnessError("The raw window parameters do not match the load item.")
     if item["scenario"] == BULK_SCENARIO:
         validate_bulk_raw(raw)
+    elif "rpc_observations" in raw or "heartbeat_observations" in raw:
+        validate_timing_window(raw)
+    if "timing_diagnostics" in raw or "bridge_observations" in raw:
+        if timing_diagnostics(raw) != raw["timing_diagnostics"]:
+            raise HarnessError("Timing diagnostics do not replay from the raw observations.")
     missed = raw["missed"]
     errors = raw["errors"]
     if not isinstance(missed, dict) or not isinstance(errors, list):
@@ -592,7 +680,9 @@ def validate_load_item(item, raw_bytes=None):
     for series in ("heartbeat", "rpc"):
         value = item[series]
         assert value["p50_ms"] <= value["p95_ms"] <= value["max_ms"], (series, value)
-        if series == "rpc":
+        # A faster host can generate more beats than RPC slots. Only accept
+        # the extended count with the full raw window to replay below.
+        if series == "rpc" or raw_bytes is None:
             assert value["count"] <= item["target_samples"], (series, value)
         assert len(item["evidence_id"]) == 64 and all(c in "0123456789abcdef" for c in item["evidence_id"])
     if raw_bytes is not None:
@@ -697,20 +787,33 @@ def write_interruption(evidence, folder, name, payload):
     return common.write_evidence(evidence, f"{folder}/{name}.json", payload, name)
 
 
-def heartbeat_clock_observation(path):
-    """Bound a measurement with the probe's host clock without executing Lua.
-
-    ``execute_lua_typed`` deliberately invalidates the project revision because
-    it has full edit privilege. A measurement observer must not perturb the
-    export revision it is validating, so use the probe's monotonic heartbeat
-    file, which was written by the already-verified private host.
-    """
+def heartbeat_boundary(path, phase, check, watchdog_seconds=SCENARIO_WATCHDOG_SECONDS):
+    """Bind the host sequence to an external monotonic interval without an edit RPC."""
+    marker = path.with_name("heartbeat." + phase)
+    pattern = marker.name + ".*"
+    if any(path.parent.glob(pattern)):
+        raise HarnessError("Stale heartbeat acknowledgement")
     started = time.monotonic()
-    rows = read_heartbeat(path)
+    marker.touch(exist_ok=False)
+
+    def acknowledged():
+        check()
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            # The probe renames our empty request, never opens a controller
+            # path for writing. A vanished request alone is not evidence.
+            replies = list(path.parent.glob(pattern))
+            if len(replies) != 1 or not re.fullmatch(
+                    re.escape(marker.name) + r"\.[1-9][0-9]*", replies[0].name):
+                raise HarnessError("Invalid heartbeat acknowledgement")
+            return replies[0]
+        return None
+
+    reply, _ = watch_until(acknowledged, watchdog_seconds)
     finished = time.monotonic()
-    if not rows or not math.isfinite(rows[-1][1]):
-        raise HarnessError("The in-host monotonic heartbeat sample is invalid")
-    return {"started": started, "finished": finished, "host_monotonic": rows[-1][1]}
+    reply.unlink()
+    return int(reply.suffix[1:]), {"started": started, "finished": finished}
 
 
 def check_measurement_client(mcp):
@@ -719,36 +822,26 @@ def check_measurement_client(mcp):
 
 
 def measure_scenario(mcp, project, heartbeat_path, scenario, *, session_id=None):
-    records = read_heartbeat(heartbeat_path)
-    base = records[-1][0] if records else 0
     def check():
         check_measurement_client(mcp)
 
-    def warmed():
-        check()
-        rows = read_heartbeat(heartbeat_path)
-        return rows if rows and rows[-1][0] >= base + WARMUP_SAMPLES else None
-    current, _ = watch_until(warmed)
-    # For worker overlap, bound both clocks conservatively with a targeted
-    # in-host observation on either side. Their epochs need not be the same.
-    before = heartbeat_clock_observation(heartbeat_path) if session_id else None
-    start_sequence = current[-1][0]
-    if before is not None:
-        rows = read_heartbeat(heartbeat_path)
-        start_sequence = rows[-1][0]
+    first, before = heartbeat_boundary(heartbeat_path, "warmup", check)
+    if first <= WARMUP_SAMPLES:
+        raise HarnessError("Incomplete heartbeat warmup")
     rpc_observations = []
     rpc_samples, rpc_missed, rpc_errors = measure_rpc(
         lambda: mcp.tool("get_project_details", {"target": project}),
         observations=rpc_observations, check=check)
-    # Keep every callback through the RPC window, including faster host ticks.
-    records = read_heartbeat(heartbeat_path)
-    end_sequence = records[-1][0] if records else start_sequence
-    heartbeat_records = heartbeat_window_records(
-        heartbeat_path, start_sequence, TARGET_SAMPLES, SCENARIO_WATCHDOG_SECONDS, check,
-        end_sequence=end_sequence)
+    # Wait for a beat taken after the last reply, even on a fast host that
+    # already supplied 200 gaps. Never infer the end from a buffered prefix.
+    last, after = heartbeat_boundary(heartbeat_path, "finish", check)
+    timing = {}
+    records = read_heartbeat(heartbeat_path, timing=timing, committed=True)
+    if len(records) != last or last - first < TARGET_SAMPLES:
+        raise HarnessError("Incomplete or replaced heartbeat window")
+    heartbeat_records = records[first - 1:]
     heartbeat_samples = [later[1] - earlier[1] for earlier, later in
                          zip(heartbeat_records, heartbeat_records[1:])]
-    after = heartbeat_clock_observation(heartbeat_path) if session_id else None
     heartbeat = summarize_series(heartbeat_samples, INTERVAL_MS, TARGET_SAMPLES)
     rpc = summarize_series(rpc_samples, INTERVAL_MS, TARGET_SAMPLES, missed=rpc_missed, errors=rpc_errors)
     raw = {
@@ -757,6 +850,7 @@ def measure_scenario(mcp, project, heartbeat_path, scenario, *, session_id=None)
         "heartbeat_samples_seconds": heartbeat_samples,
         "rpc_samples_seconds": rpc_samples,
         "heartbeat_observations": heartbeat_records,
+        "bridge_observations": [timing.get(sequence) for sequence, _ in heartbeat_records[1:]],
         "rpc_observations": rpc_observations,
         "missed": {"heartbeat": heartbeat["missed"], "rpc": rpc["missed"]},
         "errors": rpc_errors,
@@ -764,7 +858,10 @@ def measure_scenario(mcp, project, heartbeat_path, scenario, *, session_id=None)
                        "max_budget_ms": MAX_BUDGET_MS},
         "measured_at_utc": common.utc_now(),
     }
-    if before is not None:
+    raw["timing_diagnostics"] = timing_diagnostics(raw)
+    if session_id:
+        before["host_monotonic"] = heartbeat_records[0][1]
+        after["host_monotonic"] = heartbeat_records[-1][1]
         raw["worker_window"] = {"before": before, "after": after}
     return heartbeat, rpc, raw
 
@@ -1174,7 +1271,18 @@ class BulkActivity:
     def started_or_terminal(self):
         if self.error:
             raise HarnessError(self.error)
-        return any(row["event"] in ("capture_progress", "terminal") for row in self.events)
+        # The first observation can span submission through job ID discovery.
+        # Wait for a subsequent advance before warmup, keeping both intervals.
+        first = None
+        for row in self.events:
+            if row["event"] == "terminal":
+                return True
+            if row["event"] == "capture_progress" and row["frame_count"] > 0:
+                if first is None:
+                    first = row["frame_count"]
+                elif row["frame_count"] > first:
+                    return True
+        return False
 
     def evidence(self):
         return {"owner": self.owner, "submitted_monotonic": self.submitted,
@@ -1250,6 +1358,37 @@ def validate_bulk_activity(activity, raw):
     }
 
 
+def validate_timing_window(raw, start=-math.inf, end=math.inf):
+    heartbeat = raw["heartbeat_observations"]
+    rpc = raw["rpc_observations"]
+    if (len(heartbeat) < TARGET_SAMPLES + 1 or len(rpc) != TARGET_SAMPLES
+            or raw["interval_ms"] != INTERVAL_MS or raw["target_samples"] != TARGET_SAMPLES
+            or raw["warmup_samples"] != WARMUP_SAMPLES):
+        raise HarnessError("Timing evidence does not use the qualification window")
+    heartbeat_gaps = []
+    for earlier, latter in zip(heartbeat, heartbeat[1:]):
+        if latter[0] != earlier[0] + 1 or latter[1] <= earlier[1]:
+            raise HarnessError("Heartbeat observations are not consecutive")
+        heartbeat_gaps.append(latter[1] - earlier[1])
+    rpc_gaps = []
+    prior = None
+    for observation in rpc:
+        if not start <= observation["scheduled"] <= observation["started"] \
+                <= observation["finished"] <= end or type(observation["ok"]) is not bool:
+            raise HarnessError("RPC observation is outside the measurement bounds")
+        if prior is not None and (observation["started"] < prior["finished"] or not math.isclose(
+                observation["scheduled"] - prior["scheduled"], INTERVAL_MS / 1000,
+                rel_tol=0, abs_tol=0.000001)):
+            raise HarnessError("RPC observations do not use one probe at a time on the requested cadence")
+        rpc_gaps.append(observation["finished"] - observation["started"])
+        prior = observation
+    if heartbeat_gaps != raw["heartbeat_samples_seconds"] or rpc_gaps != raw["rpc_samples_seconds"]:
+        raise HarnessError("Timestamps do not replay the retained sample arrays")
+    if (sum(rpc_sample_missed(sample, INTERVAL_MS) for sample in rpc) != raw["missed"]["rpc"]
+            or sum(not sample["ok"] for sample in rpc) != len(raw["errors"])):
+        raise HarnessError("RPC slot and error observations do not replay")
+
+
 def validate_bulk_raw(raw):
     if (raw.get("scenario"), raw["warmup_samples"], raw["target_samples"], raw["interval_ms"]) != (
             BULK_SCENARIO, WARMUP_SAMPLES, TARGET_SAMPLES, INTERVAL_MS):
@@ -1265,35 +1404,13 @@ def validate_bulk_raw(raw):
     if raw["activity_intervals"] != validate_bulk_activity(activity, raw):
         raise HarnessError("Bulk activity intervals do not replay from the captured observations")
     before, after = (raw["worker_window"][key] for key in ("before", "after"))
+    validate_timing_window(raw, before["finished"], after["started"])
     heartbeat = raw["heartbeat_observations"]
     rpc = raw["rpc_observations"]
-    if (len(heartbeat) < TARGET_SAMPLES + 1 or len(rpc) != TARGET_SAMPLES
-            or not before["host_monotonic"] <= heartbeat[0][1] <= heartbeat[-1][1] <= after["host_monotonic"]
+    if (not before["host_monotonic"] <= heartbeat[0][1] <= heartbeat[-1][1] <= after["host_monotonic"]
             or not before["started"] <= before["finished"] <= rpc[0]["started"]
             or not rpc[-1]["finished"] <= after["started"] <= after["finished"]):
         raise HarnessError("Bulk sample observations are outside the verified clock boundaries")
-    heartbeat_gaps = []
-    for earlier, latter in zip(heartbeat, heartbeat[1:]):
-        if latter[0] != earlier[0] + 1 or latter[1] <= earlier[1]:
-            raise HarnessError("Bulk heartbeat observations are not consecutive")
-        heartbeat_gaps.append(latter[1] - earlier[1])
-    rpc_gaps = []
-    prior = None
-    for observation in rpc:
-        if not before["finished"] <= observation["scheduled"] <= observation["started"] \
-                <= observation["finished"] <= after["started"] or type(observation["ok"]) is not bool:
-            raise HarnessError("Bulk RPC observation is outside the measurement bounds")
-        if prior is not None and (observation["started"] < prior["finished"] or not math.isclose(
-                observation["scheduled"] - prior["scheduled"], INTERVAL_MS / 1000,
-                rel_tol=0, abs_tol=0.000001)):
-            raise HarnessError("Bulk RPC observations do not use one probe at a time on the requested cadence")
-        rpc_gaps.append(observation["finished"] - observation["started"])
-        prior = observation
-    if heartbeat_gaps != raw["heartbeat_samples_seconds"] or rpc_gaps != raw["rpc_samples_seconds"]:
-        raise HarnessError("Bulk timestamps do not replay the retained sample arrays")
-    if (sum(rpc_sample_missed(sample, INTERVAL_MS) for sample in rpc) != raw["missed"]["rpc"]
-            or sum(not sample["ok"] for sample in rpc) != len(raw["errors"])):
-        raise HarnessError("Bulk RPC slot and error observations do not replay")
 
     observed = bytes.fromhex(readback["waveform_f32le_hex"])
     expected = bytes.fromhex(readback["pcm_oracle_f32le_hex"])
@@ -2514,32 +2631,30 @@ def self_test_route_log(scratch):
                     "$ref": "#/$defs/base", "required": ["y"]}, {"x": 1})
 
 
-def self_test_heartbeat_probe(lua, scratch):
-    driver = """
-local project, now, pending = {}, 0, nil
-reaper = {
-    EnumProjects = function() return project end,
-    time_precise = function() return now end,
-    defer = function(callback) pending = callback end,
-}
-assert(loadfile(arg[1]))(project)
-for turn=1,200 do now = turn * 0.04; pending() end
-now = now + 0.2
-pending()
-"""
+def self_test_heartbeat_probe(lua, scratch, mode):
+    scratch.mkdir()
     result = subprocess.run(
-        [lua, "-", str(ROOT / "tests/fixtures/isolation_probe.lua")], input=driver,
-        env={**os.environ, "MCP_REAPER_PROBE_DIR": str(scratch)},
+        [lua, str(ROOT / "tests/fixtures/isolation-timing.lua"), str(ROOT), mode],
+        env={**os.environ, "MCP_REAPER_PROBE_DIR": str(scratch), "MCP_REAPER_BRIDGE_DIR": str(scratch)},
         capture_output=True, text=True, timeout=5, check=False)
     assert result.returncode == 0, (result.stdout, result.stderr)
-    records = read_heartbeat(scratch / "heartbeat.jsonl")
-    assert [row[0] for row in records] == list(range(1, 203)), records
+    rows = read_heartbeat(scratch / "heartbeat.jsonl", committed=True)
+    assert len(rows) == 444 and rows[20][1] - rows[19][1] > 0.6
+    assert rows[242][1] - rows[241][1] > 0.6
+    second = heartbeat_window(scratch / "heartbeat.jsonl", 242, TARGET_SAMPLES, 1)
+    assert summarize_series(second, INTERVAL_MS, TARGET_SAMPLES)["_passes"]
+    records = rows[WARMUP_SAMPLES:222]
     gaps = [later[1] - earlier[1] for earlier, later in zip(records, records[1:])]
     assert summarize_series(gaps[:-1], INTERVAL_MS, TARGET_SAMPLES)["_passes"]
     assert count_missed(gaps, INTERVAL_MS) == 1
     assert not summarize_series(gaps, INTERVAL_MS, TARGET_SAMPLES)["_passes"]
+    timing = {}
     assert heartbeat_window_records(
-        scratch / "heartbeat.jsonl", 0, TARGET_SAMPLES, 1, end_sequence=202) == records
+        scratch / "heartbeat.jsonl", WARMUP_SAMPLES, TARGET_SAMPLES, 1, end_sequence=222, timing=timing) == records
+    assert timing[4] == {"polls": 1, "poll_seconds": 0.005, "tick_seconds": 0.002,
+                         "attempts": 1, "dispatch_seconds": 0.003, "probe_seconds": 0}
+    assert timing[21]["probe_seconds"] == 0.6
+    assert timing[222]["poll_seconds"] == 0.002
 
 
 def self_test(native_binary):
@@ -2559,8 +2674,9 @@ time.sleep(120)
                or shutil.which("lua"))
         heartbeat_probe_skipped = not lua
         if lua:
-            self_test_heartbeat_probe(lua, scratch)
-            results.append("heartbeat callback cadence and genuine stall detection")
+            for mode in ("sync", "async"):
+                self_test_heartbeat_probe(lua, scratch / mode, mode)
+            results.append("bounded request scans, reply ordering and heartbeat stall detection")
         pid_file = scratch / "child.pid"
         with common.run_process([_python_executable(), "-c", fixture, str(pid_file)],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
