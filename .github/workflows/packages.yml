@@ -176,7 +176,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: mcp-reaper-reaperpkg
-          path: ${{ runner.temp }}/reaperpkg/mcp-reaper-v*.ReaperPkg*
+          path: |
+            ${{ runner.temp }}/reaperpkg/mcp-reaper-v*.ReaperPkg*
+            ${{ runner.temp }}/reaperpkg/mcp-reaper-v*.reaperpkg.json
           if-no-files-found: error
 
   native:

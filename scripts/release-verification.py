@@ -79,7 +79,7 @@ def prepare_release_assets(packages, output):
     if reaperpkg_checksum.read_text(encoding="ascii") != expected_pkg_sha:
         raise VerificationError(f"{reaperpkg.name}: incorrect ReaperPkg checksum")
     package_bridge.verify_universal_reaperpkg(
-        reaperpkg, version=version, expected_targets=TARGETS, bridge_dir=ROOT / "bridge")
+        reaperpkg, version=version, expected_targets=TARGETS, bridge_dir=ROOT / "bridge", clean=True)
     output.mkdir(parents=True, exist_ok=False)
     downloads = []
     for artifact in [*archives, reaperpkg]:

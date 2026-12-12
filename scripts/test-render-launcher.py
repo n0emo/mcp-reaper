@@ -29,6 +29,25 @@ def wait_for(predicate, seconds=8):
     raise AssertionError("Owned dummy renderer did not reach its expected condition")
 
 
+def wait_for_lock(worker, lock, platform):
+    def published():
+        if lock.is_file():
+            return lock.read_text()
+        if worker.poll() is not None:
+            raise AssertionError("Launcher exited before publishing the child lock")
+
+    try:
+        return wait_for(published)
+    except AssertionError as error:
+        log = lock.with_suffix(".log.err")
+        detail = log.read_bytes()[-2048:] if log.is_file() else b""
+        stderr = worker.stderr.read()[-2048:] if worker.poll() is not None else b""
+        raise AssertionError(
+            f"{platform} launcher {worker.args[0]} (exit {worker.returncode}): "
+            f"{error}. stderr={stderr!r}, log={detail!r}"
+        ) from error
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)
@@ -96,7 +115,7 @@ exit 18
             if variant == "publication":
                 raw = wait_for(lambda: path(".lock.tmp").read_text() if path(".lock.tmp").is_file() else None)
             else:
-                raw = wait_for(lambda: lock.read_text() if lock.is_file() else None)
+                raw = wait_for_lock(worker, lock, platform)
             assert raw.startswith(BINDING), raw
             lock_fields = dict(line.split("=", 1) for line in raw.splitlines())
             child_pid = int(lock_fields["pid"])
@@ -217,7 +236,7 @@ exit 18
             return
         worker = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            raw = wait_for(lambda: lock.read_text() if lock.is_file() else None)
+            raw = wait_for_lock(worker, lock, platform)
             assert raw.startswith(BINDING), raw
             child_pid = int(dict(line.split("=", 1) for line in raw.splitlines())["pid"])
             assert alive(child_pid) and not done.exists()
