@@ -110,6 +110,14 @@ def windows_worker_options(scratch, binary):
         return {}
     resource = scratch.with_name(scratch.name + "-resource")
     installed = prepare_worker_source(resource, binary)
+    # Opt in to the packaged native APIs with an explicitly supplied DLL.
+    # The verified probe starts the bridge itself after checking host identity.
+    bootstrap = os.environ.get("MCP_REAPER_TEST_BOOTSTRAP")
+    if bootstrap:
+        plugins = resource / "UserPlugins"
+        plugins.mkdir(exist_ok=True)
+        shutil.copyfile(bootstrap, plugins / "reaper_mcp_reaper.dll")
+        (resource / "reaper-extstate.ini").write_text("[mcp-reaper]\nautostart=0\n", encoding="ascii")
     return {"bridge_source": installed["module_dir"], "resource_path": resource}
 
 

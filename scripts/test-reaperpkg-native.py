@@ -157,7 +157,9 @@ def _assert_zero_windows_startup_spawns(trace_path: Path):
     assert spawn_counts is not None, text
     assert spawn_counts.get("capture") == 0, spawn_counts
     assert spawn_counts.get("launch") == 0, spawn_counts
-    assert spawn_counts.get("native_inventory", 0) >= 1, spawn_counts
+    # Journal scans run on deferred turns after the verified helper attaches.
+    # Check its launch here and exercise the inventory API directly below.
+    assert spawn_counts.get("native_launch", 0) >= 1, spawn_counts
 
 
 def _exercise_active_profile(reaper_exe: str, resource: Path, bridge_dir: Path, project_name: str,
@@ -182,7 +184,9 @@ def _exercise_active_profile(reaper_exe: str, resource: Path, bridge_dir: Path, 
     project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
     if os.name != "nt":
         bridge_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    trace_path = resource / "startup-trace.jsonl"
+    # Windows Lua reads environment variables through the ANSI code page.
+    # Keep tracing independent of the Unicode resource path under test.
+    trace_path = bridge_dir.with_suffix(".startup-trace.jsonl")
     env_extra = {
         "MCP_REAPER_BRIDGE_DIR": str(bridge_dir),
         "MCP_REAPER_STARTUP_TRACE": str(trace_path),

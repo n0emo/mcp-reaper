@@ -633,7 +633,7 @@ function bridge.command(store, source_directory, options)
         "The bridge-fs host creation identity is unavailable.")
     local program = assert(loadfile(source_directory .. "mcp_reaper_windows_worker.lua"))()
     local machine = target:find("aarch64", 1, true) and 43620 or 34404
-    local script = "$ErrorActionPreference='Stop'\n"
+    local script = "\239\187\191$ErrorActionPreference='Stop'\n"
         .. "$Operation='bridge-fs'\n"
         .. "$BridgeInput=" .. win.literal(store.root) .. "\n"
         .. "$BridgeFsInstance=" .. win.literal(store.instance_id) .. "\n"

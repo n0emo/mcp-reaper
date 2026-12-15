@@ -323,6 +323,7 @@ try {
         exit 0
     }
     if ($Operation -ceq 'inspect') {
+        [Console]::OutputEncoding = $encoding
         $pair = Verify-Installation
         ConvertTo-Json -Compress @{available=$true; path=$pair.path; manifest=$pair.manifest;
             build=$Version; target=$Target; protocol=$Protocol; generation=$pair.generation}

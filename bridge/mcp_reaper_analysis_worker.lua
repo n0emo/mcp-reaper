@@ -984,7 +984,8 @@ local function windows_supervisor_command(owner, yield_step)
     local path = owner and (store.worker_directory(owner.job_id) .. separator .. "worker.ps1")
         or (store.directory .. separator .. "worker-inspect.ps1")
     local machine = target:find("aarch64", 1, true) and 43620 or 34404
-    local script = "$ErrorActionPreference='Stop'\n"
+    -- Windows PowerShell 5.1 otherwise decodes -File using the ANSI code page.
+    local script = "\239\187\191$ErrorActionPreference='Stop'\n"
         .. "$Operation=" .. win.literal(owner and "run" or "inspect") .. "\n"
         .. "$BridgeInput=" .. win.literal(store.root) .. "\n"
         .. "$Job=" .. win.literal(owner and owner.job_id or "") .. "\n"

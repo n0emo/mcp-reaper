@@ -238,7 +238,7 @@ extracted archive's `bridge/`) into a chosen REAPER resource directory:
 python3 scripts/install-bridge.py install \
   --resource-dir "/path/to/REAPER/Resource" \
   --payload /path/to/extracted/bridge \
-  --version 0.2.3
+  --version 0.2.4
 
 # Optional startup integration; default is unchanged/off.
 python3 scripts/install-bridge.py install \
@@ -472,7 +472,7 @@ or a user-global location:
 python3 scripts/install-bridge.py provision-worker \
   --resource-dir "$SCRATCH_RESOURCE" --bridge-dir "$REPO/bridge" \
   --binary "$TARGET/release/mcp-reaper" --target aarch64-apple-darwin \
-  --version 0.2.3 --source-commit "$COMMIT"
+  --version 0.2.4 --source-commit "$COMMIT"
 ```
 
 The importable equivalent is `install_bridge.provision_private_worker(...)`.
@@ -608,8 +608,8 @@ Update the Cargo package version before releasing a new version. Create an
 annotated version tag on the release commit and push it:
 
 ```sh
-git tag -a v0.2.3 -F docs/releases/v0.2.3.md
-git push origin v0.2.3
+git tag -a v0.2.4 -F docs/releases/v0.2.4.md
+git push origin v0.2.4
 ```
 
 Tags matching `v*` run the six package builds, assemble and verify the universal

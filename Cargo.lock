@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-reaper"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "getrandom 0.3.4",
  "jsonschema",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-reaper-analysis"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libc",
  "mcp-reaper-artifacts",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-reaper-artifacts"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "getrandom 0.3.4",
  "jsonschema",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-reaper-transport"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libc",
  "mcp-reaper-artifacts",
@@ -588,7 +588,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "reaper_mcp_reaper"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "redox_syscall"

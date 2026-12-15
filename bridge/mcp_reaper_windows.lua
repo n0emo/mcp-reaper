@@ -184,7 +184,7 @@ function windows.capture(script)
     if not file then
         return nil, "temp script open failed (" .. tostring(path) .. "): " .. tostring(open_err)
     end
-    local written, write_err = file:write("$ProgressPreference='SilentlyContinue'\n$ErrorActionPreference='Stop'\n$self=$PSCommandPath\ntry {\n"
+    local written, write_err = file:write("\239\187\191$ProgressPreference='SilentlyContinue'\n$ErrorActionPreference='Stop'\n$self=$PSCommandPath\ntry {\n"
         .. script .. "\n} finally { Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue }\n")
     local closed, close_err = file:close()
     if not (written and closed) then

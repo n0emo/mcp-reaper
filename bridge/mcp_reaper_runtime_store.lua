@@ -184,7 +184,7 @@ private_directory(store.artifacts_directory)
 if store._trace_event then store._trace_event("store_dirs_done") end
 store.artifact_workers_directory = path_join(directory, "artifact-workers-v1")
 store.retired_generations_directory = path_join(directory, "retired-generations-v1")
-store.bridge_version = "0.2.3"
+store.bridge_version = "0.2.4"
 store.artifact_worker_protocol = 1
 -- Atomic visibility only by default. A trusted parent may install a private-file
 -- sync callback; this is never reachable from MCP input.
@@ -1173,7 +1173,24 @@ local function fast_write_bytes(filename, source, limit, mode, owner)
     if ref_.kind == "artifact_file" and extra and extra.artifact_id then
         remember_owner(extra.artifact_id, value)
     end
-    owner = fast_owner_for(ref_, value, owner)
+    local expected
+    if ref_.kind == "native_script" and value and value.unregistered == true
+        and value.instance_id == instance_id and value.session_id ~= session_id
+        and value.script_id == ref_.script_id and is_id(value.project_id) then
+        -- The old action owns its exit status. Only settle cleanup of that
+        -- exact terminal record, using the current generation for the write.
+        local bytes, _, stamp = fast_read_ref(ref_, 64 * 1024)
+        local previous = bytes and parse_json(bytes)
+        if not previous or not stamp or not previous.cleanup_pending
+            or previous.script_id ~= value.script_id or previous.session_id ~= value.session_id
+            or previous.instance_id ~= instance_id or previous.project_id ~= value.project_id
+            or previous.profile ~= value.profile or previous.state ~= value.state
+            or not (value.state == "completed" or value.state == "failed"
+                or value.state == "stopped" or value.state == "lost") then return false end
+        owner, expected = derived_owner(value.project_id), stamp.identity
+    else
+        owner = fast_owner_for(ref_, value, owner)
+    end
     if not owner then return false end
     mode = mode or "replace"
     if #source > 256 * 1024 then
@@ -1182,7 +1199,7 @@ local function fast_write_bytes(filename, source, limit, mode, owner)
     local hex = source:gsub("(.)", function(pair) return ("%02x"):format(pair:byte()) end)
     local response, failure = fast_await(client, "write_batch", {
         owner = owner,
-        entries = json.array({{ref = ref_, mode = mode, data_hex = hex}}),
+        entries = json.array({{ref = ref_, mode = mode, data_hex = hex, expected_identity = expected}}),
     }, {timeout_ms = 8000, retries = 1})
     if not response then return false, failure end
     local row = response.result and response.result.writes and response.result.writes[1]
@@ -3179,7 +3196,15 @@ function store.read_job(id, verified)
         end
         local process_gone = manifest and manifest.instance_id == owner and manifest.session_id == record.session_id
             and store.process_alive(manifest) == false
-        if process_gone and not record.render_transaction then
+        if verified and fast_client() and owner == instance_id and active[record.state]
+            and record.session_id ~= session_id and manifest and manifest.instance_id == instance_id
+            and manifest.session_id == session_id and not record.artifact_producer
+            and not record.render_transaction then
+            -- A replacement bridge cannot resume an older Lua coroutine.
+            -- An external producer may still be alive and needs its own proof.
+            persist_terminal_inference(record, "lost",
+                "The originating bridge session ended before this Lua job completed.")
+        elseif process_gone and not record.render_transaction then
             -- Concrete owner-process death is terminal evidence.
             persist_terminal_inference(record, "lost",
                 "The owning REAPER process ended before this job recorded a terminal outcome.")
