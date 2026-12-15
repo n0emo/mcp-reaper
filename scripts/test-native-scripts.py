@@ -20,8 +20,15 @@ spec = importlib.util.spec_from_file_location("runtime_test", ROOT / "scripts/te
 runtime_test = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime_test)
 
+
+
+def client(binary, spool, **options):
+    # Standalone ReaScript states use synchronous PowerShell journal I/O on Windows.
+    arguments = ("--timeout-ms", "8000") if os.name == "nt" else ()
+    return runtime_test.client(binary, spool, arguments, **options)
+
+
 start_host = runtime_test.start_host
-client = runtime_test.client
 until = runtime_test.until
 execute = runtime_test.execute
 projects = runtime_test.projects

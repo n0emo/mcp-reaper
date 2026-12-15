@@ -1368,7 +1368,14 @@ local preferences = preference_module.new({
 })
 for name, handler in pairs(preferences.handlers) do handlers[name] = handler end
 
+-- On Windows a synchronous reload otherwise launches PowerShell once for
+-- every retained receipt before the verified helper can service any reads.
+local startup_scans = {}
+local function defer_scan(scan)
+    startup_scans[#startup_scans + 1] = scan
+end
 local native_scripts = submodule("mcp_reaper_native_scripts.lua", json, check, common, {
+    defer_scan = runtime.async_available() and defer_scan or nil,
     directory = store.directory, root_directory = root_directory, source_directory = source_directory,
     instance_id = instance_id, session_id = runtime.session_id, new_id = new_id, store = store,
     target_project = target_project, selected = selected, check_target = check_target,
@@ -1510,6 +1517,9 @@ local maintenance = async.maintenance(function()
     if now >= next_sweep then
         next_sweep = now + 0.25
         runtime.observe_project_changes()
+    end
+    while #startup_scans > 0 do
+        pcall(table.remove(startup_scans, 1))
     end
     -- In degraded Windows mode, stagger native-script inventory scans away from
     -- heartbeat turns so one deferred callback never stacks two PowerShell
@@ -1802,6 +1812,7 @@ function runtime.dispatch(tool, args, target)
 end
 
 local edit_requests = submodule("mcp_reaper_edit_requests.lua", json, check, common, {
+    defer_scan = runtime.async_available() and defer_scan or nil,
     store = store, instance_id = instance_id, session_id = runtime.session_id, check_target = check_target,
     target_project = target_project, selected = selected, diagnostic = diagnostic,
     project_if_open = function(project)

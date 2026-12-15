@@ -146,7 +146,13 @@ def exercise_timeout(binary, spool, target):
         result = short.call("tools/call", {"name": "apply_edit_request", "arguments": payload})
         assert result.get("isError") and "timed out" in result["content"][0]["text"], result
     with runtime.client(binary, spool) as again:
-        original = read_request(again, target, "timed-out")
+        # A concurrent lookup can arrive before the first journal write or
+        # while the original request is still publishing its receipt.
+        def completed_receipt():
+            row = read_request(again, target, "timed-out")
+            return row if row["state"] == "completed" else None
+
+        original = runtime.until(completed_receipt)
         assert original["state"] == "completed" and original["steps"][0]["result"]["values"] == [1], original
         assert again.tool("apply_edit_request", payload) == original
         assert execute(again, target, "return reaper.GetExtState('mcp-v015-test', 'count')") == [value("string", "1")]

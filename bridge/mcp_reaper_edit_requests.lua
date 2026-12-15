@@ -501,6 +501,7 @@ function handlers.apply_edit_request(args, target, dispatch)
     return strip_internal(result)
 end
 
-pcall(function() maintain(inventory(directory)) end)
+local function startup_scan() maintain(inventory(directory)) end
+if context.defer_scan then context.defer_scan(startup_scan) else pcall(startup_scan) end
 
 return handlers

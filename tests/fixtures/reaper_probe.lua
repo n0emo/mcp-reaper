@@ -154,19 +154,27 @@ report_error(function()
         assert(#instance == 32 and instance:match("^[0-9a-f]+$"), "Missing startup bridge instance")
         local manifest_path = config.spool .. separator .. "instances" .. separator .. instance .. ".json"
         local function manifest()
-            local record = assert(read_json(manifest_path), "Missing startup bridge manifest")
+            local record = read_json(manifest_path)
+            if not record and separator == "\\" then return nil end
+            assert(record, "Missing startup bridge manifest")
             assert(record.instance_id == instance and (separator == "\\" or record.process_id == pid)
                 and #record.session_id == 32 and record.session_id:match("^[0-9a-f]+$"),
                 "The startup bridge manifest does not describe this host")
             return record
         end
-        local initial = manifest()
+        local initial = assert(manifest(), "Missing initial startup bridge manifest")
         publish("host-bridge.json", json.encode({
             nonce = config.nonce, instance_id = instance, session_id = initial.session_id, process_id = pid,
         }))
 
-        await_approval("fixture-approval.json", function(approval)
+        local function verify_fixture(approval)
             local current = manifest()
+            -- A Windows heartbeat can briefly hold the manifest exclusively.
+            -- Retry on a deferred turn within the launcher's startup deadline.
+            if not current then
+                reaper.defer(function() await_approval("fixture-approval.json", verify_fixture) end)
+                return
+            end
             assert(approval.instance_id == instance and current.session_id == initial.session_id
                 and current.process_start == initial.process_start
                 and current.process_start_kind == initial.process_start_kind
@@ -179,6 +187,7 @@ report_error(function()
                 assert(loadfile(script))(project)
             end
             publish("ready", json.encode(approval))
-        end)
+        end
+        await_approval("fixture-approval.json", verify_fixture)
     end)
 end)

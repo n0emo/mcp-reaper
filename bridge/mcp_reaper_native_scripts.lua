@@ -455,7 +455,8 @@ local function maintain(files, callbacks)
     return count, active_count, bytes
 end
 
-pcall(function() maintain(native_inventory()) end)
+local function startup_scan() maintain(native_inventory()) end
+if context.defer_scan then context.defer_scan(startup_scan) else pcall(startup_scan) end
 
 local function lookup(args, target)
     options(args, {script_id = true})
@@ -630,7 +631,7 @@ function handlers.forget_native_script(args, target)
     return {forgotten = true}
 end
 
--- Module initialization already ran maintain(native_inventory()) above.
+-- Startup maintenance runs once before the first periodic scan.
 local next_tick, next_recovery, next_retention = 0, 0, reaper.time_precise() + 60
 local function tick(skip_scans)
     if reaper.GetExtState(section, owner_key) ~= session then reaper.SetExtState(section, owner_key, session, false) end

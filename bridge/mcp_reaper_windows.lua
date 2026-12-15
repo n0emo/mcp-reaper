@@ -357,7 +357,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
 public sealed class McpWindowsFiles : IDisposable {
-    const uint Read = 0x80000000, ReadIdentity = 0x20080, ShareRead = 1;
+    const uint Read = 0x80000000, ReadIdentity = 0x20080, ShareRead = 1, ShareWrite = 2;
     const uint ListDirectory = 0x1, DeleteAccess = 0x10000, WriteAccess = 0x40000000;
     const uint Attributes = 0x02200000; // BACKUP_SEMANTICS | OPEN_REPARSE_POINT
     static readonly SecurityIdentifier User = WindowsIdentity.GetCurrent().User;
@@ -673,6 +673,22 @@ public sealed class McpWindowsFiles : IDisposable {
         return handle;
     }
 
+    // The verified helper keeps a writer on instances and its private
+    // subdirectories. Share writes only below the pinned private spool.
+    // Deny deletion on every component and keep installation pins read-only.
+    SafeFileHandle PinSpoolChild(string path, bool optional) {
+        SafeFileHandle handle;
+        if (directories.TryGetValue(path, out handle)) return handle;
+        if (!directories.ContainsKey(Path.GetDirectoryName(path)))
+            throw new IOException("Missing pinned spool parent.");
+        handle = Open(path, true, ReadIdentity | ListDirectory, ShareRead | ShareWrite, optional);
+        if (handle == null) return null;
+        try { CheckAcl(handle, true); }
+        catch { handle.Dispose(); throw; }
+        directories.Add(path, handle);
+        return handle;
+    }
+
     public string EnsurePrivateDirectory(string path, string spool, bool exclusive) {
         path = FullPath(path);
         spool = FullPath(spool);
@@ -681,6 +697,10 @@ public sealed class McpWindowsFiles : IDisposable {
             if (ancestor == null || !path.StartsWith(spool + "\\", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("The private directory escapes the spool.");
             EnsurePrivateDirectory(ancestor, spool, false);
+            if (!NewPrivateDirectory(path) && exclusive)
+                throw new IOException("The private directory name already exists.");
+            PinSpoolChild(path, false);
+            return path;
         }
         if (path.Equals(spool, StringComparison.OrdinalIgnoreCase)) {
             // Adopt a caller-created owner-only scratch root before the
@@ -881,15 +901,15 @@ public sealed class McpWindowsFiles : IDisposable {
         string path = FullPath(Path.Combine(root, relative.Replace('/', '\\')));
         if (!path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
             throw new IOException("The metadata path escapes the private spool.");
-        Pin(root, false, false, false);
+        CheckAcl(Pin(root, false, false, false), true);
         string current = root;
         string[] parts = relative.Split('/');
         for (int index = 0; index < parts.Length - 1; ++index) {
             current = Path.Combine(current, parts[index]);
-            Pin(current, false, false, false);
+            if (PinSpoolChild(current, true) == null) return "absent";
         }
         if (operation == "inventory") {
-            var directory = Pin(path, true, false, false);
+            var directory = PinSpoolChild(path, true);
             if (directory == null) return "absent";
             CheckAcl(directory, true);
             var before = Identity(directory, true);
