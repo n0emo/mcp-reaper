@@ -66,7 +66,7 @@ def exercise(mcp, reaper, scratch, ready, binary):
     mcp.send({"method": "notifications/initialized"})
     profile = legacy["associate_qualification_profile"](
         mcp, binary, fixture_paths=(ROOT / "tests/fixtures/workflow_probe.lua",),
-        spool=scratch / "bridge", profile_directory=scratch)
+        spool=scratch / "bridge", profile_directory=scratch.parent / "profile")
     track, other_track = ready["track_guid"], ready["other_track_guid"]
     source_path, alternate_path = scratch / "Fixture 440 Δ.wav", scratch / "Alternate 220.wav"
     sine(source_path, 440, 0.25)
@@ -327,14 +327,20 @@ def main():
     reaper_executable = shutil.which(args.reaper)
     if not reaper_executable:
         parser.error("REAPER is required")
-    with tempfile.TemporaryDirectory(prefix="mcp-reaper-workflows-") as directory:
-        scratch = Path(directory)
+    with tempfile.TemporaryDirectory(prefix="mcp-wf-") as directory:
+        # Installation verification briefly pins profile directories on
+        # Windows. Keep project and probe writes in a separate sibling.
+        root = Path(directory).resolve()
+        scratch = root / "work"
+        resource = root / "profile"
+        scratch.mkdir(mode=0o700)
+        resource.mkdir(mode=0o700)
         spool = scratch / "bridge"
         spool.mkdir(mode=0o700)
-        profile = legacy["prepare_profile"](scratch)
+        profile = legacy["prepare_profile"](resource)
         # Test the same verified executable and modules that a package installs.
         runtime = runpy.run_path(str(ROOT / "scripts/test-runtime.py"))
-        installed = runtime["provision_private_bridge"](scratch, binary=args.binary.resolve())
+        installed = runtime["provision_private_bridge"](resource, binary=args.binary.resolve())
         project = scratch / "MCP workflow test.rpp"
         project.write_text('<REAPER_PROJECT 0.1 "7.0" 0\n>\n', encoding="utf-8")
         env = {**os.environ, "MCP_REAPER_BRIDGE_DIR": str(spool),

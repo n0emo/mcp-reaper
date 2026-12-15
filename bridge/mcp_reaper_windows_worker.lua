@@ -75,6 +75,10 @@ function Read-Input([string]$Path, [string]$Base, [int]$Limit, [bool]$Optional =
 function Close-Inputs {
     foreach ($entry in $inputs) { $entry.Dispose() }
     $inputs.Clear()
+    # Once the verified image has started, release the installation's
+    # directory handles too. A read-only pin on the resource directory
+    # prevents REAPER from renaming its project and configuration files.
+    $files.Dispose()
     if ($installLock.held) { $installLock.mutex.ReleaseMutex(); $installLock.held = $false }
 }
 function Publish-File([string]$Name, [string]$Part, [string]$Text) {

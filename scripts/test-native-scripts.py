@@ -163,9 +163,9 @@ def persistent(mcp, project):
     """, project)
 
 
-def reload_bridge(mcp, first, instance, project, scratch):
+def reload_bridge(mcp, first, instance, project, scratch, bridge):
     loader = scratch / "reload-bridge.lua"
-    loader.write_text("dofile(" + repr(str(ROOT / "bridge/mcp_reaper_bridge.lua")) + ")\n", encoding="utf-8")
+    loader.write_text("dofile(" + repr(str(bridge / "mcp_reaper_bridge.lua")) + ")\n", encoding="utf-8")
     execute(mcp, project, """
         local command = reaper.AddRemoveReaScript(true, 0, args[1], true)
         assert(command > 0)
@@ -181,15 +181,15 @@ def reload_bridge(mcp, first, instance, project, scratch):
     return {**instance, "project_id": projects(mcp, instance)[0]["project_id"]}
 
 
-def exercise_reload(mcp, first, instance, project, script, scratch):
-    project = reload_bridge(mcp, first, instance, project, scratch)
+def exercise_reload(mcp, first, instance, project, script, scratch, bridge):
+    project = reload_bridge(mcp, first, instance, project, scratch, bridge)
     stopped = until(lambda: status(mcp, script, instance, "stopped"))
     assert stopped["session_id"] == script["session_id"] and "bridge session ended" in stopped["error"], stopped
     assert until(lambda: command_absent(mcp, instance, script))
     return project
 
 
-def exercise(binary, reaper, spool, process, scratch):
+def exercise(binary, reaper, spool, process, scratch, bridge):
     with client(binary, spool) as mcp:
         first = until(lambda: only_instance(mcp))
         instance = {"instance_id": first["instance_id"]}
@@ -231,10 +231,11 @@ def exercise(binary, reaper, spool, process, scratch):
             "forgotten": True}
         mcp.tool("get_native_script", {"target": project, "script_id": script["script_id"]}, error=True)
         exercise_errors(mcp, project, scratch)
-        project = exercise_reload(mcp, first, instance, project, other, scratch)
+        project = exercise_reload(mcp, first, instance, project, other, scratch, bridge)
 
         overdue = persistent(mcp, project)
-        with start_host(reaper, scratch / "second", spool):
+        with start_host(reaper, scratch / "second", spool,
+                        **runtime_test.windows_worker_options(scratch / "second", binary)):
             second = until(lambda: only_instance(mcp, {instance["instance_id"]}))
             second_target = {"instance_id": second["instance_id"]}
             process.kill()
@@ -396,10 +397,17 @@ def cleanup_observed(host, marker, timeout):
 
 
 def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
+    if os.name == "nt":
+        # Leave space for the session, script id and temporary journal suffix.
+        scratch = scratch.parents[1] / uuid.uuid4().hex[:8]
     profile = scratch / "composition"
     profile.mkdir(mode=0o700, parents=True)
-    (profile / "reaper.ini").write_bytes(seed_ini)
-    common.seed_private_au_bridge_caches(profile)
+    options = runtime_test.windows_worker_options(profile, binary)
+    resource = options.get("resource_path", profile)
+    if os.name == "nt":
+        common.prepare_profile(resource, skip_resource_install=True)
+    (resource / "reaper.ini").write_bytes(seed_ini)
+    common.seed_private_au_bridge_caches(resource)
     (profile / "composition.rpp").write_bytes(SEEDED_PROJECT)
     spool, output, wrapper = (scratch / name for name in ("bridge", "result.json", "composition.lua"))
 
@@ -410,7 +418,7 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
     result = {"mode": route, "state": "failed", "action_context": "unavailable", "cleanup": "not_started",
               "normalized": None, "profile": None, "evidence": evidence}
     try:
-        with (runtime_test.launch_host(reaper, profile, spool, reuse_profile=True, startup_timeout=90) as host,
+        with (runtime_test.launch_host(reaper, profile, spool, reuse_profile=True, startup_timeout=90, **options) as host,
               ExitStack() as connection):
             mcp = connection.enter_context(client(binary, spool, startup_deadline=host.startup_deadline))
             first, project = runtime_test.verified_mcp_target(mcp, host)
@@ -418,7 +426,7 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
             evidence["original_session"] = first["session_id"]
             result["profile"] = common.associate_qualification_profile(
                 mcp, binary, target=instance, fixture_paths=(COMPOSITION, COMPOSITION_MODULE),
-                spool=spool, profile_directory=profile)
+                spool=spool, profile_directory=resource)
             evidence["before"] = independent_snapshot(mcp, project)
             if scenario == "cancel" and route == "standalone" and execute(
                     mcp, project, "return type(reaper.set_action_options) == 'function'")["values"] != [
@@ -463,7 +471,8 @@ def capture_route(binary, reaper, scratch, scenario, route, seed_ini):
                         Path(first["spool_directory"]) / "jobs" / (action["job_id"] + ".json"))
             else:
                 if scenario == "reload":
-                    project = reload_bridge(mcp, first, instance, project, scratch)
+                    project = reload_bridge(mcp, first, instance, project, scratch,
+                                            options.get("bridge_source", ROOT / "bridge"))
                     evidence["new_session"] = only_instance(mcp)["session_id"]
                     evidence["after_reload"] = independent_snapshot(mcp, project, command)
                 if scenario == "cancel":
@@ -737,12 +746,13 @@ def main():
     if reaper is None or not binary.is_file():
         parser.exit(2, "Build mcp-reaper and supply the REAPER executable before running this test.\n")
 
-    with tempfile.TemporaryDirectory(prefix="mcp-reaper-native-scripts-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="mcp-ns-") as temporary:
         scratch = Path(temporary)
         exercise_composition(binary, reaper, scratch / "paired")
         spool = scratch / "bridge"
-        with start_host(reaper, scratch / "first", spool) as (process, _):
-            exercise(binary, reaper, spool, process, scratch)
+        options = runtime_test.windows_worker_options(scratch / "first", binary)
+        with start_host(reaper, scratch / "first", spool, **options) as (process, _):
+            exercise(binary, reaper, spool, process, scratch, options.get("bridge_source", ROOT / "bridge"))
     print("REAPER native script integration passed for identity, callbacks, stop, and journal recovery.")
 
 

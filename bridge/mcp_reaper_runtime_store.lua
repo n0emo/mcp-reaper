@@ -937,8 +937,11 @@ local function fast_directory_ref(filename, owner, mode)
                 return {kind = "worker_dir", job_id = rest},
                     owner or derived_owner(job)
             end
-        elseif rest == "" and first:match("^mcp%-render%-[0-9a-f]+%.transaction$") then
-            return {direct = true, exclusive = mode == "create_new"}
+        elseif rest == "" and mode == "create_new" then
+            local token = first:match("^(mcp%-render%-[0-9a-f]+)%.transaction$")
+            if token and #token == 43 then
+                return {kind = "render_dir", token = token}, owner_from_record(owner)
+            end
         end
     end
     local inventory_root = path_join(root, "inventory")
@@ -1235,7 +1238,8 @@ function fast_inventory(filename, limit)
     if not response then return "unreadable" end
     local row = response.result and response.result.reads and response.result.reads[1]
     if type(row) ~= "table" then return "unreadable" end
-    if row.status == "absent" then return "absent" end
+    -- Match parse_inventory_lines for journals not yet created by a first write.
+    if row.status == "absent" then return "absent", {} end
     if row.status ~= "ok" or not json.is_array(row.entries) then return "unreadable" end
     local entries = {}
     for _, entry in ipairs(row.entries) do

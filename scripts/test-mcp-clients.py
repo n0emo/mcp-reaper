@@ -192,7 +192,12 @@ class SyntheticBridge:
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def start(self):
-        self.spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "nt":
+            # Python's 0700 directory also grants Administrators access.
+            installer = load_runtime()._module(ROOT / "scripts/install-bridge.py", "sdk_installer")
+            installer._windows_filesystem().mkdir_private(self.spool)
+        else:
+            self.spool.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.thread.start()
 
     def close(self):

@@ -988,6 +988,25 @@ fn mailbox_round_trip_replay_identity_tick_drain_and_latency() {
         }),
     );
     assert_eq!(ensured["created"], false);
+    let render = json!({
+        "mode": "create_new",
+        "ref": {"kind": "render_dir", "token": format!("mcp-render-{SESSION}")},
+        "owner": harness.owner(),
+    });
+    for (field, invalid) in [
+        ("/ref/token", json!("mcp-render-../jobs")),
+        ("/owner/session_id", json!(SESSION_B)),
+        ("/mode", json!("ensure")),
+    ] {
+        let mut bad = render.clone();
+        *bad.pointer_mut(field).unwrap() = invalid;
+        assert_ne!(harness.exchange("reserve_dir", bad)["status"], "applied");
+    }
+    assert_eq!(harness.call("reserve_dir", render.clone())["created"], true);
+    assert_eq!(
+        harness.exchange("reserve_dir", render)["status"],
+        "contested"
+    );
     let payload = harness.call(
         "write_batch",
         json!({

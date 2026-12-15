@@ -20,9 +20,9 @@ spec.loader.exec_module(runtime)
 
 
 @contextmanager
-def diagnostic_host(reaper, scratch, spool, plugins):
+def diagnostic_host(reaper, scratch, spool, plugins, **options):
     try:
-        with runtime.start_host(reaper, scratch, spool, plugins) as host:
+        with runtime.start_host(reaper, scratch, spool, plugins, **options) as host:
             yield host
     except Exception:
         for pattern in ("**/*.log", "**/callback-observations/*.json", "**/native-scripts/*.json"):
@@ -354,7 +354,7 @@ def exercise_actions(mcp, target, track, scratch, expected_providers):
         print("Media Explorer dispatch native qualification skipped. js_ReaScriptAPI unavailable.")
 
 
-def exercise_reload(mcp, target, first, scratch, grouped, completed, spool):
+def exercise_reload(mcp, target, first, scratch, grouped, completed, spool, bridge):
     path = spool / "instances" / first["instance_id"] / "edit-requests" / "edit-interrupted.started.json"
     interruption = request(target, "interrupted", step("execute_lua", source="error('must never replay')"))
     path.write_text(json.dumps({
@@ -362,7 +362,7 @@ def exercise_reload(mcp, target, first, scratch, grouped, completed, spool):
         "target": target, "arguments": {"steps": interruption["steps"]}, "external_effects": ["unclassified"],
     }), encoding="utf-8")
     loader = scratch / "reload-bridge.lua"
-    loader.write_text("dofile(" + repr(str(ROOT / "bridge/mcp_reaper_bridge.lua")) + ")\n", encoding="utf-8")
+    loader.write_text("dofile(" + repr(str(bridge / "mcp_reaper_bridge.lua")) + ")\n", encoding="utf-8")
     execute(mcp, target, """
         local command = reaper.AddRemoveReaScript(true, 0, args[1], true)
         assert(command > 0)
@@ -403,7 +403,8 @@ def main():
                 expected_providers.add("reaimgui")
             if plugin.name.startswith("reaper_js_ReaScriptAPI"):
                 expected_providers.add("js_reascriptapi")
-        with diagnostic_host(reaper, scratch / "first", spool, args.user_plugin) as (_, track):
+        options = runtime.windows_worker_options(scratch / "first", binary)
+        with diagnostic_host(reaper, scratch / "first", spool, args.user_plugin, **options) as (_, track):
             # Provider-backed UI initialization can take longer on cold CI hosts.
             with runtime.client(binary, spool, ("--timeout-ms", "30000")) as mcp:
                 first = runtime.until(lambda: runtime.only_instance(mcp))
@@ -414,7 +415,8 @@ def main():
                 exercise_timeout(binary, spool, target)
                 exercise_adapters(mcp, target, track, scratch, expected_providers, first)
                 exercise_actions(mcp, target, track, scratch, expected_providers)
-                exercise_reload(mcp, target, first, scratch, grouped, completed, spool)
+                exercise_reload(mcp, target, first, scratch, grouped, completed, spool,
+                                options.get("bridge_source", ROOT / "bridge"))
     print("Verified journaled edit recovery, grouped undo, native sample buffers and section-specific MIDI actions.")
 
 

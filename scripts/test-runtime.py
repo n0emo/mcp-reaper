@@ -104,6 +104,15 @@ def provision_private_bridge(resource, *, binary, bridge_dir=None, version=None,
                                  source_root=source_root)
 
 
+def windows_worker_options(scratch, binary):
+    """Run Windows job and journal tests with the packaged filesystem helper."""
+    if os.name != "nt":
+        return {}
+    resource = scratch.with_name(scratch.name + "-resource")
+    installed = prepare_worker_source(resource, binary)
+    return {"bridge_source": installed["module_dir"], "resource_path": resource}
+
+
 def until(check, timeout=common.WAIT_SECONDS):
     start = time.monotonic()
     while time.monotonic() - start < timeout:
@@ -383,7 +392,7 @@ def verify_startup(scratch, resource, profile, project, spool, process, nonce, p
 @contextmanager
 def launch_host(reaper, scratch, spool, user_plugins=(), *, preserve_profile=False, reuse_profile=False,
                 fixtures=(), env_extra=None, grace_seconds=2.0, phase_log=None,
-                startup_timeout=common.WAIT_SECONDS, resource_path=None, startup_lua=None,
+                startup_timeout=common.STARTUP_WAIT_SECONDS, resource_path=None, startup_lua=None,
                 bridge_source=None, registration_cleanup=None):
     """Launch a disposable REAPER inside a private profile and own its process group.
 
@@ -566,7 +575,9 @@ def exercise_values(mcp, project):
         local table_value = {[true] = 'bool key', [5] = 'integer key'}
         table_value.self = table_value
         table_value[table_value] = 'table key'
-        return math.maxinteger, nil, math.mininteger, 'A\\0\\255Z', -0.0, math.huge,
+        -- Some Windows hosts fold the literal -0.0 to positive zero.
+        local negative_zero = string.unpack(">d", string.char(128,0,0,0,0,0,0,0))
+        return math.maxinteger, nil, math.mininteger, 'A\\0\\255Z', negative_zero, math.huge,
             -math.huge, 0/0, table_value, table_value, function(x) return x + 3 end,
             coroutine.create(function() coroutine.yield(8) end), reaper.new_array(5)
     """
@@ -705,7 +716,8 @@ def exercise_jobs(binary, spool, project):
         resumed = job_status(reconnected, project, identifier, "running")
         assert resumed and resumed["progress"] == 0.25 and "next client" in resumed["log"], resumed
         requested = reconnected.tool("cancel_job", {"target": project, "job_id": identifier})["job"]
-        assert requested["state"] == "cancelling", requested
+        # Asynchronous journal publication can finish before the reply.
+        assert requested["state"] in ("cancelling", "cancelled"), requested
         cancelled = until(lambda: job_status(reconnected, project, identifier, "cancelled"))
         assert not cancelled.get("cleanup_error"), cancelled
         assert cancelled["log"].endswith("registered finalizer\nresource finalizer\n"), cancelled
@@ -794,7 +806,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-runtime-") as temporary:
         scratch = Path(temporary)
         spool = scratch / "bridge"
-        with launch_host(reaper, scratch / "first", spool) as first_host:
+        with launch_host(reaper, scratch / "first", spool,
+                         **windows_worker_options(scratch / "first", binary)) as first_host:
             with client(binary, spool) as mcp:
                 first, startup_project = verified_mcp_target(mcp, first_host)
                 project = exercise_identity(mcp, first, first_host.ready)
@@ -803,7 +816,8 @@ def main():
                 exercise_resources(mcp, project, first_host.ready)
                 old_handle, = execute(mcp, project, "return function() return 'old session' end")["values"]
             lost = exercise_jobs(binary, spool, project)
-            with launch_host(reaper, scratch / "second", spool) as second_host:
+            with launch_host(reaper, scratch / "second", spool,
+                             **windows_worker_options(scratch / "second", binary)) as second_host:
                 with client(binary, spool) as mcp:
                     second, _ = verified_mcp_target(mcp, second_host)
                     second_target = {"instance_id": second["instance_id"]}

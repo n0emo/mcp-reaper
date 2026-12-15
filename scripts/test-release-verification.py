@@ -45,7 +45,7 @@ def workflow_step(name, *, checkout, env):
         WORKFLOW, re.M | re.S,
     )
     assert step, name
-    return subprocess.run(["bash", "-e", "-c", dedent(step[1])], cwd=checkout, env=env,
+    return subprocess.run([shutil.which("bash"), "-e", "-c", dedent(step[1])], cwd=checkout, env=env,
                           capture_output=True, text=True, timeout=60)
 
 

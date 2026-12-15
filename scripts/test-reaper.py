@@ -1779,9 +1779,19 @@ class Mcp:
 
 def wait_for_file(path, reaper, *, timeout=STARTUP_WAIT_SECONDS):
     deadline = time.monotonic() + timeout
+    retry_until = None
     while time.monotonic() < deadline:
-        if path.exists():
+        try:
             return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            # A Windows rename can be visible just before the producer
+            # releases its handle. CRT opens may report only EACCES.
+            if retry_until is None:
+                retry_until = time.monotonic() + 0.5
+            if os.name != "nt" or time.monotonic() >= retry_until:
+                raise
         if reaper.poll() is not None:
             raise RuntimeError(f"REAPER exited with status {reaper.returncode}")
         time.sleep(0.02)

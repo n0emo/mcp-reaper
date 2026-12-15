@@ -660,6 +660,7 @@ local function tick(timing)
 end
 
 local sync_bootstrapped = false
+local helper_start_deadline
 
 local function flush_startup_trace()
     if not startup_trace_events or startup_trace_flushed then return end
@@ -726,10 +727,16 @@ local function poll()
     end
     if runtime.async_available() then
         runtime.step_client()
-        tick(timing)
-        local queue = scheduler()
-        queue:drive(max_resume_per_turn)
-        if not queue:full() then poll_request(claim_request, timing) end
+        -- During startup the helper may already hold the spool handles before
+        -- its mailbox is ready. Let it attach before a fallback journal scan
+        -- can race it. Bound the grace period if the supervisor never starts.
+        helper_start_deadline = helper_start_deadline or reaper.time_precise() + 2
+        if runtime.bridge_mode() ~= "starting" or reaper.time_precise() >= helper_start_deadline then
+            tick(timing)
+            local queue = scheduler()
+            queue:drive(max_resume_per_turn)
+            if not queue:full() then poll_request(claim_request, timing) end
+        end
     else
         if request_scheduler and request_scheduler:pending_count() > 0 then
             request_scheduler:fail_all("The verified bridge-fs fast mode became unavailable; "

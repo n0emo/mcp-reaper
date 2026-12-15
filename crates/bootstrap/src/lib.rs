@@ -1252,7 +1252,7 @@ mod tests {
             1
         );
 
-        let mut buf = [0i8; 128];
+        let mut buf = [0 as std::ffi::c_char; 128];
         let mut args = [buf.as_mut_ptr().cast(), buf.len() as *mut std::ffi::c_void];
         let ok = super::vararg_extension_info(args.as_mut_ptr(), args.len() as std::ffi::c_int);
         assert_eq!(ok as usize, 1);
@@ -1266,7 +1266,7 @@ mod tests {
         assert!(super::vararg_extension_info(args.as_mut_ptr(), 1).is_null());
 
         // Truncates cleanly at a UTF-8 character boundary.
-        let mut small = [0i8; 5];
+        let mut small = [0 as std::ffi::c_char; 5];
         super::write_c_out(small.as_mut_ptr(), 5, "abcé");
         let small_text = unsafe { std::ffi::CStr::from_ptr(small.as_ptr()) }
             .to_str()
@@ -1274,7 +1274,7 @@ mod tests {
         assert_eq!(small_text, "abc");
 
         // ProcessIdentity vararg behaves consistently with platform.
-        let mut id_buf = [0i8; 256];
+        let mut id_buf = [0 as std::ffi::c_char; 256];
         let self_arg = c"self";
         let mut id_args = [
             self_arg.as_ptr().cast_mut().cast(),
@@ -1299,7 +1299,7 @@ mod tests {
 
         // ScopedInventory vararg validates buffer sizing and platform behavior.
         assert!(super::vararg_scoped_inventory(id_args.as_mut_ptr(), 4).is_null());
-        let mut inv_buf = [0i8; 64];
+        let mut inv_buf = [0 as std::ffi::c_char; 64];
         let root_arg = c"C:\\nonexistent\\spool";
         let rel_arg = c"instances";
         let mut inv_args = [

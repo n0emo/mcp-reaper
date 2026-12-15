@@ -362,13 +362,17 @@ records are unchanged.
 {"mode":"create_new|ensure",
  "ref":{"kind":"tree","tree":"artifact-requests-v1"} |
        {"kind":"artifact_dir","artifact_id":"art1_..."} |
-       {"kind":"worker_dir","job_id":"..."},
+       {"kind":"worker_dir","job_id":"..."} |
+       {"kind":"render_dir","token":"mcp-render-..."},
  "owner":{...}}
 ```
 
 Creates a private current-user/SYSTEM directory through the held parent handle
 and returns `{"status":"applied","created":true|false,"identity":"bfs1:..."}`.
-`tree` supports `ensure` only. `artifact_dir` and `worker_dir` require the
+`tree` supports `ensure` only. `render_dir` requires `create_new`, a current
+owner and a token of `mcp-render-` followed by 32 lowercase hexadecimal digits.
+It reserves `<token>.transaction` in the current instance directory.
+`artifact_dir` and `worker_dir` require the
 exact `owner`; the worker job must equal `owner.job_id`. `create_new` on an
 existing directory returns `contested` with `code=already_exists` and leaves it
 untouched, so artifact staging reservation remains exclusive. `ensure` opens a

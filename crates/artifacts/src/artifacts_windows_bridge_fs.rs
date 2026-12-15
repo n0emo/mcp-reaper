@@ -1823,6 +1823,39 @@ impl Service {
                     "identity": identity(&stamp),
                 }))
             }
+            "render_dir" => {
+                // Use the generation's existing directory handle. Opening a
+                // second read-only chain conflicts with our live writer.
+                if mode != "create_new" || reference.len() != 2 {
+                    return Err(BridgeFsError::usage(
+                        "Invalid render directory reservation.",
+                    ));
+                }
+                let token = reference
+                    .get("token")
+                    .and_then(Value::as_str)
+                    .filter(|s| s.strip_prefix("mcp-render-").is_some_and(valid_hex32))
+                    .ok_or_else(|| BridgeFsError::usage("Invalid render worker token."))?;
+                self.parse_owner(
+                    request
+                        .get("owner")
+                        .ok_or_else(|| BridgeFsError::usage("owner is required."))?,
+                )?;
+                let name = format!("{token}.transaction");
+                let directory = match create_child_directory_new(&self.instance, &name, true) {
+                    Ok(directory) => directory,
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        return Ok(json!({
+                            "status": "contested",
+                            "error": {"code": "already_exists", "message": "Directory already exists."}
+                        }));
+                    }
+                    Err(error) => return Err(map_io(error)),
+                };
+                sync_directory(&self.instance).map_err(map_artifact)?;
+                let stamp = directory.stamp().map_err(map_artifact)?;
+                Ok(json!({"status": "applied", "created": true, "identity": identity(&stamp)}))
+            }
             "artifact_dir" | "worker_dir" => {
                 for key in reference.keys() {
                     if !matches!(key.as_str(), "kind" | "artifact_id" | "job_id") {

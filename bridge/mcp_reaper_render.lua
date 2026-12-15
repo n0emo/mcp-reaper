@@ -396,6 +396,15 @@ local function worker_script(executable, ini, resources, profile, snapshot, stag
 if ($args.Count -ne 0) { exit 1 }
 $ErrorActionPreference = 'Stop'
 $binding = $binding.Replace("`r`n", "`n")
+function Get-RenderDigest([string]$path) {
+    # REAPER can inherit a restricted PSModulePath without Get-FileHash.
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
 function Publish-Record($path, $body) {
     $stream = [IO.File]::Open(($path + ".tmp"), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
     try {
@@ -468,12 +477,12 @@ try {
             foreach ($relative in $lines) {
                 $stagedFile = Join-Path $stage $relative
                 if (-not (Test-Path -LiteralPath $stagedFile -PathType Leaf)) { $code = 1; break }
-                $digests += (Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256).Hash.ToLowerInvariant()
+                $digests += Get-RenderDigest $stagedFile
             }
         }
         if ($code -ne 0) { $digests = @() }
     } elseif ($code -eq 0) {
-        $digest = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash.ToLowerInvariant()
+        $digest = Get-RenderDigest $stage
     }
 } catch {
     $failure = $_
@@ -484,7 +493,7 @@ try {
         try { if (-not $process.HasExited) { $process.Kill() } } catch {}
         try { $exited = $process.WaitForExit(3000) } catch {}
     }
-    try { $failure | Out-File -LiteralPath ($log + ".err") -Append } catch {}
+    try { [IO.File]::AppendAllText($log + ".err", $failure.ToString() + "`n", [Text.Encoding]::UTF8) } catch {}
 }
 if ($launchAttempted -and (-not $exited -or -not $lockPublished)) { exit 1 }
 if ($profileCreated) {
@@ -967,7 +976,7 @@ function tools.start_render(project, args)
             end
             if not owner_exists() then os.remove(render_owner_path(token)) end
         end)
-        check(runtime.store.exclusive_directory(transaction), "Could not create the private render transaction directory.")
+        check(runtime.store.exclusive_directory(transaction, owner), "Could not create the private render transaction directory.")
         transaction_created = true
         local relative = json.array()
         for index, row in ipairs(plan) do relative[index] = row.relative end

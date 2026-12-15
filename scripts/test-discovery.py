@@ -324,7 +324,8 @@ def exercise(mcp, profile, scratch, loaded_plugins, real_help, baselines, captur
     assert added["added"]["extensions"] == 1, added
     unknown, = mcp.tool("search_extensions", {"query": unknown_plugin.name})["entries"]
     assert unknown["installed"] and not unknown["available"] and unknown["version"] is None, unknown
-    assert unknown["evidence"] == [f"file:{unknown_plugin}"], unknown
+    evidence, = unknown["evidence"]
+    assert evidence.startswith("file:") and Path(evidence[5:]).resolve(strict=True) == unknown_plugin.resolve(strict=True), unknown
     assert mcp.tool("search_extensions", {"query": unknown_plugin.name, "available": True})["total"] == 0
     installed_only = provider(mcp.tool("get_api_qualification_profile", {}), unknown["id"])
     assert installed_only["availability"] == "installed_only" and installed_only["qualification"] == "unverified", installed_only
@@ -452,8 +453,10 @@ def main():
     recognized = {"sws": "reaper_sws", "reaimgui": "reaper_imgui", "js_reascriptapi": "reaper_js_reascriptapi"}
     loaded_plugins = {key for key, prefix in recognized.items() if any(p.name.lower().startswith(prefix) for p in plugins)}
     with tempfile.TemporaryDirectory(prefix="mcp-reaper-discovery-") as path:
-        scratch = Path(path)
+        scratch = Path(path).resolve()
         profile, spool = scratch / "profile", scratch / "bridge"
+        # Exercise the manual Lua installation, including PowerShell inventory scans.
+        scan_args = ("--timeout-ms", "8000") if os.name == "nt" else ()
         baselines = []
         previous_instances = set()
         passed = False
@@ -468,11 +471,11 @@ def main():
 
         try:
             with runtime_test.start_host(reaper, profile, spool, plugins):
-                with runtime_test.client(binary, spool) as mcp:
+                with runtime_test.client(binary, spool, scan_args) as mcp:
                     instance_id, revision, manifest = exercise(
                         mcp, profile, scratch, loaded_plugins, args.help_path, baselines, capture)
                     previous_instances.add(instance_id)
-                with runtime_test.client(binary, spool) as mcp:
+                with runtime_test.client(binary, spool, scan_args) as mcp:
                     recorded = exercise_history(mcp, revision)
                     assert_unchanged(mcp, revision)
                     if sys.platform == "darwin":
@@ -484,7 +487,7 @@ def main():
                             exercise_recovery_fallback(binary, spool, target)
             if sys.platform != "darwin":
                 with (runtime_test.start_host(reaper, profile, spool, plugins, reuse_profile=True),
-                      runtime_test.client(binary, spool) as mcp):
+                      runtime_test.client(binary, spool, scan_args) as mcp):
                     restarted = runtime_test.until(lambda: runtime_test.only_instance(mcp, previous_instances))
                     previous_instances.add(restarted["instance_id"])
                     target = {"instance_id": restarted["instance_id"]}
