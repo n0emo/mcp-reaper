@@ -786,7 +786,9 @@ def exercise_jobs(binary, spool, project):
         execute(reconnected, short_project, "reaper.Main_OnCommand(40860, 0)")
         closed = until(lambda: job_status(reconnected, short_project, closed_id, "failed"))
         assert "tab closed" in closed["error"] and closed["log"] == "closed\n", closed
-        lost = launch_job(reconnected, project, "mcp.sleep(30, 0.5)")
+        # A cold second host can take longer than 30 seconds to register.
+        # Only terminating the first host should end the recovery fixture.
+        lost = launch_job(reconnected, project, "while true do mcp.sleep(30, 0.5) end")
         assert until(lambda: job_status(reconnected, project, lost, "running"))
         return lost
 
@@ -826,6 +828,7 @@ def main():
                     second_tracks = mcp.tool("inspect_tracks", {"target": second_target})["tracks"]
                     assert [row["track_guid"] for row in second_tracks] == [second_host.ready], second_tracks
                     assert mcp.tool("get_project_name", {"target": project})["name"] == "first.rpp"
+                    assert job_status(mcp, project, lost, "running")
                     first_host.process.kill()
                     first_host.process.wait(timeout=5)
                     recovered = mcp.tool("get_job", {"target": second_target, "job_id": lost})["job"]
