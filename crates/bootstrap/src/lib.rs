@@ -11,8 +11,12 @@
 //! The MCP server, bridge protocol and worker verification are unchanged; the
 //! extension never executes the server binary itself.
 
+mod trace;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod windows;
+
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 const REAPER_PLUGIN_VERSION: c_int = 0x20E;
@@ -194,7 +198,7 @@ fn ensure_executable(path: &std::path::Path) -> Result<bool, String> {
 }
 
 #[cfg(unix)]
-fn strip_group_other_write(path: &std::path::Path) {
+fn strip_group_other_write(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return;
@@ -209,16 +213,42 @@ fn strip_group_other_write(path: &std::path::Path) {
 }
 
 #[cfg(not(unix))]
-fn strip_group_other_write(_path: &std::path::Path) {}
-
-#[cfg(not(unix))]
-fn ensure_executable(path: &std::path::Path) -> Result<bool, String> {
+fn ensure_executable(path: &Path) -> Result<bool, String> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
     if !metadata.file_type().is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
     Ok(false)
+}
+
+fn needs_first_install_prepare(directory: &Path) -> bool {
+    let bin = directory.join("bin");
+    #[cfg(windows)]
+    {
+        std::fs::symlink_metadata(bin.join(STAGED_EXECUTABLE)).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let executable = bin.join(EXECUTABLE);
+        let Ok(metadata) = std::fs::symlink_metadata(&executable) else {
+            return true;
+        };
+        if !metadata.file_type().is_file() {
+            return true;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = metadata.permissions().mode() & 0o777;
+            let wanted = (mode & !0o022) | 0o100 | ((mode & 0o044) >> 2);
+            return wanted != mode;
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
 }
 
 fn run_script(name: &str, keep_registered: bool) -> bool {
@@ -291,15 +321,18 @@ fn prepare_executable() -> bool {
     let scripts = resource.join("Scripts");
     let directory = scripts.join("mcp-reaper");
     let bin = directory.join("bin");
-    strip_group_other_write(&scripts);
-    strip_group_other_write(&directory);
-    strip_group_other_write(&bin);
-    strip_group_other_write(&directory.join("artifact-worker.json"));
-    if let Ok(entries) = std::fs::read_dir(&directory) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("lua") {
-                strip_group_other_write(&path);
+    #[cfg(unix)]
+    {
+        strip_group_other_write(&scripts);
+        strip_group_other_write(&directory);
+        strip_group_other_write(&bin);
+        strip_group_other_write(&directory.join("artifact-worker.json"));
+        if let Ok(entries) = std::fs::read_dir(&directory) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("lua") {
+                    strip_group_other_write(&path);
+                }
             }
         }
     }
@@ -331,18 +364,40 @@ fn start_bridge() {
 }
 
 extern "C" fn startup_timer() {
-    if STARTED.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    if let Some(register) = api!(REGISTER, RegisterFn) {
-        if TIMER_REGISTERED.swap(false, Ordering::AcqRel) {
-            // SAFETY: unregisters the same callback registered below.
-            unsafe { register(c"-timer".as_ptr(), startup_timer as *mut c_void) };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        trace::record("startup_timer_enter", None);
+        if STARTED.swap(true, Ordering::AcqRel) {
+            trace::flush();
+            return;
         }
-    }
-    if prepare_executable() && autostart_enabled() {
-        start_bridge();
-    }
+        if let Some(register) = api!(REGISTER, RegisterFn) {
+            if TIMER_REGISTERED.swap(false, Ordering::AcqRel) {
+                // SAFETY: unregisters the same callback registered below.
+                unsafe { register(c"-timer".as_ptr(), startup_timer as *mut c_void) };
+            }
+        }
+        let auto = autostart_enabled();
+        let should_prepare = auto
+            || install_directory()
+                .as_deref()
+                .is_some_and(needs_first_install_prepare);
+        let prepared = if should_prepare {
+            trace::record("prepare_start", None);
+            let ok = prepare_executable();
+            trace::record("prepare_done", Some(if ok { "ok" } else { "failed" }));
+            ok
+        } else {
+            trace::record("prepare_skipped", Some("autostart=off"));
+            false
+        };
+        if prepared && auto {
+            trace::record("start_bridge_start", None);
+            start_bridge();
+            trace::record("start_bridge_done", None);
+        }
+        trace::record("startup_timer_exit", None);
+        trace::flush();
+    }));
 }
 
 #[repr(C)]
@@ -379,7 +434,8 @@ fn dispatch_command(command: c_int) -> bool {
 }
 
 extern "C" fn hook_command(command: c_int, _flag: c_int) -> bool {
-    dispatch_command(command)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch_command(command)))
+        .unwrap_or(false)
 }
 
 extern "C" fn hook_command2(
@@ -390,20 +446,26 @@ extern "C" fn hook_command2(
     _relmode: c_int,
     _hwnd: *mut c_void,
 ) -> bool {
-    // Actions are registered in the Main section (`unique_id == 0`).
-    // SAFETY: when non-null, REAPER passes a valid `KbdSectionInfo` whose first field is `unique_id`.
-    if !sec.is_null() && unsafe { (*sec).unique_id } != 0 {
-        return false;
-    }
-    dispatch_command(command)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Actions are registered in the Main section (`unique_id == 0`).
+        // SAFETY: when non-null, REAPER passes a valid `KbdSectionInfo` whose first field is `unique_id`.
+        if !sec.is_null() && unsafe { (*sec).unique_id } != 0 {
+            return false;
+        }
+        dispatch_command(command)
+    }))
+    .unwrap_or(false)
 }
 
 extern "C" fn toggle_state(command: c_int) -> c_int {
-    if command > 0 && command == TOGGLE_AUTOSTART_COMMAND.load(Ordering::Relaxed) {
-        autostart_enabled() as c_int
-    } else {
-        -1
-    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if command > 0 && command == TOGGLE_AUTOSTART_COMMAND.load(Ordering::Relaxed) {
+            autostart_enabled() as c_int
+        } else {
+            -1
+        }
+    }))
+    .unwrap_or(-1)
 }
 
 fn register_action(register: RegisterFn, action: &'static StaticAction) -> c_int {
@@ -443,6 +505,492 @@ fn load_api(info: &ReaperPluginInfo) {
     load(&SHOW_CONSOLE_MSG, c"ShowConsoleMsg");
 }
 
+fn write_c_out(buf: *mut c_char, buf_sz: c_int, text: &str) {
+    if buf.is_null() || buf_sz <= 0 {
+        return;
+    }
+    let cap = (buf_sz as usize).saturating_sub(1);
+    let mut end = text.len().min(cap);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    // SAFETY: `buf` is valid for at least `buf_sz` writable bytes.
+    unsafe {
+        if end > 0 {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), buf.cast::<u8>(), end);
+        }
+        *buf.add(end) = 0;
+    }
+}
+
+#[cfg(windows)]
+fn read_c_in<'a>(ptr: *const c_char) -> Option<&'a str> {
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: caller provides a NUL-terminated C string pointer.
+    unsafe { CStr::from_ptr(ptr) }.to_str().ok()
+}
+
+/// # Safety
+///
+/// `arglist` must point to at least `needed` elements when non-null and `numparms >= needed`.
+unsafe fn vararg_slice<'a>(
+    arglist: *mut *mut c_void,
+    numparms: c_int,
+    needed: usize,
+) -> Option<&'a [*mut c_void]> {
+    if arglist.is_null() || numparms < 0 || (numparms as usize) < needed {
+        return None;
+    }
+    // SAFETY: caller guarantees `arglist` has at least `numparms` valid pointers.
+    Some(unsafe { std::slice::from_raw_parts(arglist, numparms as usize) })
+}
+
+extern "C" fn api_version() -> c_int {
+    1
+}
+
+extern "C" fn vararg_api_version(_arglist: *mut *mut c_void, _numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(|| (api_version() as isize) as *mut c_void)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C" fn api_extension_info(info_out: *mut c_char, info_out_sz: c_int) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let info = format!(
+            "v1:{}:{}:version={}:pid={}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            env!("CARGO_PKG_VERSION"),
+            std::process::id()
+        );
+        write_c_out(info_out, info_out_sz, &info);
+        true
+    }))
+    .unwrap_or(false)
+}
+
+extern "C" fn vararg_extension_info(arglist: *mut *mut c_void, numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(args) = (unsafe { vararg_slice(arglist, numparms, 2) }) else {
+            return std::ptr::null_mut();
+        };
+        let ok = api_extension_info(args[0].cast::<c_char>(), args[1] as isize as c_int);
+        if ok {
+            1usize as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C" fn api_process_identity(
+    pid: *const c_char,
+    result_out: *mut c_char,
+    result_out_sz: c_int,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(windows)]
+        {
+            let Some(pid_text) = read_c_in(pid) else {
+                write_c_out(result_out, result_out_sz, "error\tinvalid pid pointer");
+                return false;
+            };
+            let (ok, output) = windows::process_identity(pid_text);
+            write_c_out(result_out, result_out_sz, &output);
+            ok
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+            write_c_out(result_out, result_out_sz, "unsupported");
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+extern "C" fn vararg_process_identity(arglist: *mut *mut c_void, numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(args) = (unsafe { vararg_slice(arglist, numparms, 3) }) else {
+            return std::ptr::null_mut();
+        };
+        let ok = api_process_identity(
+            args[0].cast::<c_char>(),
+            args[1].cast::<c_char>(),
+            args[2] as isize as c_int,
+        );
+        if ok {
+            1usize as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C" fn api_ensure_private_dir(
+    path: *const c_char,
+    spool: *const c_char,
+    exclusive: bool,
+    err_out: *mut c_char,
+    err_out_sz: c_int,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(windows)]
+        {
+            let (Some(path_text), Some(spool_text)) = (read_c_in(path), read_c_in(spool)) else {
+                write_c_out(err_out, err_out_sz, "invalid path or spool pointer");
+                return false;
+            };
+            match windows::ensure_private_dir(path_text, spool_text, exclusive) {
+                Ok(()) => {
+                    write_c_out(err_out, err_out_sz, "");
+                    true
+                }
+                Err(message) => {
+                    write_c_out(err_out, err_out_sz, &message);
+                    false
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (path, spool, exclusive);
+            write_c_out(err_out, err_out_sz, "unsupported");
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+extern "C" fn vararg_ensure_private_dir(arglist: *mut *mut c_void, numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(args) = (unsafe { vararg_slice(arglist, numparms, 5) }) else {
+            return std::ptr::null_mut();
+        };
+        let ok = api_ensure_private_dir(
+            args[0].cast::<c_char>(),
+            args[1].cast::<c_char>(),
+            !args[2].is_null(),
+            args[3].cast::<c_char>(),
+            args[4] as isize as c_int,
+        );
+        if ok {
+            1usize as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C" fn api_private_publish(
+    temp_path: *const c_char,
+    dest_path: *const c_char,
+    content: *const c_char,
+    err_out: *mut c_char,
+    err_out_sz: c_int,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(windows)]
+        {
+            let (Some(temp_text), Some(dest_text), Some(content_text)) = (
+                read_c_in(temp_path),
+                read_c_in(dest_path),
+                read_c_in(content),
+            ) else {
+                write_c_out(err_out, err_out_sz, "invalid publish argument pointer");
+                return false;
+            };
+            match windows::private_publish(temp_text, dest_text, content_text.as_bytes()) {
+                Ok(()) => {
+                    write_c_out(err_out, err_out_sz, "");
+                    true
+                }
+                Err(message) => {
+                    write_c_out(err_out, err_out_sz, &message);
+                    false
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (temp_path, dest_path, content);
+            write_c_out(err_out, err_out_sz, "unsupported");
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+extern "C" fn vararg_private_publish(arglist: *mut *mut c_void, numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(args) = (unsafe { vararg_slice(arglist, numparms, 5) }) else {
+            return std::ptr::null_mut();
+        };
+        let ok = api_private_publish(
+            args[0].cast::<c_char>(),
+            args[1].cast::<c_char>(),
+            args[2].cast::<c_char>(),
+            args[3].cast::<c_char>(),
+            args[4] as isize as c_int,
+        );
+        if ok {
+            1usize as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C" fn api_launch_hidden(
+    application: *const c_char,
+    command_line: *const c_char,
+    err_out: *mut c_char,
+    err_out_sz: c_int,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(windows)]
+        {
+            let (Some(app_text), Some(cmd_text)) =
+                (read_c_in(application), read_c_in(command_line))
+            else {
+                write_c_out(err_out, err_out_sz, "invalid launch argument pointer");
+                return false;
+            };
+            match windows::launch_hidden(app_text, cmd_text) {
+                Ok(()) => {
+                    write_c_out(err_out, err_out_sz, "");
+                    true
+                }
+                Err(message) => {
+                    write_c_out(err_out, err_out_sz, &message);
+                    false
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (application, command_line);
+            write_c_out(err_out, err_out_sz, "unsupported");
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+extern "C" fn vararg_launch_hidden(arglist: *mut *mut c_void, numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(args) = (unsafe { vararg_slice(arglist, numparms, 4) }) else {
+            return std::ptr::null_mut();
+        };
+        let ok = api_launch_hidden(
+            args[0].cast::<c_char>(),
+            args[1].cast::<c_char>(),
+            args[2].cast::<c_char>(),
+            args[3] as isize as c_int,
+        );
+        if ok {
+            1usize as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+extern "C" fn api_scoped_inventory(
+    root: *const c_char,
+    relative: *const c_char,
+    limit: c_int,
+    result_out: *mut c_char,
+    result_out_sz: c_int,
+) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(windows)]
+        {
+            let (Some(root_text), Some(relative_text)) = (read_c_in(root), read_c_in(relative))
+            else {
+                write_c_out(
+                    result_out,
+                    result_out_sz,
+                    "invalid inventory argument pointer",
+                );
+                return false;
+            };
+            match windows::scoped_inventory(root_text, relative_text, limit) {
+                Ok(output) => {
+                    if output.len() >= (result_out_sz as usize).saturating_sub(1) {
+                        write_c_out(result_out, result_out_sz, "buffer_too_small");
+                        return false;
+                    }
+                    write_c_out(result_out, result_out_sz, &output);
+                    true
+                }
+                Err(message) => {
+                    write_c_out(result_out, result_out_sz, &message);
+                    false
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (root, relative, limit);
+            write_c_out(result_out, result_out_sz, "unsupported");
+            false
+        }
+    }))
+    .unwrap_or(false)
+}
+
+extern "C" fn vararg_scoped_inventory(arglist: *mut *mut c_void, numparms: c_int) -> *mut c_void {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(args) = (unsafe { vararg_slice(arglist, numparms, 5) }) else {
+            return std::ptr::null_mut();
+        };
+        let ok = api_scoped_inventory(
+            args[0].cast::<c_char>(),
+            args[1].cast::<c_char>(),
+            args[2] as isize as c_int,
+            args[3].cast::<c_char>(),
+            args[4] as isize as c_int,
+        );
+        if ok {
+            1usize as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+struct ApiExport {
+    reg_func: &'static CStr,
+    unreg_func: &'static CStr,
+    func: *mut c_void,
+    reg_vararg: &'static CStr,
+    unreg_vararg: &'static CStr,
+    vararg: *mut c_void,
+    reg_def: &'static CStr,
+    unreg_def: &'static CStr,
+    def: &'static [u8],
+}
+
+// SAFETY: ApiExport only holds immutable static C strings and static function pointers.
+unsafe impl Sync for ApiExport {}
+
+static API_EXPORTS: [ApiExport; 7] = [
+    ApiExport {
+        reg_func: c"API_MCPReaper_ApiVersion",
+        unreg_func: c"-API_MCPReaper_ApiVersion",
+        func: api_version as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_ApiVersion",
+        unreg_vararg: c"-APIvararg_MCPReaper_ApiVersion",
+        vararg: vararg_api_version as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_ApiVersion",
+        unreg_def: c"-APIdef_MCPReaper_ApiVersion",
+        def: b"int\0\0\0Returns the mcp-reaper native extension API version.\0",
+    },
+    ApiExport {
+        reg_func: c"API_MCPReaper_ExtensionInfo",
+        unreg_func: c"-API_MCPReaper_ExtensionInfo",
+        func: api_extension_info as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_ExtensionInfo",
+        unreg_vararg: c"-APIvararg_MCPReaper_ExtensionInfo",
+        vararg: vararg_extension_info as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_ExtensionInfo",
+        unreg_def: c"-APIdef_MCPReaper_ExtensionInfo",
+        def: b"bool\0char*,int\0infoOut,infoOut_sz\0Returns mcp-reaper extension version, OS, arch and host PID.\0",
+    },
+    ApiExport {
+        reg_func: c"API_MCPReaper_ProcessIdentity",
+        unreg_func: c"-API_MCPReaper_ProcessIdentity",
+        func: api_process_identity as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_ProcessIdentity",
+        unreg_vararg: c"-APIvararg_MCPReaper_ProcessIdentity",
+        vararg: vararg_process_identity as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_ProcessIdentity",
+        unreg_def: c"-APIdef_MCPReaper_ProcessIdentity",
+        def: b"bool\0const char*,char*,int\0pid,resultOut,resultOut_sz\0Queries Windows process creation identity without spawning a shell.\0",
+    },
+    ApiExport {
+        reg_func: c"API_MCPReaper_EnsurePrivateDir",
+        unreg_func: c"-API_MCPReaper_EnsurePrivateDir",
+        func: api_ensure_private_dir as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_EnsurePrivateDir",
+        unreg_vararg: c"-APIvararg_MCPReaper_EnsurePrivateDir",
+        vararg: vararg_ensure_private_dir as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_EnsurePrivateDir",
+        unreg_def: c"-APIdef_MCPReaper_EnsurePrivateDir",
+        def: b"bool\0const char*,const char*,bool,char*,int\0path,spool,exclusive,errOut,errOut_sz\0Ensures a private Windows spool directory with protected user/SYSTEM ACL.\0",
+    },
+    ApiExport {
+        reg_func: c"API_MCPReaper_PrivatePublish",
+        unreg_func: c"-API_MCPReaper_PrivatePublish",
+        func: api_private_publish as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_PrivatePublish",
+        unreg_vararg: c"-APIvararg_MCPReaper_PrivatePublish",
+        vararg: vararg_private_publish as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_PrivatePublish",
+        unreg_def: c"-APIdef_MCPReaper_PrivatePublish",
+        def: b"bool\0const char*,const char*,const char*,char*,int\0tempPath,destPath,content,errOut,errOut_sz\0Atomically publishes a private Windows file with protected user/SYSTEM ACL.\0",
+    },
+    ApiExport {
+        reg_func: c"API_MCPReaper_LaunchHidden",
+        unreg_func: c"-API_MCPReaper_LaunchHidden",
+        func: api_launch_hidden as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_LaunchHidden",
+        unreg_vararg: c"-APIvararg_MCPReaper_LaunchHidden",
+        vararg: vararg_launch_hidden as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_LaunchHidden",
+        unreg_def: c"-APIdef_MCPReaper_LaunchHidden",
+        def: b"bool\0const char*,const char*,char*,int\0application,commandLine,errOut,errOut_sz\0Launches a hidden Windows PowerShell helper without waiting for exit.\0",
+    },
+    ApiExport {
+        reg_func: c"API_MCPReaper_ScopedInventory",
+        unreg_func: c"-API_MCPReaper_ScopedInventory",
+        func: api_scoped_inventory as *mut c_void,
+        reg_vararg: c"APIvararg_MCPReaper_ScopedInventory",
+        unreg_vararg: c"-APIvararg_MCPReaper_ScopedInventory",
+        vararg: vararg_scoped_inventory as *mut c_void,
+        reg_def: c"APIdef_MCPReaper_ScopedInventory",
+        unreg_def: c"-APIdef_MCPReaper_ScopedInventory",
+        def: b"bool\0const char*,const char*,int,char*,int\0root,relative,limit,resultNeedBig,resultNeedBig_sz\0Lists a private Windows spool subdirectory without spawning PowerShell.\0",
+    },
+];
+
+fn register_apis(register: RegisterFn) {
+    for export in &API_EXPORTS {
+        // SAFETY: static C keys, function pointers, and 4-part NUL-separated APIdef strings.
+        unsafe {
+            register(export.reg_func.as_ptr(), export.func);
+            register(export.reg_vararg.as_ptr(), export.vararg);
+            register(
+                export.reg_def.as_ptr(),
+                export.def.as_ptr().cast_mut().cast(),
+            );
+        }
+    }
+}
+
+fn unregister_apis(register: RegisterFn) {
+    for export in &API_EXPORTS {
+        // SAFETY: unregister matching API keys on extension unload.
+        unsafe {
+            register(export.unreg_func.as_ptr(), export.func);
+            register(export.unreg_vararg.as_ptr(), export.vararg);
+            register(
+                export.unreg_def.as_ptr(),
+                export.def.as_ptr().cast_mut().cast(),
+            );
+        }
+    }
+}
+
 /// # Safety
 ///
 /// Called by REAPER with its plug-in info record on load and with null on unload.
@@ -451,62 +999,70 @@ pub unsafe extern "C" fn ReaperPluginEntry(
     _instance: *mut c_void,
     info: *mut ReaperPluginInfo,
 ) -> c_int {
-    if info.is_null() {
-        if let Some(register) = api!(REGISTER, RegisterFn) {
-            if TIMER_REGISTERED.swap(false, Ordering::AcqRel) {
-                // SAFETY: unregisters the callback registered on load.
-                unsafe { register(c"-timer".as_ptr(), startup_timer as *mut c_void) };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if info.is_null() {
+            if let Some(register) = api!(REGISTER, RegisterFn) {
+                if TIMER_REGISTERED.swap(false, Ordering::AcqRel) {
+                    // SAFETY: unregisters the callback registered on load.
+                    unsafe { register(c"-timer".as_ptr(), startup_timer as *mut c_void) };
+                }
+                unregister_apis(register);
+                // SAFETY: unregisters hooks and custom actions registered on load.
+                unsafe {
+                    register(c"-hookcommand".as_ptr(), hook_command as *mut c_void);
+                    register(c"-hookcommand2".as_ptr(), hook_command2 as *mut c_void);
+                    register(c"-toggleaction".as_ptr(), toggle_state as *mut c_void);
+                }
+                if SHOW_PATH_COMMAND.swap(0, Ordering::AcqRel) > 0 {
+                    unregister_action(register, &SHOW_PATH_ACTION);
+                }
+                if START_BRIDGE_COMMAND.swap(0, Ordering::AcqRel) > 0 {
+                    unregister_action(register, &START_BRIDGE_ACTION);
+                }
+                if TOGGLE_AUTOSTART_COMMAND.swap(0, Ordering::AcqRel) > 0 {
+                    unregister_action(register, &TOGGLE_AUTOSTART_ACTION);
+                }
             }
-            // SAFETY: unregisters hooks and custom actions registered on load.
-            unsafe {
-                register(c"-hookcommand".as_ptr(), hook_command as *mut c_void);
-                register(c"-hookcommand2".as_ptr(), hook_command2 as *mut c_void);
-                register(c"-toggleaction".as_ptr(), toggle_state as *mut c_void);
-            }
-            if SHOW_PATH_COMMAND.swap(0, Ordering::AcqRel) > 0 {
-                unregister_action(register, &SHOW_PATH_ACTION);
-            }
-            if START_BRIDGE_COMMAND.swap(0, Ordering::AcqRel) > 0 {
-                unregister_action(register, &START_BRIDGE_ACTION);
-            }
-            if TOGGLE_AUTOSTART_COMMAND.swap(0, Ordering::AcqRel) > 0 {
-                unregister_action(register, &TOGGLE_AUTOSTART_ACTION);
-            }
+            return 0;
         }
-        return 0;
-    }
-    // SAFETY: REAPER passes a valid record for the duration of this call.
-    let info = unsafe { &*info };
-    if info.caller_version != REAPER_PLUGIN_VERSION {
-        return 0;
-    }
-    let Some(register) = info.register else {
-        return 0;
-    };
-    REGISTER.store(register as *mut c_void, Ordering::Release);
-    load_api(info);
+        trace::init_from_env();
+        trace::record("plugin_entry", None);
+        // SAFETY: REAPER passes a valid record for the duration of this call.
+        let info = unsafe { &*info };
+        if info.caller_version != REAPER_PLUGIN_VERSION {
+            return 0;
+        }
+        let Some(register) = info.register else {
+            return 0;
+        };
+        REGISTER.store(register as *mut c_void, Ordering::Release);
+        load_api(info);
+        register_apis(register);
 
-    SHOW_PATH_COMMAND.store(
-        register_action(register, &SHOW_PATH_ACTION),
-        Ordering::Relaxed,
-    );
-    START_BRIDGE_COMMAND.store(
-        register_action(register, &START_BRIDGE_ACTION),
-        Ordering::Relaxed,
-    );
-    TOGGLE_AUTOSTART_COMMAND.store(
-        register_action(register, &TOGGLE_AUTOSTART_ACTION),
-        Ordering::Relaxed,
-    );
-    // SAFETY: documented hook registrations with matching callback signatures.
-    unsafe {
-        register(c"hookcommand".as_ptr(), hook_command as *mut c_void);
-        register(c"hookcommand2".as_ptr(), hook_command2 as *mut c_void);
-        register(c"toggleaction".as_ptr(), toggle_state as *mut c_void);
-        TIMER_REGISTERED.store(true, Ordering::Release);
-        register(c"timer".as_ptr(), startup_timer as *mut c_void);
-    }
-    1
+        SHOW_PATH_COMMAND.store(
+            register_action(register, &SHOW_PATH_ACTION),
+            Ordering::Relaxed,
+        );
+        START_BRIDGE_COMMAND.store(
+            register_action(register, &START_BRIDGE_ACTION),
+            Ordering::Relaxed,
+        );
+        TOGGLE_AUTOSTART_COMMAND.store(
+            register_action(register, &TOGGLE_AUTOSTART_ACTION),
+            Ordering::Relaxed,
+        );
+        // SAFETY: documented hook registrations with matching callback signatures.
+        unsafe {
+            register(c"hookcommand".as_ptr(), hook_command as *mut c_void);
+            register(c"hookcommand2".as_ptr(), hook_command2 as *mut c_void);
+            register(c"toggleaction".as_ptr(), toggle_state as *mut c_void);
+            TIMER_REGISTERED.store(true, Ordering::Release);
+            register(c"timer".as_ptr(), startup_timer as *mut c_void);
+        }
+        trace::record("plugin_registered", None);
+        1
+    }))
+    .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -654,5 +1210,153 @@ mod tests {
         ));
 
         TOGGLE_AUTOSTART_COMMAND.store(previous, Ordering::Release);
+    }
+
+    #[test]
+    fn api_export_definitions_have_four_nul_terminated_fields_and_matching_arities() {
+        for export in &super::API_EXPORTS {
+            assert_eq!(export.def.last().copied(), Some(0));
+            let fields: Vec<&[u8]> = export.def[..export.def.len() - 1]
+                .split(|b| *b == 0)
+                .collect();
+            assert_eq!(fields.len(), 4, "expected 4 fields in {:?}", export.reg_def);
+            let ret = std::str::from_utf8(fields[0]).unwrap();
+            let types = std::str::from_utf8(fields[1]).unwrap();
+            let names = std::str::from_utf8(fields[2]).unwrap();
+            let help = std::str::from_utf8(fields[3]).unwrap();
+            assert!(!ret.is_empty());
+            assert!(!help.is_empty());
+            let type_list: Vec<&str> = if types.is_empty() {
+                vec![]
+            } else {
+                types.split(',').collect()
+            };
+            let name_list: Vec<&str> = if names.is_empty() {
+                vec![]
+            } else {
+                names.split(',').collect()
+            };
+            assert_eq!(
+                type_list.len(),
+                name_list.len(),
+                "arity mismatch in {:?}",
+                export.reg_def
+            );
+        }
+    }
+
+    #[test]
+    fn vararg_wrappers_marshal_strings_booleans_and_buffers_safely() {
+        assert_eq!(
+            super::vararg_api_version(std::ptr::null_mut(), 0) as isize,
+            1
+        );
+
+        let mut buf = [0i8; 128];
+        let mut args = [buf.as_mut_ptr().cast(), buf.len() as *mut std::ffi::c_void];
+        let ok = super::vararg_extension_info(args.as_mut_ptr(), args.len() as std::ffi::c_int);
+        assert_eq!(ok as usize, 1);
+        let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert!(text.starts_with("v1:"), "{text}");
+        assert!(text.contains("pid="), "{text}");
+
+        // Too few arguments fail closed without panicking or writing.
+        assert!(super::vararg_extension_info(args.as_mut_ptr(), 1).is_null());
+
+        // Truncates cleanly at a UTF-8 character boundary.
+        let mut small = [0i8; 5];
+        super::write_c_out(small.as_mut_ptr(), 5, "abcé");
+        let small_text = unsafe { std::ffi::CStr::from_ptr(small.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert_eq!(small_text, "abc");
+
+        // ProcessIdentity vararg behaves consistently with platform.
+        let mut id_buf = [0i8; 256];
+        let self_arg = c"self";
+        let mut id_args = [
+            self_arg.as_ptr().cast_mut().cast(),
+            id_buf.as_mut_ptr().cast(),
+            id_buf.len() as *mut std::ffi::c_void,
+        ];
+        let id_ret =
+            super::vararg_process_identity(id_args.as_mut_ptr(), id_args.len() as std::ffi::c_int);
+        let id_text = unsafe { std::ffi::CStr::from_ptr(id_buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(id_ret as usize, 1);
+            assert!(id_text.starts_with("alive\t"), "{id_text}");
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(id_ret.is_null());
+            assert_eq!(id_text, "unsupported");
+        }
+
+        // ScopedInventory vararg validates buffer sizing and platform behavior.
+        assert!(super::vararg_scoped_inventory(id_args.as_mut_ptr(), 4).is_null());
+        let mut inv_buf = [0i8; 64];
+        let root_arg = c"C:\\nonexistent\\spool";
+        let rel_arg = c"instances";
+        let mut inv_args = [
+            root_arg.as_ptr().cast_mut().cast(),
+            rel_arg.as_ptr().cast_mut().cast(),
+            16isize as *mut std::ffi::c_void,
+            inv_buf.as_mut_ptr().cast(),
+            inv_buf.len() as *mut std::ffi::c_void,
+        ];
+        let inv_ret = super::vararg_scoped_inventory(
+            inv_args.as_mut_ptr(),
+            inv_args.len() as std::ffi::c_int,
+        );
+        let inv_text = unsafe { std::ffi::CStr::from_ptr(inv_buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        assert!(inv_ret.is_null());
+        #[cfg(not(windows))]
+        assert_eq!(inv_text, "unsupported");
+        #[cfg(windows)]
+        assert!(!inv_text.is_empty());
+    }
+
+    #[test]
+    fn needs_first_install_prepare_tracks_materialization_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "reaper_mcp_reaper_prepare_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).expect("create bin dir");
+
+        #[cfg(windows)]
+        {
+            assert!(!super::needs_first_install_prepare(&dir));
+            std::fs::write(bin.join(super::STAGED_EXECUTABLE), b"staged").unwrap();
+            assert!(super::needs_first_install_prepare(&dir));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let exe = bin.join(super::EXECUTABLE);
+            assert!(super::needs_first_install_prepare(&dir));
+            std::fs::write(&exe, b"bin").unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o664)).unwrap();
+            assert!(super::needs_first_install_prepare(&dir));
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o775)).unwrap();
+            assert!(super::needs_first_install_prepare(&dir));
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!super::needs_first_install_prepare(&dir));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

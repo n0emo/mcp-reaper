@@ -1,5 +1,15 @@
 -- Windows PowerShell 5.1 helpers for bounded, non-following file operations.
 local windows = {}
+local startup_trace_path = os.getenv("MCP_REAPER_STARTUP_TRACE")
+if startup_trace_path and startup_trace_path ~= "" then
+    windows._trace_spawns = {
+        capture = 0,
+        launch = 0,
+        native_launch = 0,
+        native_publish = 0,
+        native_inventory = 0,
+    }
+end
 
 local digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local pairs64 = {}
@@ -168,6 +178,7 @@ end
 function windows.capture(script)
     -- A script file avoids the Windows command-line length limit. The script
     -- removes itself after the interpreter has read it.
+    if windows._trace_spawns then windows._trace_spawns.capture = windows._trace_spawns.capture + 1 end
     local path = capture_script_path()
     local file, open_err = io.open(path, "wb")
     if not file then
@@ -217,6 +228,14 @@ function windows.launch(command)
     if type(command) ~= "string" or command:sub(1, #executable + #options) ~= executable .. options then
         return nil
     end
+    if type(reaper) == "table" and type(reaper.MCPReaper_LaunchHidden) == "function" then
+        if windows._trace_spawns then
+            windows._trace_spawns.native_launch = windows._trace_spawns.native_launch + 1
+        end
+        local ok = reaper.MCPReaper_LaunchHidden(executable, command)
+        return ok == true and "0\n" or nil
+    end
+    if windows._trace_spawns then windows._trace_spawns.launch = windows._trace_spawns.launch + 1 end
     local pipe = windows.capture([=[
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
@@ -275,6 +294,14 @@ end
 -- write its bytes, flush, and atomically publish it in a single PowerShell
 -- invocation so degraded-mode heartbeats do not spawn two processes per write.
 function windows.private_publish(from, to, bytes)
+    if type(reaper) == "table" and type(reaper.MCPReaper_PrivatePublish) == "function"
+        and type(bytes) == "string" and not bytes:find("\0", 1, true) then
+        if windows._trace_spawns then
+            windows._trace_spawns.native_publish = windows._trace_spawns.native_publish + 1
+        end
+        local ok = reaper.MCPReaper_PrivatePublish(from, to, bytes)
+        return ok == true
+    end
     return windows.run("$from=" .. windows.literal(from) .. "\n$to=" .. windows.literal(to) .. "\n"
         .. "$bytes=[Convert]::FromBase64String('" .. base64(bytes) .. "')\n" .. [=[
 $ErrorActionPreference='Stop'

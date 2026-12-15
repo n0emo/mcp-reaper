@@ -1,4 +1,5 @@
 mod build_release;
+mod launch_probe;
 mod package;
 
 use anyhow::{Context, Result, ensure};
@@ -26,12 +27,18 @@ fn run(cmd: &mut Command) -> Result<()> {
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let task = args.next().unwrap_or_default();
-    env::set_current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
-    const USAGE: &str = "usage: cargo xtask <check|test|build-release [TARGET]|package [TARGET]>";
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if workspace_root.is_dir() {
+        env::set_current_dir(&workspace_root)?;
+    }
+    const USAGE: &str = "usage: cargo xtask <check|test|build-release [TARGET]|package [TARGET]|launch-probe [OPTIONS]>";
     match task.as_str() {
         "" | "-h" | "--help" => {
             println!("{USAGE}");
             return Ok(());
+        }
+        "launch-probe" => {
+            return launch_probe::run_cli(args);
         }
         "check" | "test" => {
             ensure!(args.next().is_none(), "{USAGE}");

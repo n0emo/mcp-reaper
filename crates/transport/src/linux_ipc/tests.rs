@@ -267,3 +267,23 @@ fn only_the_current_advertised_generation_can_receive_volatile_requests() {
     fs::write(&path, manifest.to_string()).unwrap();
     assert!(bridge.destination(None).is_err());
 }
+
+#[test]
+fn linux_publication_pause_diagnostics_and_recovery() {
+    let lua = std::env::var_os("MCP_REAPER_LUA").unwrap_or_else(|| "lua5.4".into());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let spool = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new(&lua)
+        .arg(root.join("tests/fixtures/linux-publication-recovery.lua"))
+        .arg(spool.path())
+        .env("MCP_REAPER_ROOT", &root)
+        .env("MCP_REAPER_TEST_SPOOL", spool.path())
+        .status();
+    if matches!(&status, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        && std::env::var_os("MCP_REAPER_LUA").is_none()
+    {
+        eprintln!("Lua 5.4 not installed, skipping Linux publication recovery test");
+        return;
+    }
+    assert!(status.unwrap().success());
+}

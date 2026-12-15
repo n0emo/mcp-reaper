@@ -35,6 +35,13 @@ FIXTURES = (
         "real bridge-fs framing with an in-process fake helper; not native Rust/REAPER",
         300,
     ),
+    (
+        "windows-native-bootstrap",
+        ROOT / "tests" / "fixtures" / "windows-native-bootstrap.lua",
+        "win-bootstrap",
+        "native Windows bootstrap APIs vs PowerShell compatibility; synthetic",
+        120,
+    ),
 )
 
 

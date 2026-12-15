@@ -1388,6 +1388,17 @@ function handlers.start_reaimgui_size_callback(args, target)
     }, target)
 end
 
+local function format_ack_age(status)
+    if type(status) ~= "table" or status.ack_age_ms == nil then
+        return "unavailable"
+    end
+    local age = tostring(status.ack_age_ms) .. "ms"
+    if status.ack_source then
+        return age .. " (" .. tostring(status.ack_source) .. ")"
+    end
+    return age
+end
+
 local next_heartbeat, next_sweep = 0, 0
 local maintenance = async.maintenance(function()
     if windows and not runtime.async_available() then
@@ -1404,14 +1415,92 @@ local maintenance = async.maintenance(function()
             -- A broken publisher must not starve cancellation, job cleanup
             -- or retries. Suspend new claims until publication succeeds.
             local ok, published = pcall(store.heartbeat, false)
-            if not ok or not published or not store.publisher_available() then
-                if not runtime.publication_failed then
-                    runtime.publication_failed = true
-                    report_cleanup("Linux manifest publication failed. New requests are paused. "
-                        .. "Reload the bridge if the publisher exited.")
+            local status = type(store.publisher_status) == "function" and store.publisher_status() or nil
+            local available
+            if status ~= nil then
+                available = status.available == true
+            else
+                available = type(store.publisher_available) ~= "function" or store.publisher_available()
+            end
+            if not ok or not published or not available then
+                local failed_check, reason, detail
+                if not ok then
+                    failed_check = "heartbeat_exception"
+                    reason = "exception"
+                    detail = diagnostic(published)
+                elseif not published then
+                    if status and status.publisher_exited then
+                        failed_check = "publisher_exited"
+                        reason = status.reason or "publisher_exited"
+                    else
+                        failed_check = "heartbeat_rejected"
+                        reason = (status and (status.last_write_error or status.reason)) or "heartbeat_false"
+                    end
+                else
+                    if status and status.publisher_exited then
+                        failed_check = "publisher_exited"
+                        reason = status.reason or "publisher_exited"
+                    else
+                        failed_check = "publisher_availability"
+                        reason = (status and status.reason) or "ack_stale"
+                    end
                 end
+                local publisher_exited = (failed_check == "publisher_exited")
+                    or (status ~= nil and status.publisher_exited == true)
+                local previous = runtime.publication_failure
+                local should_report = (not runtime.publication_failed)
+                    or (previous and not previous.publisher_exited and publisher_exited)
+                runtime.publication_failed = true
+                runtime.publication_failure = {
+                    check = failed_check,
+                    reason = reason,
+                    detail = detail,
+                    publisher_exited = publisher_exited,
+                    ack_age_ms = status and status.ack_age_ms or nil,
+                    ack_source = status and status.ack_source or nil,
+                    exited_child = status and status.exited_child or nil,
+                    paused_at = (previous and previous.paused_at) or now,
+                }
+                if should_report then
+                    local age_text = format_ack_age(status)
+                    if publisher_exited then
+                        local child_suffix = (status and status.exited_child)
+                            and (", child=" .. tostring(status.exited_child)) or ""
+                        report_cleanup("Linux manifest publisher exited (check=" .. failed_check
+                            .. ", reason=" .. tostring(reason) .. child_suffix
+                            .. ", last ack age=" .. age_text
+                            .. "). New requests are paused and will not resume automatically. "
+                            .. "Reload the bridge (run 'MCP REAPER: Start bridge' or re-run mcp_reaper_bridge.lua) to restart the publisher.")
+                    else
+                        local detail_suffix = detail and (", detail=" .. detail) or ""
+                        report_cleanup("Linux manifest publication paused (check=" .. failed_check
+                            .. ", reason=" .. tostring(reason) .. detail_suffix
+                            .. ", last ack age=" .. age_text
+                            .. "). New requests are paused until publication recovers.")
+                    end
+                end
+            elseif runtime.publication_failed then
+                local previous = runtime.publication_failure or {}
+                local paused_ms = math.max(0, math.floor((now - (previous.paused_at or now)) * 1000 + 0.5))
+                local age_text = format_ack_age(status)
+                runtime.publication_failed = nil
+                runtime.publication_failure = nil
+                runtime.last_publication_recovery = {
+                    previous_check = previous.check,
+                    previous_reason = previous.reason,
+                    paused_ms = paused_ms,
+                    ack_age_ms = status and status.ack_age_ms or nil,
+                    ack_source = status and status.ack_source or nil,
+                    recovered_at = now,
+                }
+                report_cleanup("Linux manifest publication recovered after " .. tostring(paused_ms)
+                    .. "ms (previous check=" .. tostring(previous.check or "unknown")
+                    .. ", reason=" .. tostring(previous.reason or "unknown")
+                    .. ", last ack age=" .. age_text
+                    .. "). Request polling has resumed.")
             else
                 runtime.publication_failed = nil
+                runtime.publication_failure = nil
             end
         else
             check(store.heartbeat(false), "Could not publish the REAPER bridge instance manifest.")

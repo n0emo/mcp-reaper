@@ -7,6 +7,23 @@ local win
 local windows_cleanup
 local fast_client, fast_inventory, fast_read_private_bytes, fast_ensure_directory
 local fast_suspend = false
+local startup_trace_path = os.getenv("MCP_REAPER_STARTUP_TRACE")
+if startup_trace_path and startup_trace_path ~= "" then
+    local trace_start = (type(reaper) == "table" and type(reaper.time_precise) == "function")
+        and reaper.time_precise() or os.clock()
+    local events = {}
+    store._trace_events = events
+    store._trace_event = function(event, detail)
+        if #events >= 64 then return end
+        local now = (type(reaper) == "table" and type(reaper.time_precise) == "function")
+            and reaper.time_precise() or os.clock()
+        events[#events + 1] = {
+            event = event,
+            elapsed_us = math.max(0, math.floor((now - trace_start) * 1e6 + 0.5)),
+            detail = detail,
+        }
+    end
+end
 if windows then
     local directory = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
     win = dofile(directory .. "mcp_reaper_windows.lua")
@@ -66,6 +83,12 @@ $file.Dispose()
 end
 
 local function windows_directory(path, exclusive)
+    if type(reaper) == "table" and type(reaper.MCPReaper_EnsurePrivateDir) == "function" then
+        local ok, reason = reaper.MCPReaper_EnsurePrivateDir(path, root, exclusive == true)
+        if ok == true then return true end
+        return false, (type(reason) == "string" and reason ~= "") and reason
+            or "the native Windows directory helper failed"
+    end
     -- One-time bootstrap check/creation of the private spool directory.
     -- Steady-state verified fast-mode operations do not shell out.
     local script = "$ErrorActionPreference='Stop'\ntry {\n"
@@ -158,9 +181,10 @@ store.instance_id = instance_id
 store.session_id = session_id
 store.artifacts_directory = path_join(directory, "artifacts-v1")
 private_directory(store.artifacts_directory)
+if store._trace_event then store._trace_event("store_dirs_done") end
 store.artifact_workers_directory = path_join(directory, "artifact-workers-v1")
 store.retired_generations_directory = path_join(directory, "retired-generations-v1")
-store.bridge_version = "0.2.2"
+store.bridge_version = "0.2.3"
 store.artifact_worker_protocol = 1
 -- Atomic visibility only by default. A trusted parent may install a private-file
 -- sync callback; this is never reachable from MCP input.
@@ -400,7 +424,7 @@ local function unhex(value)
     return (value:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end))
 end
 
-local function metadata_pipe(path, operation, limit, expected)
+local function relative_under_root(path)
     local prefix = root:sub(-1) == separator and root or root .. separator
     if path:sub(1, #prefix) ~= prefix then return nil end
     local relative = path:sub(#prefix + 1):gsub("\\", "/")
@@ -409,6 +433,33 @@ local function metadata_pipe(path, operation, limit, expected)
     for part in relative:gmatch("[^/]+") do
         if part == "." or part == ".." or part:find("[:%z]") then return nil end
     end
+    return relative
+end
+
+local function parse_inventory_lines(state, next_line, limit)
+    local entries, count = {}, 0
+    if state == "readable" then
+        while true do
+            local line = next_line()
+            if not line then break end
+            local name, kind, size, identity = line:match("^([0-9a-f]+) (%a+) (%d+) ([0-9:.]+)$")
+            name, size = name and unhex(name), size and math.tointeger(tonumber(size))
+            count = count + 1
+            if not name or not size or entries[name] or count > limit then
+                return "unreadable", nil, false
+            end
+            entries[name] = {kind = kind, size = size, identity = identity}
+        end
+    end
+    if state ~= "readable" and state ~= "absent" then
+        return "unreadable", nil, false
+    end
+    return state, entries, true
+end
+
+local function metadata_pipe(path, operation, limit, expected)
+    local relative = relative_under_root(path)
+    if not relative then return nil end
     if windows then
         local script = "$root=" .. win.literal(root) .. "\n$relative=" .. win.literal(relative)
             .. "\n$operation=" .. win.literal(operation) .. "\n$expected=" .. win.literal(expected or "")
@@ -430,19 +481,26 @@ end
 
 function store.scoped_inventory(path, limit)
     if fast_client and fast_client() then return fast_inventory(path, limit) end
+    if windows and type(reaper) == "table" and type(reaper.MCPReaper_ScopedInventory) == "function" then
+        local relative = relative_under_root(path)
+        if not relative then return "unreadable" end
+        local max_entries = math.tointeger(limit) or 512
+        if win and win._trace_spawns then
+            win._trace_spawns.native_inventory = win._trace_spawns.native_inventory + 1
+        end
+        local ok, output = reaper.MCPReaper_ScopedInventory(root, relative, max_entries, "")
+        if ok == true and type(output) == "string" then
+            local lines = output:gmatch("([^\r\n]+)")
+            local state, entries, valid = parse_inventory_lines(lines(), lines, max_entries)
+            if not valid then return "unreadable" end
+            return state, entries
+        end
+        if output ~= "buffer_too_small" then return "unreadable" end
+    end
     local pipe = metadata_pipe(path, "inventory", limit)
     if not pipe then return "unreadable" end
-    local state, entries, count = pipe:read("*l"), {}, 0
-    if state == "readable" then
-        for line in pipe:lines() do
-            local name, kind, size, identity = line:match("^([0-9a-f]+) (%a+) (%d+) ([0-9:.]+)$")
-            name, size = name and unhex(name), size and math.tointeger(tonumber(size))
-            count = count + 1
-            if not name or not size or entries[name] or count > limit then state = "unreadable"; break end
-            entries[name] = {kind = kind, size = size, identity = identity}
-        end
-    end
-    if not pipe_ok(pipe) or (state ~= "readable" and state ~= "absent") then return "unreadable" end
+    local state, entries, valid = parse_inventory_lines(pipe:read("*l"), function() return pipe:read("*l") end, limit)
+    if not pipe_ok(pipe) or not valid then return "unreadable" end
     return state, entries
 end
 
@@ -1955,6 +2013,19 @@ local function valid_windows_start(value)
     return stamp and stamp > 0 and stamp <= 2650467743999999999
 end
 
+local function parse_native_windows_identity(ok, output, expected_pid)
+    if output == "absent" then return nil, nil, "absent" end
+    if ok == true and type(output) == "string" then
+        local state, measured, started, kind = output:match("^(%a+)\t(%d+)\t(%d+)\t([%w%-]+)$")
+        measured = measured and numeric_pid(measured)
+        if state == "alive" and kind == "windows-creation-handle" and measured
+            and valid_windows_start(started) and (not expected_pid or measured == expected_pid) then
+            return measured, started, "alive"
+        end
+    end
+    return nil, nil, "error"
+end
+
 -- Windows process creation FILETIME (100 ns ticks since 1601) is stable across
 -- PID reuse. Get-Process uses the same creation time as GetProcessTimes; a
 -- missing process is ObjectNotFound, while access or query failures stay
@@ -1962,6 +2033,10 @@ end
 local function read_windows_process(pid)
     pid = numeric_pid(pid)
     if not pid then return nil, nil, "error" end
+    if type(reaper) == "table" and type(reaper.MCPReaper_ProcessIdentity) == "function" then
+        local ok, output = reaper.MCPReaper_ProcessIdentity(tostring(pid))
+        return parse_native_windows_identity(ok, output, pid)
+    end
     local script = "$ErrorActionPreference = 'Stop'\n"
         .. "try {\n"
         .. "  $process = Get-Process -Id " .. pid .. " -ErrorAction Stop\n"
@@ -1981,23 +2056,63 @@ end
 -- The hidden native launch makes REAPER the helper's direct parent. Retain
 -- support for the cmd.exe wrapper used by standalone Lua fixtures.
 local function read_windows_current()
-    local script = "$ErrorActionPreference = 'Stop'\n"
-        .. "try {\n"
-        .. "  $self = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID) -ErrorAction Stop\n"
-        .. "  if ($null -eq $self) { [Console]::Write('error'); return }\n"
-        .. "  $parentId = [uint32]$self.ParentProcessId\n"
-        .. "  $depth = 0\n"
-        .. "  while ($depth -lt 4) {\n"
-        .. "    $parent = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $parentId) -ErrorAction Stop\n"
-        .. "    if ($null -eq $parent) { [Console]::Write('error'); return }\n"
-        .. "    if ($parent.Name -ne 'cmd.exe' -and $parent.Name -ne 'cmd') { break }\n"
-        .. "    $parentId = [uint32]$parent.ParentProcessId\n"
-        .. "    $depth = $depth + 1\n"
-        .. "  }\n"
-        .. "  $process = Get-Process -Id $parentId -ErrorAction Stop\n"
-        .. "  [Console]::WriteLine($parentId.ToString())\n"
-        .. "  [Console]::Write($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString())\n"
-        .. "} catch { [Console]::Write('error') }"
+    if type(reaper) == "table" and type(reaper.MCPReaper_ProcessIdentity) == "function" then
+        local ok, output = reaper.MCPReaper_ProcessIdentity("self")
+        return parse_native_windows_identity(ok, output, nil)
+    end
+    local script = "$ErrorActionPreference = 'Stop'\n" .. [=[
+function Get-ParentProcessId([uint32]$targetId) {
+  try {
+    $row = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $targetId) -ErrorAction Stop
+    if ($null -ne $row) { return [uint32]$row.ParentProcessId }
+  } catch { }
+  if (-not ('McpParentQuery' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class McpParentQuery {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct Pbi {
+    public IntPtr R1, Peb, R2, R3, Pid, ParentPid;
+  }
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")]
+  public static extern bool CloseHandle(IntPtr h);
+  [DllImport("ntdll.dll")]
+  public static extern int NtQueryInformationProcess(IntPtr h, int infoClass, ref Pbi pbi, int len, out int ret);
+  public static uint ParentId(uint pid) {
+    IntPtr h = OpenProcess(0x1000u, false, pid);
+    if (h == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    try {
+      Pbi pbi = new Pbi();
+      int ret = 0;
+      int st = NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(typeof(Pbi)), out ret);
+      if (st != 0) throw new InvalidOperationException("NtQueryInformationProcess:" + st);
+      return (uint)pbi.ParentPid.ToInt64();
+    } finally { CloseHandle(h); }
+  }
+}
+'@
+  }
+  return [McpParentQuery]::ParentId($targetId)
+}
+try {
+  $parentId = Get-ParentProcessId $PID
+  $depth = 0
+  $process = $null
+  while ($depth -lt 4) {
+    $process = Get-Process -Id $parentId -ErrorAction Stop
+    if ($process.ProcessName -ne 'cmd') { break }
+    $parentId = Get-ParentProcessId $parentId
+    $process = $null
+    $depth = $depth + 1
+  }
+  if ($null -eq $process) { $process = Get-Process -Id $parentId -ErrorAction Stop }
+  [Console]::WriteLine($parentId.ToString())
+  [Console]::Write($process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString())
+} catch { [Console]::Write('error') }
+]=]
     local output = powershell_script(script)
     local pid, started
     if output then pid, started = output:match("^%s*(%d+)%s+(%d+)%s*$") end
@@ -2027,6 +2142,7 @@ store.process_start_kind = process_identity_kind
 store.process_identity_kind = process_identity_kind
 store.process_id = pid
 store.process_start = process_start
+if store._trace_event then store._trace_event("store_identity_done", process_identity_kind) end
 
 function store.process_identity(process_id, kind)
     process_id = numeric_pid(process_id)
@@ -2604,10 +2720,14 @@ local capture_sequence = 0
 local function publisher_alive(pump)
     if not pump or not pump.mirror then return true end
     if pump.failed or not pump.pipe then return false end
-    for _, child in ipairs(pump.children) do
+    for index, child in ipairs(pump.children) do
         local id, start, _, state = read_linux_process(child.pid)
         if id ~= child.pid or start ~= child.start or state == "Z" or state == "X" then
             pump.failed = true
+            pump.failure_reason = "publisher_exited"
+            pump.failed_child = index == 1 and "supervisor" or "progress"
+            pump.failed_child_pid = child.pid
+            pump.failed_child_state = state or "absent"
             return false
         end
     end
@@ -2764,7 +2884,11 @@ rename($stage, $file) or exit 1;
 print "written\n";
 ]=], directory, path, stage, session_id, pump.started and "0" or "1", tostring(value.heartbeat_unix_ms))
     if result ~= "written" then os.remove(stage) end
-    if result ~= "written" and result ~= "retired" then pump.failed = true; return false end
+    if result ~= "written" and result ~= "retired" then
+        pump.failed = true
+        pump.failure_reason = "disk_heartbeat_failed"
+        return false
+    end
     pump.started = true
     if stopping or result == "retired" then
         discard_slots(manifests)
@@ -2822,10 +2946,18 @@ local function pump_heartbeat(stopping)
         if line == "unpublished" then pipe:close(); return use_disk(pump) end
         pump.started, pump.mirror, pump.pipe, pump.children = true, true, pipe, {}
         local supervisor, progress = line:match("^ready (%d+) (%d+)$")
-        if not supervisor then pump.failed = true; return false end
+        if not supervisor then
+            pump.failed = true
+            pump.failure_reason = "bootstrap_failed"
+            return false
+        end
         for _, child in ipairs({supervisor, progress}) do
             local id, start = read_linux_process(child)
-            if not id then pump.failed = true; return false end
+            if not id then
+                pump.failed = true
+                pump.failure_reason = "bootstrap_failed"
+                return false
+            end
             pump.children[#pump.children + 1] = {pid = id, start = start}
         end
         pump.tick = io.open(queue.pinned .. "/.active/" .. queue.guard .. "/tick", "r+b")
@@ -2835,15 +2967,23 @@ local function pump_heartbeat(stopping)
         end
         if pump.tick then pump.tick:close(); pump.tick = nil end
         pump.failed = true
+        pump.failure_reason = "bootstrap_failed"
         return false
     end
     if not publisher_alive(pump) then return false end
     -- One unbuffered tmpfs write. A torn sample cannot pass the mirror's
     -- duplicate check. Never await a disk reservation on this path.
-    if not pump.tick then return false end
+    if not pump.tick then
+        pump.last_write_error = "tick_write_failed"
+        return false
+    end
     pump.sequence = (pump.sequence or 0) + 1
     local sample = string.format("%013d:%d:%016x", os.time() * 1000, queue.lost and 1 or 0, pump.sequence)
-    if pump.tick:seek("set", 32) ~= 32 or not pump.tick:write(sample .. sample) then return false end
+    if pump.tick:seek("set", 32) ~= 32 or not pump.tick:write(sample .. sample) then
+        pump.last_write_error = "tick_write_failed"
+        return false
+    end
+    pump.last_write_error = nil
     return true, pump.sequence
 end
 
@@ -2859,13 +2999,73 @@ end
 
 -- A live process can still be stalled on disk. Keep offering fresh
 -- observations while claims are paused so it can recover without a restart.
-function store.publisher_available()
+function store.publisher_status()
     local pump = linux_pump
-    if not pump or not pump.mirror then return true end
-    if pump.failed or not pump.bootstrap_stamp or not pump.pipe then return false end
-    local _, observed = store.last_mirrored_heartbeat()
-    local age = os.time() * 1000 - (observed or pump.bootstrap_stamp)
-    return age >= -5000 and age < 10000
+    if not pump then
+        return {available = true, mode = "direct", publisher_exited = false}
+    end
+    if not pump.mirror then
+        return {
+            available = true,
+            mode = pump.disk and "disk" or "direct",
+            publisher_exited = false,
+            reason = pump.failed and (pump.failure_reason or "disk_heartbeat_failed") or nil,
+        }
+    end
+    local seq, observed = store.last_mirrored_heartbeat()
+    local reference = observed or pump.bootstrap_stamp
+    local ack_source = observed and "mirrored" or (pump.bootstrap_stamp and "bootstrap" or nil)
+    local ack_age_ms = reference and (os.time() * 1000 - reference) or nil
+    if pump.failed or not pump.pipe then
+        local exited = pump.failure_reason == "publisher_exited" or pump.failed_child ~= nil or not pump.pipe
+        return {
+            available = false,
+            mode = "mirror",
+            publisher_exited = exited,
+            reason = pump.failure_reason or (not pump.pipe and "publisher_exited" or "publisher_failed"),
+            exited_child = pump.failed_child,
+            exited_child_pid = pump.failed_child_pid,
+            exited_child_state = pump.failed_child_state,
+            ack_sequence = seq,
+            ack_timestamp_ms = observed,
+            ack_age_ms = ack_age_ms,
+            ack_source = ack_source,
+        }
+    end
+    if not pump.bootstrap_stamp then
+        return {
+            available = false,
+            mode = "mirror",
+            publisher_exited = false,
+            reason = "bootstrap_incomplete",
+            ack_sequence = seq,
+            ack_timestamp_ms = observed,
+            ack_age_ms = ack_age_ms,
+            ack_source = ack_source,
+        }
+    end
+    local age = ack_age_ms
+    local available, reason = true, nil
+    if age < -5000 then
+        available, reason = false, "ack_clock_skew"
+    elseif age >= 10000 then
+        available, reason = false, "ack_stale"
+    end
+    return {
+        available = available,
+        mode = "mirror",
+        publisher_exited = false,
+        reason = reason,
+        last_write_error = pump.last_write_error,
+        ack_sequence = seq,
+        ack_timestamp_ms = observed,
+        ack_age_ms = age,
+        ack_source = ack_source,
+    }
+end
+
+function store.publisher_available()
+    return store.publisher_status().available
 end
 
 local function bootstrap_manifest(stopping)
@@ -3102,4 +3302,5 @@ store.read_bytes, store.publish_bytes = read_bytes, publish_bytes
 store.open_private_stream = store.open_private_stream
 store.write_worker_pcm = store.write_worker_pcm
 store.enumerate = enumerate
+if store._trace_event then store._trace_event("store_loaded") end
 return store

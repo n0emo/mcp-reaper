@@ -10,6 +10,22 @@ if not directory or directory == "" then
     directory = home .. separator .. ".mcp-reaper" .. separator .. "bridge"
 end
 
+local startup_trace_path = os.getenv("MCP_REAPER_STARTUP_TRACE")
+local startup_trace_start, startup_trace_events, startup_trace_flushed
+if startup_trace_path and startup_trace_path ~= "" then
+    startup_trace_start = reaper.time_precise()
+    startup_trace_events = {}
+end
+local function trace_event(event, detail)
+    if not startup_trace_events or #startup_trace_events >= 64 then return end
+    startup_trace_events[#startup_trace_events + 1] = {
+        event = event,
+        elapsed_us = math.max(0, math.floor((reaper.time_precise() - startup_trace_start) * 1e6 + 0.5)),
+        detail = detail,
+    }
+end
+trace_event("bridge_entry")
+
 local max_legacy_request_bytes = 256 * 1024
 local max_request_bytes = 1024 * 1024
 local max_notes = 1024
@@ -280,6 +296,7 @@ local function ensure_track_runtime()
         runtime = assert(loadfile(source_directory .. "mcp_reaper_runtime.lua"))(
             track_json, check, track_common, root_directory, source_directory)
         directory = runtime.directory
+        trace_event("runtime_loaded")
     end
 end
 
@@ -644,6 +661,42 @@ end
 
 local sync_bootstrapped = false
 
+local function flush_startup_trace()
+    if not startup_trace_events or startup_trace_flushed then return end
+    startup_trace_flushed = true
+    local file = io.open(startup_trace_path, "ab")
+    if not file then return end
+    local function write_entry(source_name, entry)
+        local detail = entry.detail ~= nil and json_string(tostring(entry.detail)) or "null"
+        file:write('{"source":' .. json_string(source_name)
+            .. ',"event":' .. json_string(entry.event)
+            .. ',"elapsed_us":' .. tostring(entry.elapsed_us or 0)
+            .. ',"detail":' .. detail .. '}\n')
+    end
+    for _, entry in ipairs(startup_trace_events) do
+        write_entry("lua", entry)
+    end
+    local store = runtime and runtime.store
+    if store and store._trace_events then
+        for _, entry in ipairs(store._trace_events) do
+            write_entry("lua_store", entry)
+        end
+    end
+    if store and store.windows and store.windows._trace_spawns then
+        local spawns = store.windows._trace_spawns
+        write_entry("lua_spawns", {
+            event = "spawn_counts",
+            elapsed_us = math.max(0, math.floor((reaper.time_precise() - startup_trace_start) * 1e6 + 0.5)),
+            detail = string.format(
+                "capture=%d,launch=%d,native_launch=%d,native_publish=%d,native_inventory=%d",
+                spawns.capture or 0, spawns.launch or 0, spawns.native_launch or 0,
+                spawns.native_publish or 0, spawns.native_inventory or 0
+            ),
+        })
+    end
+    file:close()
+end
+
 local function poll()
     if requests_closed then return end
     -- Only the disposable isolation probe installs this in-memory accumulator.
@@ -688,6 +741,10 @@ local function poll()
         sync_bootstrapped = true
     end
     reaper.defer(poll)
+    if startup_trace_events and not startup_trace_flushed then
+        trace_event("first_poll_done")
+        flush_startup_trace()
+    end
     if timing then
         timing.polls = timing.polls + 1
         timing.poll = timing.poll + (reaper.time_precise() - started)
